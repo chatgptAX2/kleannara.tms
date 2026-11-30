@@ -123,7 +123,9 @@ public class ShipmentService {
         "                    WHERE rd.SKUKEY = SI.SKUKEY" +
         "                      AND rd.STATIT = 'FRV'" +
         "                      AND rd.LOTA01 = SI.LOTA01" +
-        "                      AND rd.LOTA02 = SI.LOTA02), 0)" +
+        "                      AND rd.LOTA02 = SI.LOTA02" +
+        // [PLT당개수 신뢰도] 730일 이내 입고건만 사용 — 오래된 입고(단위변경/이상치) 혼입 방지
+        "                      AND rd.CREDAT >= TO_CHAR(SYSDATE-730,'YYYYMMDD')), 0)" +
         "         WHEN SI.SKUG05='20' THEN" +
         "         COALESCE((SELECT CASE WHEN COALESCE(MBX.QTPUOM,0)=0 THEN 0" +
         "                               ELSE MPA.QTPUOM / MBX.QTPUOM END" +
