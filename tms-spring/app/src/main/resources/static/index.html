@@ -11679,6 +11679,11 @@ function psdRenderDocTable(filterText) {
     const splitBadge = isSplitDoc
       ? `<span style="font-size:9px;font-weight:700;color:#f59e0b;background:rgba(245,158,11,.15);border:1px solid #f59e0b;border-radius:3px;padding:1px 4px;vertical-align:middle;margin-left:3px">분할</span>`
       : '';
+    // [벌크 자투리PLT] 자동배차 결과 자투리 PLT(1PLT 미만) 품목 — 수동 배차수정 안내 배지.
+    const isRemnantDoc = String(r.BULK_REMNANT||'').toUpperCase() === 'Y';
+    const remnantBadge = isRemnantDoc
+      ? `<span title="벌크 자투리 PLT(1PLT 미만) — 자동배차됨, 필요 시 수동으로 배차수정하세요" style="font-size:9px;font-weight:700;color:#fff;background:#d97706;border-radius:3px;padding:1px 4px;vertical-align:middle;margin-left:3px">🧩자투리PLT</span>`
+      : '';
     const shpmtyNm = r.SHPMTY_NM || r.SHPMTY || '';
     // 상품 유형 배지 (원지/판지/기타)
     const skuTypeBadge = r.SKU_TYPE === 'roll'
@@ -11708,8 +11713,8 @@ function psdRenderDocTable(filterText) {
       <td style="font-family:monospace;color:var(--primary);font-weight:600" title="출하문서: ${r.SHPOKY||''}">${r.SVBELN||r.SHPOKY}${splitBadge}</td>
       <td style="text-align:center">${r.SHPOIT}</td>
       <td title="${r.DPTNKY||''}">${r.DPTNKY||''}</td>
-      <td class="col-nm" title="${r.DPTNM||''}">${r.DPTNM||''}${blockedBadge}</td>
-      <td style="font-family:monospace;font-size:10px" title="${r.SKUKEY||''}">${r.SKUKEY||''}</td>
+       <td class="col-nm" title="${r.DPTNM||''}">${r.DPTNM||''}${blockedBadge}${remnantBadge}</td>
+       <td style="font-family:monospace;font-size:10px" title="${r.SKUKEY||''}">${r.SKUKEY||''}</td>
       <td class="col-nm" title="${r.DESC01||''}">${r.DESC01||''}</td>
       <td style="text-align:right;font-weight:600">${psdFmtNum(r.QTSHPO)}</td>
       <td style="text-align:center">${r.UOMKEY||''}</td>
@@ -14225,6 +14230,11 @@ function psdShowAutoResultModal(vehicles, objNm) {
       const splitMark  = isSplitChunk
         ? `<span style="font-size:9px;color:#fb923c;font-weight:700;background:rgba(251,146,60,.15);border:1px solid #f97316;border-radius:3px;padding:0 4px">✂️${it._SPLIT_IDX}/${it._SPLIT_TOTAL}</span>`
         : '';
+      // [벌크 자투리PLT] 서버(_BULK_REMNANT=1)가 표시한 자투리 PLT(1PLT 미만) — 수동 배차수정 안내 배지.
+      const isRemnant  = (it._BULK_REMNANT === 1 || String(it._BULK_REMNANT ?? it.bulk_remnant ?? '') === '1');
+      const remnantMark = isRemnant
+        ? `<span title="벌크 자투리 PLT(1PLT 미만) — 자동배차됨, 필요 시 수동으로 배차수정하세요" style="font-size:9px;color:#fff;font-weight:700;background:#d97706;border-radius:3px;padding:0 4px">🧩자투리PLT</span>`
+        : '';
       const uom       = (it.UOMKEY||'KG').trim();
 
       // 원지 아이템: KG + 롤 개수 병행 표시
@@ -14249,7 +14259,7 @@ function psdShowAutoResultModal(vehicles, objNm) {
       return `<div class="psd-auto-item${isAdded?' psd-auto-item-new':''}${isSplitChunk?' psd-auto-item-split':''}">
         <span style="font-family:monospace;color:var(--primary);min-width:90px" title="출하문서키(SHPOKY): ${it.SHPOKY||''}">${it.SVBELN||it.SHPOKY}</span>
         <span style="color:var(--text3);min-width:22px;font-size:10px">#${it.SHPOIT}</span>
-        ${inchBadge}${splitMark}${addedMark}
+        ${inchBadge}${splitMark}${remnantMark}${addedMark}
         <span style="flex:1;overflow:hidden;white-space:nowrap;text-overflow:ellipsis" title="${it.DESC01||''}">${it.DESC01||it.SKUKEY||''}</span>
         ${qtyHtml}
       </div>`;
@@ -18252,6 +18262,11 @@ function psopRenderDocTable(filterText) {
     const splitBadge = isSplitDoc
       ? `<span style="font-size:9px;font-weight:700;color:#f59e0b;background:rgba(245,158,11,.15);border:1px solid #f59e0b;border-radius:3px;padding:1px 4px;vertical-align:middle;margin-left:3px">분할</span>`
       : '';
+    // [벌크 자투리PLT] 자동배차 결과 자투리 PLT(1PLT 미만) 품목 — 수동 배차수정 안내 배지.
+    const isRemnantDoc = String(r.BULK_REMNANT||'').toUpperCase() === 'Y';
+    const remnantBadge = isRemnantDoc
+      ? `<span title="벌크 자투리 PLT(1PLT 미만) — 자동배차됨, 필요 시 수동으로 배차수정하세요" style="font-size:9px;font-weight:700;color:#fff;background:#d97706;border-radius:3px;padding:1px 4px;vertical-align:middle;margin-left:3px">🧩자투리PLT</span>`
+      : '';
     // 연동구분 배지: DESC02='OFFLINE'(응답키 TMS_LINK_YN) → 미연동(테스트) 배차 표시
     //   [버그수정] 미연동 배지는 '배차완료(STDLNR 채번 = DISPATCHED)' 인 행에만 표시한다.
     //   과거에 미연동 저장됐던 문서가 배차삭제로 미배차가 된 뒤에도 DESC02='OFFLINE' 이
@@ -21208,6 +21223,11 @@ function psopShowAutoResultModal(vehicles, objNm, selectedCnt, autoMeta) {
       const splitMark  = isSplitChunk
         ? `<span style="font-size:9px;color:#fb923c;font-weight:700;background:rgba(251,146,60,.15);border:1px solid #f97316;border-radius:3px;padding:0 4px">✂️${it._SPLIT_IDX}/${it._SPLIT_TOTAL}</span>`
         : '';
+      // [벌크 자투리PLT] 서버(_BULK_REMNANT=1) 자투리 PLT(1PLT 미만) — 수동 배차수정 안내 배지.
+      const isRemnant  = (it._BULK_REMNANT === 1 || String(it._BULK_REMNANT ?? it.bulk_remnant ?? '') === '1');
+      const remnantMark = isRemnant
+        ? `<span title="벌크 자투리 PLT(1PLT 미만) — 자동배차됨, 필요 시 수동으로 배차수정하세요" style="font-size:9px;color:#fff;font-weight:700;background:#d97706;border-radius:3px;padding:0 4px">🧩자투리PLT</span>`
+        : '';
       const uom       = (it.UOMKEY||'KG').trim();
 
       // 원지 아이템: KG + 롤 개수 병행 표시
@@ -21528,6 +21548,8 @@ async function psopSaveAutoResult(vehicles, autoMeta) {
           // 차량 대표 납품처키가 없으면(단일 납품처 등) 기존처럼 전체 적용, 있으면 일치 품목만.
           if (!_blockDk || !_itDk || _itDk === _blockDk) row.BLOCKED_YN = 'Y';
         }
+        // [벌크 자투리PLT] 서버(_BULK_REMNANT=1) 자투리 PLT(1PLT 미만) 품목이면 납품문서 목록 행에도 표시.
+        if (it._BULK_REMNANT === 1 || String(it._BULK_REMNANT ?? '') === '1') row.BULK_REMNANT = 'Y';
       }
     });
   });
@@ -26315,6 +26337,7 @@ const DCON_KEY_META = {
   BOARD_BULK_INTEGER_ONLY:{ label:'[판지] 벌크 1PLT 정수 강제', unit:'Y/N', op:'=', type:'BOARD_BULK_SPLIT', hint:'Y=벌크 개체 내 분할 불가' },
   BOARD_INNER_SPLIT_ALLOW:{ label:'[판지] 속포장 분할 허용', unit:'Y/N', op:'=', type:'BOARD_BULK_SPLIT', hint:'Y=속 단위 분할 허용' },
   /* 판지④ 3D 물리 검증 (BOARD_3D_VERIFY) — 최대 적재 높이/단수/차량연동 포함 */
+  BOARD_BULK_PLT_ONLY:{ label:'[판지] 벌크 PLT 단위 전용', unit:'Y/N', op:'=', type:'BOARD_3D_VERIFY', hint:'Y(기본)=벌크(SKUKEY 끝자리 B) 판지는 속 단위 분할 금지 → PLT(단) 단위로만 배차(1PLT=PLT당개수 R), 자투리 PLT(1PLT 미만)는 자동배차 후 수동 배차수정용 표시. 벌크는 파렛트 단위라 2단 적층 금지(1단). N=기존 동작' },
   BOARD_MAX_STACK_TIER:{ label:'[판지] 최대 적재 단수', unit:'단', op:'<=', type:'BOARD_3D_VERIFY', hint:'판지 최대 몇 단까지 적재 (Hard Cap). 0=제한없음(높이 상한까지 적층). 원지 MAX_ROLL_STACK_TIER 와 동일 취지' },
   MAX_BOARD_HEIGHT_M:{ label:'[판지] 최대 적재 높이', unit:'m', op:'<=', type:'BOARD_3D_VERIFY', hint:'판지 스택 최대 높이 (기본 2.4)' },
   BOARD_HEIGHT_VEH_LINK_YN:{ label:'[판지] 최대높이 차량연동', unit:'Y/N', op:'=', type:'BOARD_3D_VERIFY', hint:'Y=차량 가용높이와 연동 (기본 Y)' },

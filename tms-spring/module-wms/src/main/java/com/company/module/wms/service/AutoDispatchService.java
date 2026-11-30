@@ -586,6 +586,7 @@ public class AutoDispatchService {
         appliedConstraints.put("BOARD_INNER_STACK_YN",   cp.boardInnerStack);
         appliedConstraints.put("BOARD_INNER_MAX_ITEMS",  cp.boardInnerMaxItems);
         appliedConstraints.put("BOARD_INNER_SIZE_RATIO", cp.boardInnerSizeRatio);
+        appliedConstraints.put("BOARD_BULK_PLT_ONLY",    cp.boardBulkPltOnly);  // 벌크 PLT 단위 전용(속분할 금지+1단)
         appliedConstraints.put("ALLOW_SPLIT_ITEM",      cp.allowSplit);  // SPLIT_ALLOWED 별칭 포함
         appliedConstraints.put("ROLL_SPLIT_ALLOWED",    cp.rollSplitAllowed);
         appliedConstraints.put("ROLL_INTEGER_ONLY",     cp.rollIntegerOnly);
@@ -1508,6 +1509,50 @@ public class AutoDispatchService {
         //    배차저장 시 Z_TMS_DELIVERY_SPLIT RFC 로 실제 분할이 이어지게 한다.
         List<Map<String, Object>> boardItemsSplit = new ArrayList<>();
         List<String> boardSplitNotes = new ArrayList<>();
+
+        // ── [벌크 PLT 단위 전용 분할] BOARD_BULK_PLT_ONLY=Y ─────────────────────────
+        //  요구사항: 벌크(SKUKEY 끝자리 'B') 판지는 '속 단위 분할 불가' → PLT(단) 단위로만 배차.
+        //    · 1PLT = PLT_PER_UNIT(출고예정정보 'PLT당 개수') R.
+        //    · 납품연수(QTSHPO)를 PLT 경계로 쪼갠다: 온전 PLT(각 pltPerUnit R) + 자투리 PLT(나머지 R).
+        //      예) 8R / PLT당 5R → [5R(온전PLT)] + [3R(자투리PLT)] = 2PLT.
+        //    · 자투리(나머지 R>0, 1PLT 미만)에는 _BULK_REMNANT=1 플래그를 달아 미리보기/목록에 표시.
+        //    · 각 청크를 '독립 판지 아이템'으로 bin-packing 에 넣어 차량 분배가 PLT 경계로만 일어나게 한다.
+        //  (끝자리 'A' 속포장 / PLT당개수 미조회 / 제약 N 이면 기존 로직 그대로 → 무영향)
+        if (cp.boardBulkPltOnly) {
+            List<Map<String, Object>> bulkExpanded = new ArrayList<>();
+            for (Map<String, Object> it : boardItems) {
+                String bsk       = str(it.get("SKUKEY"));
+                String bLast     = bsk.isEmpty() ? "" : bsk.substring(bsk.length() - 1).toUpperCase();
+                boolean bIsBulk  = "B".equals(bLast);
+                double  bPltPer  = dbl(it.get("PLT_PER_UNIT"));   // 1PLT당 연수(R)
+                double  bQtyR    = dbl(it.get("QTSHPO"));         // 납품 연수(R)
+                // 벌크 + PLT당개수 유효 + 1PLT 초과(=쪼갤 여지) 일 때만 PLT 경계 분할
+                if (bIsBulk && bPltPer > 0 && bQtyR > bPltPer + 1e-6) {
+                    double bItKg  = boardKg(it, skumaMap);
+                    double bItCbm = getItemCbm(it, skumaMap);
+                    int fullPlt   = (int) Math.floor(bQtyR / bPltPer);   // 온전 PLT 수
+                    double remR   = bQtyR - fullPlt * bPltPer;           // 자투리 연수(R)
+                    int seq = 1;
+                    // 온전 PLT 청크들(각 pltPerUnit R = 1PLT)
+                    for (int p = 0; p < fullPlt; p++) {
+                        bulkExpanded.add(_mkBulkPltChunk(it, bPltPer, bQtyR, bItKg, bItCbm, seq++, false));
+                    }
+                    // 자투리 PLT 청크(나머지 R, 1PLT 미만) — 표시 대상
+                    if (remR > 1e-6) {
+                        bulkExpanded.add(_mkBulkPltChunk(it, remR, bQtyR, bItKg, bItCbm, seq++, true));
+                    }
+                    boardSplitNotes.add(String.format(
+                        "[벌크PLT분할] %s %s %.0fR → 온전PLT %d개(각 %.0fR)%s (PLT당개수 %.0fR, 속분할 금지)",
+                        str(it.get("SHPOKY")), bsk, bQtyR, fullPlt, bPltPer,
+                        remR > 1e-6 ? String.format(" + 자투리PLT 1개(%.0fR)", remR) : "", bPltPer));
+                } else {
+                    bulkExpanded.add(it);
+                }
+            }
+            boardItems = bulkExpanded;
+        }
+        // ────────────────────────────────────────────────────────────────────
+
         for (Map<String, Object> it : boardItems) {
             double itKg  = boardKg(it, skumaMap);
             double itCbm = getItemCbm(it, skumaMap);
@@ -3453,6 +3498,33 @@ public class AutoDispatchService {
         return null;
     }
 
+    /** [벌크 PLT 단위 전용] 벌크 판지 1개 품목을 PLT 경계 청크(1PLT 또는 자투리PLT)로 생성.
+     *   origIt: 원본 판지 아이템, chunkR: 이 청크의 연수(R), totalR: 원본 총연수(R),
+     *   totalKg/totalCbm: 원본 총중량·총CBM, seq: 청크 순번, isRemnant: 자투리(1PLT 미만) 여부.
+     *   중량/CBM 은 연수 비율(chunkR/totalR)로 안분. SAP 납품분할 메타는 기존 사전분할과 동일 패턴. */
+    private Map<String, Object> _mkBulkPltChunk(Map<String, Object> origIt, double chunkR, double totalR,
+                                                double totalKg, double totalCbm, int seq, boolean isRemnant) {
+        double frac = totalR > 0 ? chunkR / totalR : 1.0;
+        Map<String, Object> chunk = new HashMap<>(origIt);
+        chunk.put("QTSHPO",    (int) Math.round(chunkR));
+        chunk.put("KG_WEIGHT", round4(totalKg  * frac));
+        chunk.put("BOARD_CBM", round4(totalCbm * frac));
+        chunk.put("_SPLIT_FROM", origIt.get("SHPOIT"));
+        chunk.put("_SPLIT_IDX",  seq);
+        // [벌크PLT 표시] 자투리(1PLT 미만) 여부 — 미리보기/선적목록/납품문서에서 '자투리PLT' 로 표시.
+        chunk.put("_BULK_REMNANT", isRemnant ? 1 : 0);
+        // SAP 납품분할 메타(기존 ALLOW_SPLIT_ITEM 청크와 동일) — 배차저장 시 Z_TMS_DELIVERY_SPLIT 연계.
+        chunk.put("IS_SPLIT",   1);
+        chunk.put("SVBELN",     !str(origIt.get("SVBELN")).isEmpty()
+                                ? str(origIt.get("SVBELN")) : str(origIt.get("SHPOKY")));
+        chunk.put("SPOSNR",     str(origIt.get("SHPOIT")));
+        chunk.put("SKUKEY",     str(origIt.get("SKUKEY")));
+        chunk.put("SPLIT_QTY",  (int) Math.round(chunkR));
+        chunk.put("ORG_SHPOKY", str(origIt.get("SHPOKY")));
+        chunk.put("ORG_SHPOIT", str(origIt.get("SHPOIT")));
+        return chunk;
+    }
+
     private String cval(Map<String, Map<String, Object>> C, String key, String def) {
         Map<String, Object> r = C.get(key);
         if (r == null) return def;
@@ -3502,6 +3574,12 @@ public class AutoDispatchService {
         cp.maxBoardHeightM  = cfloatMulti(C, 2.4, "MAX_BOARD_HEIGHT_M", "BOARD_HEIGHT_MAX_M");
         cp.boardBulkIntOnly = cbool(C, "BOARD_BULK_INTEGER_ONLY",   true);
         cp.boardInnerSplit  = cbool(C, "BOARD_INNER_SPLIT_ALLOW",   true);
+        // ── [판지 벌크 PLT 단위 전용] BOARD_BULK_PLT_ONLY ──────────────────────────
+        //  Y(기본): 벌크(SKUKEY 끝자리 'B') 판지는 '속(SOK) 단위 분할 금지' → PLT(단) 단위로만 배차.
+        //           · 1PLT = PLT당개수(PLT_PER_UNIT) R. 벌크는 PLT 경계로만 청크 분할.
+        //           · 벌크는 파렛트 단위 적재이므로 2단 적층 금지(1단만) — verifyBoards3D 에서 tiers=1 강제.
+        //  N      : 기존 동작(중량/CBM 기준 분할, 단수 제약 BOARD_MAX_STACK_TIER 따름).
+        cp.boardBulkPltOnly = cbool(C, "BOARD_BULK_PLT_ONLY",       true);
 
         // ══ 신규 반영 제약조건 ══════════════════════════════════════════
 
@@ -3740,6 +3818,7 @@ public class AutoDispatchService {
         //  없애고 하중을 전면에 집중(안정성↑). 기본 Y(활성).
         boolean mixContiguousFront   = true;
         boolean boardBulkIntOnly = true, boardInnerSplit = true;
+        boolean boardBulkPltOnly = true;   // 벌크('B') 판지 PLT 단위 전용(속 분할 금지 + 1단 적재)
 
         // ── 신규 반영 제약조건 ──
         double  entryTonLimit    = 0.0;    // 진입 톤수 제한 (0=제한없음)
@@ -4524,6 +4603,13 @@ public class AutoDispatchService {
             int tiersRaw = Math.max(1, (int)(heightCapMm / Math.max(1.0, blk.hMm)));
             int tiers = tiersRaw;
             if (cp.boardMaxStack > 0 && blk.isPlt) tiers = Math.min(tiers, cp.boardMaxStack);
+            // [벌크 1단 적재] BOARD_BULK_PLT_ONLY=Y 이면 벌크('B') 판지는 파렛트 단위 적재이므로
+            //   2단 적층 금지 → 무조건 1단. (끝자리 'B' 판정, 속포장 'A'/비벌크는 기존 로직 유지)
+            {
+                String _bsk = blk.skukey == null ? "" : blk.skukey;
+                boolean _blkBulk = !_bsk.isEmpty() && "B".equalsIgnoreCase(_bsk.substring(_bsk.length() - 1));
+                if (cp.boardBulkPltOnly && _blkBulk) tiers = 1;
+            }
             // [판지단수진단] BOARD_MAX_STACK_TIER 가 1 인데 2단으로 나오는 원인 특정용.
             //   · boardMaxStack=0 이면 제약 미로드(제한없음) / isPlt=false 면 PLT제약 미적용 /
             //     tiersRaw 가 이미 제약 이하이면 제약 무관 / count>1 이면 같은 규격 블록이 여러 개(분리 적층)
