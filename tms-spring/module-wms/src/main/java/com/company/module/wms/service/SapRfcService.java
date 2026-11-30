@@ -1301,7 +1301,9 @@ public class SapRfcService {
                     "                  WHERE rd.SKUKEY = SI.SKUKEY " +
                     "                    AND rd.STATIT = 'FRV' " +
                     "                    AND rd.LOTA01 = SI.LOTA01 " +
-                    "                    AND rd.LOTA02 = SI.LOTA02), 0) " +
+                    "                    AND rd.LOTA02 = SI.LOTA02 " +
+                    // [PLT당개수 신뢰도] 730일 이내 입고건만 사용 — 오래된 입고(단위변경/이상치) 혼입 방지
+                    "                    AND rd.CREDAT >= TO_CHAR(SYSDATE-730,'YYYYMMDD')), 0) " +
                     "       ELSE 0 END AS PLT_PER_UNIT, " +
                     // ── 적재뷰(3D) 판지 1단(1PLT) 높이 산출용 두께 (출고예정정보 '높이(cm)' 산식 동일) ──
                     //  · THICKNESS : TMS_THICKNESS 공통코드(CMCDV) CDESC1(µm).
