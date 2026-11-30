@@ -4521,8 +4521,14 @@ public class AutoDispatchService {
             //     · 속(SOK, isPlt=false) 블록에는 적용하지 않음 — 속포장은 PLT 내부 세부단위라
             //       PLT 단수 제약과 무관, 차량 높이 상한까지 자유롭게 적층(바닥 펼침 방지).
             //   (원지 MAX_ROLL_STACK_TIER 와 동일 취지 — 높이 여유가 있어도 설정 단수까지만 적층)
-            int tiers = Math.max(1, (int)(heightCapMm / Math.max(1.0, blk.hMm)));
+            int tiersRaw = Math.max(1, (int)(heightCapMm / Math.max(1.0, blk.hMm)));
+            int tiers = tiersRaw;
             if (cp.boardMaxStack > 0 && blk.isPlt) tiers = Math.min(tiers, cp.boardMaxStack);
+            // [판지단수진단] BOARD_MAX_STACK_TIER 가 1 인데 2단으로 나오는 원인 특정용.
+            //   · boardMaxStack=0 이면 제약 미로드(제한없음) / isPlt=false 면 PLT제약 미적용 /
+            //     tiersRaw 가 이미 제약 이하이면 제약 무관 / count>1 이면 같은 규격 블록이 여러 개(분리 적층)
+            log.info("[판지단수진단] SKU={} isPlt={} boardMaxStack={} hMm={} heightCapMm={} tiersRaw={} -> tiers={} blkCount={}",
+                blk.sku, blk.isPlt, cp.boardMaxStack, Math.round(blk.hMm), Math.round(heightCapMm), tiersRaw, tiers, blk.count);
             double stackHmm = blk.hMm * tiers;                 // 실제 적층 높이
             maxZ = Math.max(maxZ, stackHmm);
 
