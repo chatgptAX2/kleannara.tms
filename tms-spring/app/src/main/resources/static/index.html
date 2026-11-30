@@ -19344,6 +19344,9 @@ function psopBuildVehicleCard(v) {
       <span class="psd-car-item-shpo" title="출하문서키(SHPOKY): ${it.SHPOKY||''}">${it.SVBELN||it.SHPOKY}</span>
       <span class="psd-car-item-desc" title="${it.DESC01||''}">${it.DESC01||it.SKUKEY||''}</span>
       ${psopItemInchBadge(it)}
+      ${(it._BULK_REMNANT === 1 || String(it._BULK_REMNANT ?? it.bulk_remnant ?? '') === '1')
+        ? `<span title="벌크 자투리 PLT(1PLT 미만) — 자동배차됨, 필요 시 수동으로 배차수정하세요" style="font-size:9px;color:#fff;font-weight:700;background:#d97706;border-radius:3px;padding:0 4px">🧩자투리PLT</span>`
+        : ''}
       ${(it.UOMKEY||'').trim()==='R' && it.KG_WEIGHT
         ? `<span class="psd-car-item-qty">${psopFmtNum(it.QTSHPO)}</span><span class="psd-car-item-unit">R</span><span style="font-size:10px;color:var(--text3);margin-left:2px">(${psopFmtNum(it.KG_WEIGHT)}KG)</span>`
         : `<span class="psd-car-item-qty">${psopFmtNum(it.QTSHPO)}</span><span class="psd-car-item-unit">${it.UOMKEY||'KG'}</span>`
