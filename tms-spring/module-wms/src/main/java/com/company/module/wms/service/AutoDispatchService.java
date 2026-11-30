@@ -4528,7 +4528,7 @@ public class AutoDispatchService {
             //   · boardMaxStack=0 이면 제약 미로드(제한없음) / isPlt=false 면 PLT제약 미적용 /
             //     tiersRaw 가 이미 제약 이하이면 제약 무관 / count>1 이면 같은 규격 블록이 여러 개(분리 적층)
             log.info("[판지단수진단] SKU={} isPlt={} boardMaxStack={} hMm={} heightCapMm={} tiersRaw={} -> tiers={} blkCount={}",
-                blk.sku, blk.isPlt, cp.boardMaxStack, Math.round(blk.hMm), Math.round(heightCapMm), tiersRaw, tiers, blk.count);
+                blk.skukey, blk.isPlt, cp.boardMaxStack, Math.round(blk.hMm), Math.round(heightCapMm), tiersRaw, tiers, blk.count);
             double stackHmm = blk.hMm * tiers;                 // 실제 적층 높이
             maxZ = Math.max(maxZ, stackHmm);
 
