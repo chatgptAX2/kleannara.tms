@@ -26449,6 +26449,12 @@ const DCON_KEY_META = {
   BOARD_INNER_STACK_YN:{ label:'[판지] 합짐 유무', unit:'Y/N', op:'=', type:'BOARD_3D_VERIFY', hint:'Y=판지 위에 속포장(속단위) 합짐 적재 허용 / N=합짐 금지' },
   BOARD_INNER_MAX_ITEMS:{ label:'[판지] 합짐 속포장 최대 품목수', unit:'품목', op:'<=', type:'BOARD_3D_VERIFY', hint:'합짐 가능한 속포장 최대 품목수(품목코드 기준). 0/미설정=제한없음' },
   BOARD_INNER_SIZE_RATIO:{ label:'[판지] 합짐 1단규격 대비 허용비율', unit:'%', op:'<=', type:'BOARD_3D_VERIFY', hint:'합짐 속포장의 바닥 면적이 판지 1단 규격(면적) 대비 허용 비율 이내여야 합짐(예: 5, 10). 면적 기준' },
+  /* 판지⑤ 속포장(속단위끼리 합짐) 제약 — BOARD_SOK_STACK 탭 (자동보충용 KEY_META) ─────────
+     ※ 이 블록이 있어야 '판지⑤ 속포장' 탭을 열 때 세트에 마스터가 없어도 신규행(_autoFill)으로
+       자동 노출되어 Y/N·값 저장이 가능하다(저장 시 findOrCreateConstMaster 가 마스터 생성). */
+  BOARD_SOK_STACK_YN:{ label:'[판지] 속단위 합짐유무', unit:'Y/N', op:'=', type:'BOARD_SOK_STACK', hint:'Y=속단위(1PLT 미만) 품목끼리 서로 다단으로 합짐(쌓아올림)하여 상단 공간 활용 / N=기존(속단위 품목별 바닥 각각 적재). ※판지④ 합짐(BOARD_INNER_*, 판지 1단 위 적재)과 별개' },
+  BOARD_SOK_MAX_ITEMS:{ label:'[판지] 합짐 속포장 품목 수', unit:'품목', op:'<=', type:'BOARD_SOK_STACK', hint:'한 합짐 스택에 함께 쌓을 수 있는 속단위 품목(품목코드 기준) 최대 수. 예: 3=서로 다른 속 품목 3종까지 한 스택에 적층. 0/미설정=제한없음' },
+  BOARD_SOK_SIZE_RATIO:{ label:'[판지] 속단위 합짐 1단규격 대비 허용비율', unit:'%', op:'<=', type:'BOARD_SOK_STACK', hint:'합짐 대상 속단위 품목들의 바닥 면적 편차가 판지 1단 규격(최대 바닥면적) 대비 이 비율 이내여야 같은 스택으로 합짐. 예: 20=바닥면적이 20% 이내로 비슷한 속끼리만 합짐(안정성). 0/미설정=면적 무관 합짐' },
   /* 판지⑤ 속포장(속단위끼리 합짐) 제약 — BOARD_SOK_STACK 탭 ─────────────────────────
      ※ BOARD_INNER_*(판지④)와 다른 개념:
         · BOARD_INNER_* : 판지 1단(1PLT) '위에' 속포장을 얹는 합짐.
@@ -28082,7 +28088,13 @@ function _dconSpRenderTabs() {
   /* ★ HL 전용: 자동설정PLT 배차 탭(HL_AUTOPLT) — HL에서만 항상 표시, PS에서는 숨김.
        (PS 출고예정정보·배차 무영향: DCON.scope 로만 분기) */
   const _HL_ONLY_TABS = ['HL_AUTOPLT'];
-  const _ALWAYS_SHOW_TABS = _isHL ? _HL_ONLY_TABS : _MIX_TABS;
+  /* ★ 판지⑤ 속포장(속단위 합짐, BOARD_SOK_STACK) — PS에서 항상 표시.
+       신규 제약조건이라 DB 마스터에 아직 행이 없어 typeCnt 에 안 잡히므로(=탭 숨김),
+       혼적 탭과 동일하게 '항상 표시' 목록에 넣어 탭을 노출한다. 탭을 열면 자동보충
+       (_autoFill, DCON_KEY_META 기반)으로 신규행이 떠서 Y/N·값 저장이 가능하다
+       (저장 시 findOrCreateConstMaster 가 마스터 생성). PS 전용(HL은 판지 미사용). */
+  const _PS_ALWAYS_BOARD = ['BOARD_SOK_STACK'];
+  const _ALWAYS_SHOW_TABS = _isHL ? _HL_ONLY_TABS : [..._MIX_TABS, ..._PS_ALWAYS_BOARD];
   _ALWAYS_SHOW_TABS.forEach(t => { if (typeCnt[t] === undefined) typeCnt[t] = 0; });
   // HL: 원지/판지/혼적 데이터가 세트·마스터에 남아 typeCnt 에 집계되어 있더라도 탭을 띄우지 않도록 제거
   if (_isHL) _HL_HIDE_TABS.forEach(t => { delete typeCnt[t]; });
@@ -30150,6 +30162,7 @@ function _dconTabMgrRender() {
         { key:'BOARD_BULK_SPLIT', special:false },
         { key:'BOARD_FLEX_SPLIT', special:false },
         { key:'BOARD_3D_VERIFY',  special:false },
+        { key:'BOARD_SOK_STACK',  special:false },
     ]},
     { groupNm:'🔀 혼합적재', groupKey:'MIX', tabs:[
         { key:'MIX_MATERIAL',   special:false },
