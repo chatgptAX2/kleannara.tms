@@ -587,6 +587,9 @@ public class AutoDispatchService {
         appliedConstraints.put("BOARD_INNER_MAX_ITEMS",  cp.boardInnerMaxItems);
         appliedConstraints.put("BOARD_INNER_SIZE_RATIO", cp.boardInnerSizeRatio);
         appliedConstraints.put("BOARD_BULK_PLT_ONLY",    cp.boardBulkPltOnly);  // 벌크 PLT 단위 전용(속분할 금지+1단)
+        appliedConstraints.put("BOARD_SOK_STACK_YN",     cp.boardSokStack);     // 속단위끼리 합짐(다단적재)
+        appliedConstraints.put("BOARD_SOK_MAX_ITEMS",    cp.boardSokMaxItems);
+        appliedConstraints.put("BOARD_SOK_SIZE_RATIO",   cp.boardSokSizeRatio);
         appliedConstraints.put("ALLOW_SPLIT_ITEM",      cp.allowSplit);  // SPLIT_ALLOWED 별칭 포함
         appliedConstraints.put("ROLL_SPLIT_ALLOWED",    cp.rollSplitAllowed);
         appliedConstraints.put("ROLL_INTEGER_ONLY",     cp.rollIntegerOnly);
@@ -3498,6 +3501,15 @@ public class AutoDispatchService {
         return null;
     }
 
+    /** [속단위 합짐] 합짐 스택 멤버(품목별 속수·높이) 1건 생성 — 3D뷰 "품목별 몇 속" 표시용. */
+    private Map<String, Object> _sokMember(String skukey, int sokCnt, double hMm) {
+        Map<String, Object> m = new HashMap<>();
+        m.put("SKUKEY", skukey);
+        m.put("SOK_CNT", sokCnt);
+        m.put("H_MM", Math.round(hMm));
+        return m;
+    }
+
     /** [벌크 PLT 단위 전용] 벌크 판지 1개 품목을 PLT 경계 청크(1PLT 또는 자투리PLT)로 생성.
      *   origIt: 원본 판지 아이템, chunkR: 이 청크의 연수(R), totalR: 원본 총연수(R),
      *   totalKg/totalCbm: 원본 총중량·총CBM, seq: 청크 순번, isRemnant: 자투리(1PLT 미만) 여부.
@@ -3623,6 +3635,11 @@ public class AutoDispatchService {
         cp.boardInnerStack    = cbool(C, "BOARD_INNER_STACK_YN",    false);
         cp.boardInnerMaxItems = (int) cfloat(C, "BOARD_INNER_MAX_ITEMS", 0.0);   // 0=제한없음
         cp.boardInnerSizeRatio = cfloat(C, "BOARD_INNER_SIZE_RATIO", 0.0);       // %(면적), 0=제한없음
+        // ── 판지 속단위끼리 합짐(다단적재) 제약 (BOARD_SOK_*) — ★신규★ (판지⑤ 속포장 탭) ──
+        //  BOARD_INNER_*(판지 1단 위 합짐)와 별개 — 서로 다른 속단위 품목끼리의 다단 합짐.
+        cp.boardSokStack     = cbool(C, "BOARD_SOK_STACK_YN",      false);       // N(기본)=기존 동작 유지
+        cp.boardSokMaxItems  = (int) cfloat(C, "BOARD_SOK_MAX_ITEMS", 0.0);      // 0=제한없음
+        cp.boardSokSizeRatio = cfloat(C, "BOARD_SOK_SIZE_RATIO",   0.0);         // %(면적편차), 0=면적무관
 
         // ── 원지 다단 적재높이 상한(m) (ROLL §2-2) — 신규 ──
         //  0 = 미설정(차량 가용높이만 사용). 자동배차 시 차량 톤수별 높이와 min() 연동.
@@ -3853,6 +3870,16 @@ public class AutoDispatchService {
         boolean boardInnerStack    = false;
         int     boardInnerMaxItems = 0;
         double  boardInnerSizeRatio = 0.0;
+        // ── 판지 속단위끼리 합짐(다단적재) 제약 (BOARD_SOK_*) — ★신규★ ──
+        //  ※ 위 BOARD_INNER_*(판지 1단 위에 속 얹기)와 다른 개념:
+        //     BOARD_SOK_* = 서로 다른 '속단위(1PLT 미만) 품목끼리' 같은 바닥 셀에 다단으로 쌓아올림.
+        //     (현재는 속단위 품목이 다르면 합짐 안 하고 각각 바닥 적재 → 상단 공간 낭비 해소 목적)
+        //  boardSokStack     : Y=속단위 품목끼리 합짐(다단) 허용 / N(기본)=기존(속 품목별 바닥 각각 적재)
+        //  boardSokMaxItems  : 한 합짐 스택에 함께 쌓을 속단위 품목(품목코드) 최대 수. 0=제한없음
+        //  boardSokSizeRatio : 합짐 대상 속들의 바닥면적 편차 허용비율(%, 1단 최대 바닥면적 기준). 0=면적 무관
+        boolean boardSokStack     = false;
+        int     boardSokMaxItems  = 0;
+        double  boardSokSizeRatio = 0.0;
         // ── 원지 다단 적재높이 상한(m) (ROLL §2-2) ──
         //  0 = 미설정(차량 가용높이만 사용). >0 = 차량 가용높이와 min() 적용.
         //  실제 적용 시 차량유형관리(TMS_DS_VEHICLE) 톤수별 높이값과 연동(min)됨.
@@ -4570,6 +4597,86 @@ public class AutoDispatchService {
 
         if (totalBundles == 0) return BoardPhysics3D.fail("판지 번들 없음");
 
+        // ── [속단위끼리 합짐] BOARD_SOK_STACK_YN=Y — ★신규★ (판지⑤ 속포장) ─────────────
+        //  목적: 현재 속(SOK, isPlt=false) 블록은 품목마다 '각각' 바닥 셀을 차지해 서로 다른 속
+        //        품목끼리는 다단으로 안 쌓이고 바닥에 펼쳐져 상단 공간이 낭비된다(캡처 상황).
+        //        → 바닥면적이 비슷한 서로 다른 속 품목들을 '하나의 합성 블록'으로 묶어 같은 바닥
+        //          셀에 다단으로 쌓아올려(= 합짐) 상단 공간을 활용, 바닥 점유를 줄인다.
+        //  제약: ① boardSokMaxItems  — 한 합짐 스택에 묶을 속 품목(품목코드) 최대 수 (0=제한없음)
+        //        ② boardSokSizeRatio — 묶을 속들의 바닥면적 편차가 '최대 바닥면적 × 비율%' 이내 (0=면적무관)
+        //  안전: BOARD_INNER_* 합짐(판지 1단 위) 대상(isInnerStack=true) 블록은 제외 → 중복합짐 방지.
+        //        boardSokStack=N(기본) 이면 이 블록 전처리를 건너뛰어 기존 동작 그대로 유지.
+        List<String> boardSokNotes = new ArrayList<>();
+        if (cp.boardSokStack) {
+            List<BoardBlock> sokCands = new ArrayList<>();   // 합짐 후보(속 블록)
+            List<BoardBlock> others   = new ArrayList<>();   // 그 외(단 블록 + 합짐 제외 속)
+            double maxSokArea = 0.0;
+            for (BoardBlock b : blocks) {
+                boolean sokCand = !b.isPlt && !b.isInnerStack && b.count > 0;
+                if (sokCand) { sokCands.add(b); maxSokArea = Math.max(maxSokArea, b.wMm * b.lMm); }
+                else others.add(b);
+            }
+            // 서로 다른 품목(SKUKEY)이 2종 이상일 때만 합짐 의미가 있음
+            java.util.Set<String> distinctSok = new java.util.LinkedHashSet<>();
+            for (BoardBlock b : sokCands) distinctSok.add(b.skukey);
+            if (distinctSok.size() >= 2) {
+                // 바닥면적 큰 순으로 정렬(큰 블록을 스택 바닥으로)
+                sokCands.sort(Comparator.comparingDouble((BoardBlock b) -> b.wMm * b.lMm).reversed());
+                List<BoardBlock> merged = new ArrayList<>();
+                boolean[] used = new boolean[sokCands.size()];
+                for (int i = 0; i < sokCands.size(); i++) {
+                    if (used[i]) continue;
+                    BoardBlock base = sokCands.get(i);
+                    used[i] = true;
+                    double baseArea = base.wMm * base.lMm;
+                    // 합성 블록 멤버 — 먼저 base
+                    List<Map<String,Object>> members = new ArrayList<>();
+                    java.util.Set<String> memSkus = new java.util.LinkedHashSet<>();
+                    double stackH = base.hMm * base.count;   // base 자체의 적층 높이(같은 품목 count단)
+                    members.add(_sokMember(base.skukey, base.count, base.hMm * base.count));
+                    memSkus.add(base.skukey);
+                    // 같은 스택에 합칠 다른 품목 속 찾기(면적편차·품목수 제약)
+                    for (int j = i + 1; j < sokCands.size(); j++) {
+                        if (used[j]) continue;
+                        BoardBlock cand = sokCands.get(j);
+                        if (memSkus.contains(cand.skukey)) continue;  // 같은 품목은 base에 이미 포함(품목수 1로 집계)
+                        // 품목수 제약: 0=무제한
+                        if (cp.boardSokMaxItems > 0 && memSkus.size() >= cp.boardSokMaxItems) break;
+                        // 면적편차 제약: 0=무관 / >0 이면 |candArea-baseArea| ≤ maxSokArea × 비율%
+                        double candArea = cand.wMm * cand.lMm;
+                        boolean areaOk = cp.boardSokSizeRatio <= 0
+                            || (maxSokArea > 0 && Math.abs(candArea - baseArea) <= maxSokArea * (cp.boardSokSizeRatio / 100.0));
+                        if (!areaOk) continue;
+                        // 합짐 채택: 높이 누적, 바닥면적은 둘 중 큰 쪽 유지(이미 base가 최대이나 방어)
+                        used[j] = true;
+                        stackH += cand.hMm * cand.count;
+                        members.add(_sokMember(cand.skukey, cand.count, cand.hMm * cand.count));
+                        memSkus.add(cand.skukey);
+                    }
+                    if (members.size() >= 2) {
+                        // 2종 이상 합짐 성립 → 합성 블록 1개(바닥면적=base 최대, 높이=멤버 높이 합, count=1 셀)
+                        double hCap = cp.maxBoardHeightM > 0 ? cp.maxBoardHeightM * 1000.0 : Double.MAX_VALUE;
+                        double stackHclamped = Math.min(stackH, hCap);
+                        BoardBlock comp = new BoardBlock(base.wMm, base.lMm, stackHclamped, 1, base.skukey, false);
+                        comp.isSokStack = true;
+                        comp.sokStackMembers = members;
+                        merged.add(comp);
+                        StringBuilder sb = new StringBuilder();
+                        for (Map<String,Object> m : members) sb.append(m.get("SKUKEY")).append("(").append(m.get("SOK_CNT")).append("속) ");
+                        boardSokNotes.add(String.format("[속합짐] %d종 합짐 → 1스택(바닥 %.0f×%.0fmm, 높이 %.0fmm): %s",
+                            members.size(), base.wMm, base.lMm, stackHclamped, sb.toString().trim()));
+                    } else {
+                        // 합칠 상대 없음 → base 원복(기존처럼 개별 배치)
+                        merged.add(base);
+                    }
+                }
+                // blocks 재구성: 단 블록/제외 속(others) + 합짐·잔여 속(merged)
+                blocks = new ArrayList<>();
+                blocks.addAll(others);
+                blocks.addAll(merged);
+            }
+        }
+
         // ── 2. 블록 정렬: 높이 내림차순 (높은 블록 먼저 → 바닥 안정성) ─
         blocks.sort(Comparator.comparingDouble((BoardBlock b) -> b.hMm).reversed());
 
@@ -4704,6 +4811,12 @@ public class AutoDispatchService {
         String skukey;
         boolean isPlt;   // true=단(파렛트/PLT) 블록, false=속(SOK) 블록
         boolean isInnerStack; // true=판지 위 합짐(속포장) 블록 — 1단 위 파레트 끼워 적재
+        // ── 속단위끼리 합짐(BOARD_SOK_STACK) 메타 ──
+        //  isSokStack=true 이면 이 블록은 여러 속 품목을 하나의 바닥 셀에 다단으로 합친 '합성 블록'.
+        //  sokStackMembers: 합짐에 참여한 품목별 (SKUKEY, 속수) — 3D뷰에서 "품목별 몇 속" 표시용.
+        boolean isSokStack = false;
+        java.util.List<int[]> sokDummy; // (미사용, 확장 여지)
+        java.util.List<Map<String,Object>> sokStackMembers; // [{SKUKEY, SOK_CNT, H_MM}...]
         BoardBlock(double w, double l, double h, int cnt, String sk) {
             this(w, l, h, cnt, sk, true);
         }

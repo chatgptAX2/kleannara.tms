@@ -1585,6 +1585,7 @@ textarea.sql-input{width:100%;min-height:110px;padding:14px;background:var(--bg)
 .dcon-grp-card-hdr.g-board-bulk{background:#14532d22;border-bottom:2px solid #16a34a}
 .dcon-grp-card-hdr.g-board-flex{background:#14532d22;border-bottom:2px solid #22c55e}
 .dcon-grp-card-hdr.g-board-3d{background:#14532d22;border-bottom:2px solid #4ade80}
+.dcon-grp-card-hdr.g-board-sok{background:#14532d22;border-bottom:2px solid #86efac}
 /* 혼합적재(Mixed Load) 탭 계열 — 보라 */
 .dcon-grp-card-hdr.g-mix-z{background:#4c1d9522;border-bottom:2px solid #7c3aed}
 .dcon-grp-card-hdr.g-mix-y{background:#4c1d9522;border-bottom:2px solid #8b5cf6}
@@ -12178,7 +12179,7 @@ function _psdSwitchView(view) {
       const veh = vi[v.cartype] || null;
       // 적용된 원지 최대높이/단수 제약을 미리보기에도 반영(과높이 적재 표시 방지)
       const _lc = _lvExtractLoadConstraints(v);
-      const placement = _lvComputePlacement(v.items || [], veh, _lc.rollStack, _lc.rollMaxH, _lc.boardMaxH, v.roll_layout || null, _lc.boardStack);
+      const placement = _lvComputePlacement(v.items || [], veh, _lc.rollStack, _lc.rollMaxH, _lc.boardMaxH, v.roll_layout || null, _lc.boardStack, { stack:_lc.boardSokStack, maxItems:_lc.boardSokMaxItems, sizeRatio:_lc.boardSokSizeRatio });
       /* 컨테이너가 레이아웃 잡힌 뒤 렌더 (clientWidth 확보) */
       requestAnimationFrame(() => _lvRender3D('psd-load-3d', placement, { title: v.cartype }));
     });
@@ -12319,6 +12320,10 @@ function _lvExtractLoadConstraints(v){
     rollMaxH:   num(c.ROLL_MAX_HEIGHT_M),
     boardMaxH:  num(c.MAX_BOARD_HEIGHT_M),
     boardStack: num(c.BOARD_MAX_STACK_TIER),   // 판지 최대 적재 단수(0=제한없음)
+    // ── 판지⑤ 속단위끼리 합짐(BOARD_SOK_*) — 3D뷰 속합짐 반영용 ──
+    boardSokStack:     String(c.BOARD_SOK_STACK_YN ?? '').toUpperCase() === 'Y',
+    boardSokMaxItems:  num(c.BOARD_SOK_MAX_ITEMS),   // 0=제한없음
+    boardSokSizeRatio: num(c.BOARD_SOK_SIZE_RATIO),  // %(면적편차), 0=면적무관
   };
 }
 
@@ -12329,7 +12334,7 @@ function _lvExtractLoadConstraints(v){
    좌표계(mm): 원점=적재함 좌하 앞모서리, X=너비, Y=길이(차량 진행방향), Z=높이.
    "정돈된 형태" = 알고리즘이 산출하는 격자 셀 위치를 그대로 사용(랜덤 없음).
    ──────────────────────────────────────────────────────────────── */
-function _lvComputePlacement(items, veh, ROLL_MAX_STACK, ROLL_MAX_HEIGHT_M, BOARD_MAX_HEIGHT_M, rollLayout, BOARD_MAX_STACK) {
+function _lvComputePlacement(items, veh, ROLL_MAX_STACK, ROLL_MAX_HEIGHT_M, BOARD_MAX_HEIGHT_M, rollLayout, BOARD_MAX_STACK, BOARD_SOK) {
   const dims = _lvVehDims(veh);
   const carWmm = dims.wid * 1000.0;
   const carLmm = dims.len * 1000.0;
@@ -12716,6 +12721,91 @@ function _lvComputePlacement(items, veh, ROLL_MAX_STACK, ROLL_MAX_HEIGHT_M, BOAR
     if (sokCount > 0) _placeUnits(sokCount, hSokMm, '속');   // 잔여를 속으로
   });
 
+  // ── [속단위끼리 합짐] BOARD_SOK_STACK — ★신규★ (판지⑤ 속포장) ────────────────────
+  //  목적: 위 forEach 는 속(unitKind==='속') 블록을 품목마다 '각각' 바닥 셀에 배치한다.
+  //        → 서로 다른 속 품목이 바닥에 펼쳐져 상단 공간 낭비(캡처 상황).
+  //        BOARD_SOK.stack=Y 이면, 바닥면적이 비슷한 서로 다른 속 품목들을 '한 바닥 셀'에
+  //        모아 z축으로 쌓아올려(= 합짐) 바닥 점유를 줄이고 상단 공간을 활용한다.
+  //  방법: 기존 속 블록을 걷어내고, 품목(sku)별 1열(1 바닥셀)로 묶어 합짐 스택으로 재배치.
+  //        · 면적편차 제약(sizeRatio%) / 최대 품목수(maxItems) 적용.
+  //        · 합짐 스택은 같은 (x,y) 를 공유하고 z 를 품목 높이만큼 누적.
+  //        · 각 블록에 sokStackLabel(= "A(2속)·B(1속)...") 과 sokMemberSku 를 실어 3D 라벨에 표시.
+  //  안전: BOARD_SOK.stack!==true(기본) 이면 아무 것도 하지 않아 기존 동작 그대로 유지.
+  const _sok = BOARD_SOK || {};
+  if (_sok.stack) {
+    // 속 블록만 수집(판지 type, unitKind==='속')
+    const sokBlocks = blocks.filter(b => b.type === 'board' && b.unitKind === '속');
+    // 품목(sku)별 그룹화 — 같은 품목은 한 묶음(대표 1개 셀로 집계)
+    const bySku = new Map();   // sku → { w,l,h(1속높이), color,label,idx,sku, cnt, maxZ }
+    sokBlocks.forEach(b => {
+      let g = bySku.get(b.sku);
+      if (!g) { g = { w:b.w, l:b.l, h:b.h, color:b.color, label:b.label, idx:b.idx, sku:b.sku, cnt:0 }; bySku.set(b.sku, g); }
+      g.cnt += 1;                       // 이 품목의 속 개수(블록=1속)
+      g.h    = Math.max(g.h, b.h);      // 1속 높이(대표)
+    });
+    const skuGroups = Array.from(bySku.values());
+    if (skuGroups.length >= 2) {
+      // 바닥면적 큰 순 정렬(큰 품목을 스택 바닥으로)
+      skuGroups.sort((a,b) => (b.w*b.l) - (a.w*a.l));
+      const maxArea = Math.max(...skuGroups.map(g => g.w*g.l));
+      // 합짐 스택 구성(면적편차·품목수 제약)
+      const stacks = [];                // [[group,...], ...]
+      const usedG = new Set();
+      for (let i=0;i<skuGroups.length;i++){
+        if (usedG.has(i)) continue;
+        const base = skuGroups[i]; usedG.add(i);
+        const members = [base]; const baseArea = base.w*base.l;
+        for (let j=i+1;j<skuGroups.length;j++){
+          if (usedG.has(j)) continue;
+          if (_sok.maxItems > 0 && members.length >= _sok.maxItems) break;
+          const cand = skuGroups[j]; const candArea = cand.w*cand.l;
+          const areaOk = !(_sok.sizeRatio > 0) || (maxArea>0 && Math.abs(candArea-baseArea) <= maxArea*(_sok.sizeRatio/100));
+          if (!areaOk) continue;
+          usedG.add(j); members.push(cand);
+        }
+        stacks.push(members);
+      }
+      // 2종 이상 묶인 스택이 하나라도 있으면 속 블록을 재배치
+      const hasMerge = stacks.some(s => s.length >= 2);
+      if (hasMerge) {
+        // 기존 속 블록 제거 후, 속 스택을 바닥 커서(curY)에 이어서 재배치
+        for (let k=blocks.length-1;k>=0;k--){ if (blocks[k].type==='board' && blocks[k].unitKind==='속') blocks.splice(k,1); }
+        // 단 블록이 쓰던 바닥 커서 뒤(현재 curY)부터 속 스택 재배치
+        if (curX > 0) { curY += curShelfL + GAP; curX = 0; curShelfL = 0; }
+        let sokNo = 0;
+        stacks.forEach(members => {
+          // 이 스택의 바닥면적 = 멤버 중 최대(바닥에 큰 품목), 라벨 = 품목별 속수
+          const bw = Math.max(...members.map(m=>m.w));
+          const bl = Math.max(...members.map(m=>m.l));
+          const stackLabel = members.map(m => `${(m.label||m.sku||'').toString().slice(0,10)}(${m.cnt}속)`).join('·');
+          if (curX + bw > carWmm + 0.5) { curY += curShelfL + GAP; curX = 0; curShelfL = bl; }
+          if (curShelfL <= 0) curShelfL = bl;
+          if (curY + bl > carLmm + 0.5) return; // Y 초과 → 이 스택 스킵(바닥 부족)
+          // z 누적으로 품목별 속을 번갈아 쌓음(높이 상한 boardCapMm 까지)
+          let z = 0;
+          members.forEach(m => {
+            for (let s=0; s<m.cnt; s++) {
+              if (z + m.h > boardCapMm + 0.5) break;   // 높이 상한 초과 → 중단
+              blocks.push({
+                x: curX, y: curY, z: z,
+                w: bw, l: bl, h: m.h,
+                color: m.color, type:'board', label: m.label, idx: m.idx, sku: m.sku,
+                cyl:false, no: ++sokNo,
+                tier: 0, totalTiers: 0,
+                unitKind: '속',
+                sokStack: members.length >= 2,          // 합짐 스택 여부
+                sokStackLabel: members.length >= 2 ? stackLabel : '',  // 3D 라벨: 품목별 속수
+                sokMemberCnt: m.cnt                      // 이 품목의 속 수
+              });
+              z += m.h;
+            }
+          });
+          curX += bw + GAP;
+        });
+      }
+    }
+  }
+
   /* ── 파렛트 footprint 산출 (요청1: 파렛트 너비 = 화물 너비) ──
      화물이 실제 점유한 X(너비)/Y(길이) 범위를 구해 그 위에만 파렛트를 깔고,
      화물은 파렛트 높이(palHgt)만큼 위로 들어올린다(파렛트 위에 적재). */
@@ -13046,6 +13136,12 @@ function _lvRender3D(containerId, placement, opts) {
         tl.position.set(cxm, cym, czm + bl*0.5 + 0.001);
         tl.scale.set(carW*0.16, carW*0.06, 1);
         grp.add(tl);
+      } else if (b.sokStack && b.sokMemberCnt > 0) {
+        // [속단위 합짐] 합짐 스택의 각 속 품목 블록에 'N속' 라벨 표시 (요청: 품목별 몇 속인지).
+        const tl = _lvTierSprite(`${b.sokMemberCnt}속`);
+        tl.position.set(cxm, cym, czm + bl*0.5 + 0.001);
+        tl.scale.set(carW*0.16, carW*0.06, 1);
+        grp.add(tl);
       }
     }
     // [요청2] 하단 테이블 ↔ 3D 하이라이트 연동용: 메쉬에 품목 인덱스/원색 기록
@@ -13281,7 +13377,7 @@ function _lvRenderLoadCanvas2D(canvas, wrap, items, veh, view, rollLayout, loadC
 
   /* ── 실제 배치 좌표 (3D와 동일) — 원지 최대높이/단수 + 판지 최대단수 제약 반영 ── */
   const _lc = loadCons || { rollStack:0, rollMaxH:0, boardMaxH:0, boardStack:0 };
-  const placement = _lvComputePlacement(items||[], veh, _lc.rollStack||0, _lc.rollMaxH||0, _lc.boardMaxH||0, rollLayout || null, _lc.boardStack||0);
+  const placement = _lvComputePlacement(items||[], veh, _lc.rollStack||0, _lc.rollMaxH||0, _lc.boardMaxH||0, rollLayout || null, _lc.boardStack||0, { stack:!!_lc.boardSokStack, maxItems:_lc.boardSokMaxItems||0, sizeRatio:_lc.boardSokSizeRatio||0 });
   const carWmm = placement.car.W, carLmm = placement.car.L;
   const palHmm = placement.car.palHgt || 0;
 
@@ -26353,6 +26449,13 @@ const DCON_KEY_META = {
   BOARD_INNER_STACK_YN:{ label:'[판지] 합짐 유무', unit:'Y/N', op:'=', type:'BOARD_3D_VERIFY', hint:'Y=판지 위에 속포장(속단위) 합짐 적재 허용 / N=합짐 금지' },
   BOARD_INNER_MAX_ITEMS:{ label:'[판지] 합짐 속포장 최대 품목수', unit:'품목', op:'<=', type:'BOARD_3D_VERIFY', hint:'합짐 가능한 속포장 최대 품목수(품목코드 기준). 0/미설정=제한없음' },
   BOARD_INNER_SIZE_RATIO:{ label:'[판지] 합짐 1단규격 대비 허용비율', unit:'%', op:'<=', type:'BOARD_3D_VERIFY', hint:'합짐 속포장의 바닥 면적이 판지 1단 규격(면적) 대비 허용 비율 이내여야 합짐(예: 5, 10). 면적 기준' },
+  /* 판지⑤ 속포장(속단위끼리 합짐) 제약 — BOARD_SOK_STACK 탭 ─────────────────────────
+     ※ BOARD_INNER_*(판지④)와 다른 개념:
+        · BOARD_INNER_* : 판지 1단(1PLT) '위에' 속포장을 얹는 합짐.
+        · BOARD_SOK_*   : 서로 다른 '속단위 품목끼리' 다단으로 합짐(바닥 펼침 방지, 상단 공간 활용). */
+  BOARD_SOK_STACK_YN:{ label:'[판지] 속단위 합짐유무', unit:'Y/N', op:'=', type:'BOARD_SOK_STACK', hint:'Y=속단위(1PLT 미만) 품목끼리 서로 다단으로 합짐(쌓아올림)하여 상단 공간 활용 / N=기존(속단위 품목별 바닥 각각 적재). ※판지④ 합짐(BOARD_INNER_*, 판지 1단 위 적재)과 별개' },
+  BOARD_SOK_MAX_ITEMS:{ label:'[판지] 합짐 속포장 품목 수', unit:'품목', op:'<=', type:'BOARD_SOK_STACK', hint:'한 합짐 스택에 함께 쌓을 수 있는 속단위 품목(품목코드 기준) 최대 수. 예: 3=서로 다른 속 품목 3종까지 한 스택에 적층. 0/미설정=제한없음' },
+  BOARD_SOK_SIZE_RATIO:{ label:'[판지] 속단위 합짐 1단규격 대비 허용비율', unit:'%', op:'<=', type:'BOARD_SOK_STACK', hint:'합짐 대상 속단위 품목들의 바닥 면적 편차가 판지 1단 규격(최대 바닥면적) 대비 이 비율 이내여야 같은 스택으로 합짐. 예: 20=바닥면적이 20% 이내로 비슷한 속끼리만 합짐(안정성). 0/미설정=면적 무관 합짐' },
   /* MIX_MATERIAL — 원지+판지 재질 혼적 */
   ALLOW_MATERIAL_MIX:{ label:'원지+판지 혼적 허용', unit:'Y/N', op:'=', type:'MIX_MATERIAL', hint:'Y=원지 차량의 여유공간(바닥 Y축)에 판지를 함께 적재하여 한 차량에 혼적 / N=재질별 차량 분리 배차(원지·판지 각각 별도 차량)' },
   MIX_UNIFIED_VEHICLE_YN:{ label:'원지+판지 합산중량 통합 단일차량', unit:'Y/N', op:'=', type:'MIX_MATERIAL', hint:'Y=같은 그룹의 원지 총중량+판지 총중량을 합산하여 그 합을 한 번에 실을 수 있는 더 큰 차량 1대로 통합 배차(2대→1대 효율화, 중량·높이 검증 통과 시) / N=재질별 개별 배차. ※ALLOW_MATERIAL_MIX=Y 선행 필요' },
@@ -27643,6 +27746,7 @@ const DCON_GRP_META = {
   BOARD_BULK_SPLIT: { icon:'📋', label:'판지② 벌크·속포장 제약',   cls:'g-board-bulk',  desc:'벌크=1PLT 정수 단위 / 속포장=속 단위 분할 허용, 판지 위 추가 적재 (엑셀§3-2)' },
   BOARD_FLEX_SPLIT: { icon:'✂️', label:'판지③ 유연 분할 선적',      cls:'g-board-flex',  desc:'차량 한계 도달 시 초과분(속단위)만 후속 차량에 정확히 배정 (엑셀§3-3)' },
   BOARD_3D_VERIFY:  { icon:'📦', label:'판지④ 3D 물리 검증',        cls:'g-board-3d',    desc:'판지 Dead Space 포함 3D 블록 검증, 최대 적재 높이 검증 (엑셀§3-4)' },
+  BOARD_SOK_STACK:  { icon:'🧩', label:'판지⑤ 속포장(속단위 합짐)',  cls:'g-board-sok',   desc:'속단위(1PLT 미만) 품목끼리 서로 다단으로 합짐 적재하여 상단 공간 활용 (판지④ 판지 위 합짐과 별개 — 속끼리의 합짐)' },
   /* ── 혼합적재(Mixed Load) 탭 ── */
   MIX_MATERIAL:   { icon:'🔗', label:'혼적⓪ 원지+판지 재질 혼적',  cls:'g-mix-material', desc:'Y=원지 차량 여유공간(바닥 Y축)에 판지 함께 적재하여 한 차량 혼적 / N=재질별 차량 분리 배차' },
   MIX_Z_AXIS:     { icon:'⬆️', label:'혼적① Z축 수직 적재 순서',  cls:'g-mix-z',       desc:'원지 하단·판지 상단 강제 고정 — 물리적 압착 파손 방지 핵심 (엑셀§4-1)' },
@@ -27908,7 +28012,7 @@ function _dconSpRenderTabs() {
     'GLOBAL','VEHICLE','CARTYPE','CARGO','PARTNER',
     'ENTRY_TON','FORKLIFT','DYNAMIC','PTNR_MULTI','DYNAMIC_ZONE',
     'ROLL_UNIT','ROLL_STACK','ROLL_INCH_MIX','ROLL_3D_VERIFY',
-    'BOARD_CBM_WEIGHT','BOARD_BULK_SPLIT','BOARD_FLEX_SPLIT','BOARD_3D_VERIFY',
+    'BOARD_CBM_WEIGHT','BOARD_BULK_SPLIT','BOARD_FLEX_SPLIT','BOARD_3D_VERIFY','BOARD_SOK_STACK',
     'MIX_MATERIAL','MIX_Z_AXIS','MIX_Y_LIFO','MIX_DUAL_VERIFY',
     'HL_AUTOPLT',
     'COST'
@@ -27973,7 +28077,7 @@ function _dconSpRenderTabs() {
        HL 화면에서는 원지(ROLL_*)·판지(BOARD_*)·혼적(MIX_*) 탭 전체 숨김.
        (PS 영향 없음: DCON.scope 로만 분기, PS는 기존 동작 그대로 유지) */
   const _ROLL_TABS  = ['ROLL_UNIT','ROLL_STACK','ROLL_INCH_MIX','ROLL_3D_VERIFY'];
-  const _BOARD_TABS = ['BOARD_CBM_WEIGHT','BOARD_BULK_SPLIT','BOARD_FLEX_SPLIT','BOARD_3D_VERIFY'];
+  const _BOARD_TABS = ['BOARD_CBM_WEIGHT','BOARD_BULK_SPLIT','BOARD_FLEX_SPLIT','BOARD_3D_VERIFY','BOARD_SOK_STACK'];
   const _HL_HIDE_TABS = [..._ROLL_TABS, ..._BOARD_TABS, ..._MIX_TABS];
   /* ★ HL 전용: 자동설정PLT 배차 탭(HL_AUTOPLT) — HL에서만 항상 표시, PS에서는 숨김.
        (PS 출고예정정보·배차 무영향: DCON.scope 로만 분기) */
@@ -28271,7 +28375,7 @@ function _dconSpRenderTable(rows, ft, tab) {
   // ★ HL배차는 원지/판지 품목 없음 → 원지(ROLL_*)·판지(BOARD_*)·혼적(MIX_*) 탭 제약 자동 보충 스킵 (PS는 기존 동작 유지)
   const _hlSuppress = (DCON.scope === 'HL') && [
     'ROLL_UNIT','ROLL_STACK','ROLL_INCH_MIX','ROLL_3D_VERIFY',
-    'BOARD_CBM_WEIGHT','BOARD_BULK_SPLIT','BOARD_FLEX_SPLIT','BOARD_3D_VERIFY',
+    'BOARD_CBM_WEIGHT','BOARD_BULK_SPLIT','BOARD_FLEX_SPLIT','BOARD_3D_VERIFY','BOARD_SOK_STACK',
     'MIX_MATERIAL','MIX_Z_AXIS','MIX_Y_LIFO','MIX_DUAL_VERIFY'
   ].includes(tab);
   if (DCON.selSetId && !_hlSuppress) {
@@ -29929,6 +30033,8 @@ const _DCON_BOARD_CBM_KEYS = ['BOARD_CBM_CHECK_YN', 'BOARD_MAX_TON_RATIO', 'BOAR
 const _DCON_BOARD_BULK_KEYS = ['BOARD_BULK_INTEGER_ONLY', 'BOARD_INNER_SPLIT_ALLOW'];
 /* 판지④ 3D 물리 검증 제약 키(최대높이/차량연동 포함) — BOARD_3D_VERIFY 탭으로 정규화. */
 const _DCON_BOARD_3D_KEYS = ['MAX_BOARD_HEIGHT_M', 'BOARD_HEIGHT_VEH_LINK_YN', 'BOARD_3D_CHECK_YN', 'BOARD_3D_DEAD_SPACE_PCT', 'BOARD_PALLET_APPLY_YN', 'BOARD_PALLET_DEDUCT_M', 'BOARD_INNER_STACK_YN', 'BOARD_INNER_MAX_ITEMS', 'BOARD_INNER_SIZE_RATIO'];
+/* 판지⑤ 속포장(속단위끼리 합짐) 제약 키 — BOARD_SOK_STACK 탭으로 정규화. (판지④ BOARD_INNER_* 와 별개) */
+const _DCON_BOARD_SOK_KEYS = ['BOARD_SOK_STACK_YN', 'BOARD_SOK_MAX_ITEMS', 'BOARD_SOK_SIZE_RATIO'];
 function _dconNormalizeMixMaterialType(rows) {
   if (!Array.isArray(rows)) return rows;
   rows.forEach(r => {
@@ -29963,6 +30069,10 @@ function _dconNormalizeMixMaterialType(rows) {
     // 판지 3D 물리검증(최대높이/차량연동 포함) 제약은 BOARD_3D_VERIFY(판지④) 탭으로 정규화
     if (r && _DCON_BOARD_3D_KEYS.includes(r.CONST_KEY) && r.CONST_TYPE !== 'BOARD_3D_VERIFY') {
       r.CONST_TYPE = 'BOARD_3D_VERIFY';
+    }
+    // 판지⑤ 속포장(속단위끼리 합짐) 제약은 BOARD_SOK_STACK 탭으로 정규화
+    if (r && _DCON_BOARD_SOK_KEYS.includes(r.CONST_KEY) && r.CONST_TYPE !== 'BOARD_SOK_STACK') {
+      r.CONST_TYPE = 'BOARD_SOK_STACK';
     }
   });
   return _dconDedupRows(rows);
