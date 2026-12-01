@@ -26466,16 +26466,16 @@ const DCON_KEY_META = {
   /* 판지⑤ 속포장(속단위끼리 합짐) 제약 — BOARD_SOK_STACK 탭 (자동보충용 KEY_META) ─────────
      ※ 이 블록이 있어야 '판지⑤ 속포장' 탭을 열 때 세트에 마스터가 없어도 신규행(_autoFill)으로
        자동 노출되어 Y/N·값 저장이 가능하다(저장 시 findOrCreateConstMaster 가 마스터 생성). */
-  BOARD_SOK_STACK_YN:{ label:'[판지] 속단위 합짐유무', unit:'Y/N', op:'=', type:'BOARD_SOK_STACK', hint:'Y=속단위(1PLT 미만) 품목끼리 서로 다단으로 합짐(쌓아올림)하여 상단 공간 활용 / N=기존(속단위 품목별 바닥 각각 적재). ※판지④ 합짐(BOARD_INNER_*, 판지 1단 위 적재)과 별개' },
-  BOARD_SOK_MAX_ITEMS:{ label:'[판지] 합짐 속포장 품목 수', unit:'품목', op:'<=', type:'BOARD_SOK_STACK', hint:'한 합짐 스택에 함께 쌓을 수 있는 속단위 품목(품목코드 기준) 최대 수. 예: 3=서로 다른 속 품목 3종까지 한 스택에 적층. 0/미설정=제한없음' },
-  BOARD_SOK_SIZE_RATIO:{ label:'[판지] 속단위 합짐 1단규격 대비 허용비율', unit:'%', op:'<=', type:'BOARD_SOK_STACK', hint:'합짐 대상 속단위 품목들의 바닥 면적 편차가 판지 1단 규격(최대 바닥면적) 대비 이 비율 이내여야 같은 스택으로 합짐. 예: 20=바닥면적이 20% 이내로 비슷한 속끼리만 합짐(안정성). 0/미설정=면적 무관 합짐' },
+  BOARD_SOK_STACK_YN:{ label:'속단위 합짐 사용여부', unit:'Y/N', op:'=', type:'BOARD_SOK_STACK', hint:'Y=속단위(1PLT 미만) 품목끼리 서로 다단으로 쌓아(합짐) 상단 공간 활용 / N=기존처럼 속단위 품목을 바닥에 각각 적재. ※판지④ 합짐(판지 1단 위에 속 얹기)과는 다른 개념(속끼리의 합짐)' },
+  BOARD_SOK_MAX_ITEMS:{ label:'한 스택에 합칠 최대 품목 수', unit:'품목', op:'<=', type:'BOARD_SOK_STACK', hint:'한 합짐 더미(스택)에 함께 쌓을 수 있는 서로 다른 속단위 품목 최대 개수. 예: 3=품목 3종까지 한 더미에 적층. 0/미설정=제한없음' },
+  BOARD_SOK_SIZE_RATIO:{ label:'합칠 품목 간 바닥면적 허용차이(%)', unit:'%', op:'<=', type:'BOARD_SOK_STACK', hint:'서로 합칠 속단위 품목들의 바닥면적(가로×세로) 차이가 이 비율 이내여야 같은 더미로 합짐. 예: 10=바닥면적이 10% 이내로 비슷한 속끼리만 합짐(엄격). 값을 키울수록(예:40) 면적이 달라도 합쳐짐. 0/미설정=면적 무관(전부 합짐)' },
   /* 판지⑤ 속포장(속단위끼리 합짐) 제약 — BOARD_SOK_STACK 탭 ─────────────────────────
      ※ BOARD_INNER_*(판지④)와 다른 개념:
         · BOARD_INNER_* : 판지 1단(1PLT) '위에' 속포장을 얹는 합짐.
         · BOARD_SOK_*   : 서로 다른 '속단위 품목끼리' 다단으로 합짐(바닥 펼침 방지, 상단 공간 활용). */
-  BOARD_SOK_STACK_YN:{ label:'[판지] 속단위 합짐유무', unit:'Y/N', op:'=', type:'BOARD_SOK_STACK', hint:'Y=속단위(1PLT 미만) 품목끼리 서로 다단으로 합짐(쌓아올림)하여 상단 공간 활용 / N=기존(속단위 품목별 바닥 각각 적재). ※판지④ 합짐(BOARD_INNER_*, 판지 1단 위 적재)과 별개' },
-  BOARD_SOK_MAX_ITEMS:{ label:'[판지] 합짐 속포장 품목 수', unit:'품목', op:'<=', type:'BOARD_SOK_STACK', hint:'한 합짐 스택에 함께 쌓을 수 있는 속단위 품목(품목코드 기준) 최대 수. 예: 3=서로 다른 속 품목 3종까지 한 스택에 적층. 0/미설정=제한없음' },
-  BOARD_SOK_SIZE_RATIO:{ label:'[판지] 속단위 합짐 1단규격 대비 허용비율', unit:'%', op:'<=', type:'BOARD_SOK_STACK', hint:'합짐 대상 속단위 품목들의 바닥 면적 편차가 판지 1단 규격(최대 바닥면적) 대비 이 비율 이내여야 같은 스택으로 합짐. 예: 20=바닥면적이 20% 이내로 비슷한 속끼리만 합짐(안정성). 0/미설정=면적 무관 합짐' },
+  BOARD_SOK_STACK_YN:{ label:'속단위 합짐 사용여부', unit:'Y/N', op:'=', type:'BOARD_SOK_STACK', hint:'Y=속단위(1PLT 미만) 품목끼리 서로 다단으로 쌓아(합짐) 상단 공간 활용 / N=기존처럼 속단위 품목을 바닥에 각각 적재. ※판지④ 합짐(판지 1단 위에 속 얹기)과는 다른 개념(속끼리의 합짐)' },
+  BOARD_SOK_MAX_ITEMS:{ label:'한 스택에 합칠 최대 품목 수', unit:'품목', op:'<=', type:'BOARD_SOK_STACK', hint:'한 합짐 더미(스택)에 함께 쌓을 수 있는 서로 다른 속단위 품목 최대 개수. 예: 3=품목 3종까지 한 더미에 적층. 0/미설정=제한없음' },
+  BOARD_SOK_SIZE_RATIO:{ label:'합칠 품목 간 바닥면적 허용차이(%)', unit:'%', op:'<=', type:'BOARD_SOK_STACK', hint:'서로 합칠 속단위 품목들의 바닥면적(가로×세로) 차이가 이 비율 이내여야 같은 더미로 합짐. 예: 10=바닥면적이 10% 이내로 비슷한 속끼리만 합짐(엄격). 값을 키울수록(예:40) 면적이 달라도 합쳐짐. 0/미설정=면적 무관(전부 합짐)' },
   /* MIX_MATERIAL — 원지+판지 재질 혼적 */
   ALLOW_MATERIAL_MIX:{ label:'원지+판지 혼적 허용', unit:'Y/N', op:'=', type:'MIX_MATERIAL', hint:'Y=원지 차량의 여유공간(바닥 Y축)에 판지를 함께 적재하여 한 차량에 혼적 / N=재질별 차량 분리 배차(원지·판지 각각 별도 차량)' },
   MIX_UNIFIED_VEHICLE_YN:{ label:'원지+판지 합산중량 통합 단일차량', unit:'Y/N', op:'=', type:'MIX_MATERIAL', hint:'Y=같은 그룹의 원지 총중량+판지 총중량을 합산하여 그 합을 한 번에 실을 수 있는 더 큰 차량 1대로 통합 배차(2대→1대 효율화, 중량·높이 검증 통과 시) / N=재질별 개별 배차. ※ALLOW_MATERIAL_MIX=Y 선행 필요' },
