@@ -12759,7 +12759,16 @@ function _lvComputePlacement(items, veh, ROLL_MAX_STACK, ROLL_MAX_HEIGHT_M, BOAR
           if (usedG.has(j)) continue;
           if (_sok.maxItems > 0 && members.length >= _sok.maxItems) break;
           const cand = skuGroups[j]; const candArea = cand.w*cand.l;
-          const areaOk = !(_sok.sizeRatio > 0) || (maxArea>0 && Math.abs(candArea-baseArea) <= maxArea*(_sok.sizeRatio/100));
+          // 면적편차: 두 품목 바닥면적이 '서로 sizeRatio% 이내로 비슷'해야 합짐(서버 AutoDispatchService 와 동일 식).
+          //  [수정] 과거 |candArea-baseArea| ≤ maxArea×ratio%(절대 면적차) → 과도하게 엄격해 현실 데이터서 거의 합짐 안 됨.
+          //  → 면적비: min/max ≥ (1 - ratio/100). 예) ratio=10 → 작은 면적이 큰 면적의 90% 이상이면 합짐.
+          let areaOk;
+          if (!(_sok.sizeRatio > 0)) {
+            areaOk = true;  // 0=면적 무관
+          } else {
+            const big = Math.max(candArea, baseArea), small = Math.min(candArea, baseArea);
+            areaOk = big > 0 && (small / big) >= (1 - _sok.sizeRatio/100);
+          }
           if (!areaOk) continue;
           usedG.add(j); members.push(cand);
         }
@@ -14171,6 +14180,11 @@ async function psdAutoDispatch() {
     const vehicles = data.vehicles || [];
     /* 자동배차로 발생한 납품분할 대상 보관 — 배차 저장 확정 시 SAP RFC(Z_TMS_DELIVERY_SPLIT) 적용 */
     _psdAutoSplitTargets = data.split_targets || [];
+    /* [버그수정] 서버 applied_constraints 는 응답 최상위에만 1개 오므로, 미리보기 3D뷰
+       (_lvExtractLoadConstraints 가 v._autoMeta.constraints 를 읽음)에서 제약을 못 받아
+       속단위 합짐(BOARD_SOK_STACK_YN) 등이 미반영됐다. → 각 차량 v 에 _autoMeta 주입. */
+    const _autoMetaPsd = { method:'AUTO', constraints: data.applied_constraints || null };
+    vehicles.forEach(v => { if (v && !v._autoMeta) v._autoMeta = _autoMetaPsd; });
     psdShowAutoResultModal(vehicles, objNm);
   } catch(e) {
     if (statusEl) statusEl.textContent = '';

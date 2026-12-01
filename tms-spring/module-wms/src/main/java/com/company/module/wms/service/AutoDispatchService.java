@@ -4642,10 +4642,20 @@ public class AutoDispatchService {
                         if (memSkus.contains(cand.skukey)) continue;  // 같은 품목은 base에 이미 포함(품목수 1로 집계)
                         // 품목수 제약: 0=무제한
                         if (cp.boardSokMaxItems > 0 && memSkus.size() >= cp.boardSokMaxItems) break;
-                        // 면적편차 제약: 0=무관 / >0 이면 |candArea-baseArea| ≤ maxSokArea × 비율%
+                        // 면적편차 제약: 0=무관 / >0 이면 두 품목 바닥면적이 '서로 비율% 이내로 비슷'해야 합짐.
+                        //  [수정] 과거: |candArea-baseArea| ≤ maxSokArea×비율% (절대 면적차 기준 → 과도하게 엄격,
+                        //        UI 힌트 '면적이 ratio% 이내로 비슷'과 불일치 → 현실 데이터에서 거의 합짐 안 됨).
+                        //  → 면적비 기준으로 교정: min/max ≥ (1 - 비율%/100).
+                        //    예) ratio=10 → 작은 면적이 큰 면적의 90% 이상이면 합짐(= 면적이 10% 이내로 비슷).
                         double candArea = cand.wMm * cand.lMm;
-                        boolean areaOk = cp.boardSokSizeRatio <= 0
-                            || (maxSokArea > 0 && Math.abs(candArea - baseArea) <= maxSokArea * (cp.boardSokSizeRatio / 100.0));
+                        boolean areaOk;
+                        if (cp.boardSokSizeRatio <= 0) {
+                            areaOk = true;  // 0=면적 무관(아무 속끼리나 합짐)
+                        } else {
+                            double big   = Math.max(candArea, baseArea);
+                            double small = Math.min(candArea, baseArea);
+                            areaOk = big > 0 && (small / big) >= (1.0 - cp.boardSokSizeRatio / 100.0);
+                        }
                         if (!areaOk) continue;
                         // 합짐 채택: 높이 누적, 바닥면적은 둘 중 큰 쪽 유지(이미 base가 최대이나 방어)
                         used[j] = true;
