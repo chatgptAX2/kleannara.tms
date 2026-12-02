@@ -12321,7 +12321,12 @@ function _lvExtractLoadConstraints(v){
     boardMaxH:  num(c.MAX_BOARD_HEIGHT_M),
     boardStack: num(c.BOARD_MAX_STACK_TIER),   // 판지 최대 적재 단수(0=제한없음)
     // ── 판지⑤ 속단위끼리 합짐(BOARD_SOK_*) — 3D뷰 속합짐 반영용 ──
-    boardSokStack:     String(c.BOARD_SOK_STACK_YN ?? '').toUpperCase() === 'Y',
+    //  [버그수정] 서버 applied_constraints.BOARD_SOK_STACK_YN 은 Java boolean →
+    //    JSON 에서 true/false(불리언)로 직렬화된다. 기존엔 String(...).toUpperCase()==='Y'
+    //    로만 비교해 boolean true 가 'TRUE'!=='Y' → 항상 false → 합짐 로직 미작동했다.
+    //    → boolean true / 문자열 'Y'/'TRUE'/'1' 를 모두 '사용'으로 인식하도록 교정.
+    boardSokStack:     (c.BOARD_SOK_STACK_YN === true
+                        || ['Y','TRUE','1'].includes(String(c.BOARD_SOK_STACK_YN ?? '').toUpperCase())),
     boardSokMaxItems:  num(c.BOARD_SOK_MAX_ITEMS),   // 0=제한없음
     boardSokSizeRatio: num(c.BOARD_SOK_SIZE_RATIO),  // %(면적편차), 0=면적무관
   };
