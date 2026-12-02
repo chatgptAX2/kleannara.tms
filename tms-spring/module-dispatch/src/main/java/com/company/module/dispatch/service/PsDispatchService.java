@@ -907,29 +907,47 @@ public class PsDispatchService {
                     }
 
                     // TMS_PS_DISPATCH_D INSERT → MariaDB tmsEm
-                    tmsEm.createNativeQuery("""
-                        INSERT INTO KNRAWMS.TMS_PS_DISPATCH_D
-                          (DISPATCH_NO,SEQ,SHPOKY,SHPOIT,SKUKEY,DESC01,
-                           QTSHPO,UOMKEY,DPTNKY,DPTNM,IS_SPLIT,ORG_SHPOKY,ORG_SHPOIT,
-                           GRSWGT,KG_WEIGHT)
-                        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
-                        """)
-                      .setParameter(1,  dispatchNo)
-                      .setParameter(2,  seq++)
-                      .setParameter(3,  shpoky)
-                      .setParameter(4,  shpoit)
-                      .setParameter(5,  it.getSkukey())
-                      .setParameter(6,  it.getDesc01())
-                      .setParameter(7,  it.getQtshpo() == null ? 0.0 : it.getQtshpo())
-                      .setParameter(8,  it.getUomkey() == null ? "KG" : it.getUomkey())
-                      .setParameter(9,  it.getDptnky())
-                      .setParameter(10, clipBytes(it.getDptnm(), 100))   // DPTNM=VARCHAR2(100 BYTE) 초과 방지(ORA-12899)
-                      .setParameter(11, it.getIsSplit() == null ? 0 : it.getIsSplit())
-                      .setParameter(12, it.getOrgShpoky())
-                      .setParameter(13, it.getOrgShpoit())
-                      .setParameter(14, it.getGrswgt() == null ? 0.0 : it.getGrswgt())
-                      .setParameter(15, it.getKgWeight() == null ? 0.0 : it.getKgWeight())
-                      .executeUpdate();
+                    //  ★[중복 방어/정리] UK_PS_DISPATCH_D(DISPATCH_NO,SHPOKY,SHPOIT) 유니크 위반(ORA-00001)
+                    //    등 INSERT 오류가 나면, 이 차량(dispatchNo)에 '부분 저장된' TMS_PS_DISPATCH_D/H 를
+                    //    즉시 삭제(정리)한 뒤 런타임 예외를 던져 전체 트랜잭션을 롤백시킨다.
+                    //    (원인: 자동배차 원지 납품분할 시 같은 원본에서 나온 조각이 같은 차량에 담겨
+                    //     동일 (SHPOKY,SHPOIT) 가 중복될 수 있음. 중복 레코드가 남지 않도록 보장.)
+                    try {
+                        tmsEm.createNativeQuery("""
+                            INSERT INTO KNRAWMS.TMS_PS_DISPATCH_D
+                              (DISPATCH_NO,SEQ,SHPOKY,SHPOIT,SKUKEY,DESC01,
+                               QTSHPO,UOMKEY,DPTNKY,DPTNM,IS_SPLIT,ORG_SHPOKY,ORG_SHPOIT,
+                               GRSWGT,KG_WEIGHT)
+                            VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+                            """)
+                          .setParameter(1,  dispatchNo)
+                          .setParameter(2,  seq++)
+                          .setParameter(3,  shpoky)
+                          .setParameter(4,  shpoit)
+                          .setParameter(5,  it.getSkukey())
+                          .setParameter(6,  it.getDesc01())
+                          .setParameter(7,  it.getQtshpo() == null ? 0.0 : it.getQtshpo())
+                          .setParameter(8,  it.getUomkey() == null ? "KG" : it.getUomkey())
+                          .setParameter(9,  it.getDptnky())
+                          .setParameter(10, clipBytes(it.getDptnm(), 100))   // DPTNM=VARCHAR2(100 BYTE) 초과 방지(ORA-12899)
+                          .setParameter(11, it.getIsSplit() == null ? 0 : it.getIsSplit())
+                          .setParameter(12, it.getOrgShpoky())
+                          .setParameter(13, it.getOrgShpoit())
+                          .setParameter(14, it.getGrswgt() == null ? 0.0 : it.getGrswgt())
+                          .setParameter(15, it.getKgWeight() == null ? 0.0 : it.getKgWeight())
+                          .executeUpdate();
+                    } catch (RuntimeException insEx) {
+                        // 이 차량에 부분 저장된 D/H 정리(삭제) — 중복 쓰레기 레코드 잔존 방지
+                        cleanupDispatchRows(dispatchNo);
+                        log.error("[배차저장] TMS_PS_DISPATCH_D INSERT 실패 → dispatchNo={} 정리(삭제) 후 롤백. "
+                                + "중복키 의심: SHPOKY={}, SHPOIT={}, SKUKEY={}. 원인: {}",
+                                dispatchNo, shpoky, shpoit, str(it.getSkukey()),
+                                insEx.getMessage(), insEx);
+                        throw new IllegalStateException(
+                            "배차저장 중 중복 품목(납품문서=" + shpoky + ", 품목순번=" + shpoit
+                            + ")으로 저장에 실패했습니다. 같은 차량에 동일 납품문서+품목이 중복되지 않는지 "
+                            + "확인 후 다시 시도해 주세요. [차량=" + dispatchNo + "]", insEx);
+                    }
 
                     // key[2] = SVBELN(SAP 납품문서번호) — STDLNR 매칭 3차 폴백용
                     shpdiKeys.add(new String[]{shpoky, shpoit, str(it.getSvbeln())});
@@ -1725,6 +1743,32 @@ public class PsDispatchService {
      *             났다. 로컬 분할의 기준이 되는 '원본 행'의 SVBELN 을 DB 에서 직접 가져와 호출측에
      *             제공하면, payload 유실과 무관하게 정확한 납품문서번호를 SAP 로 보낼 수 있다.
      */
+    /**
+     * [중복/오류 정리] 배차저장 중 특정 차량(dispatchNo)의 TMS_PS_DISPATCH_D INSERT 가 실패하면
+     * 이 메서드로 해당 배차에 '부분 저장된' 디테일(D) + 헤더(H) 레코드를 즉시 삭제한다.
+     *  · 목적: UK_PS_DISPATCH_D(DISPATCH_NO,SHPOKY,SHPOIT) 유니크 위반(ORA-00001) 등으로
+     *          일부 행만 들어간 상태의 '쓰레기/중복 레코드'가 테이블에 잔존하지 않도록 정리.
+     *  · 호출 직후 호출측에서 예외를 다시 던지므로 전체 트랜잭션도 롤백되지만, 혹시 분할 선처리
+     *    (TMS_SHPDI) 등이 별도 커밋되는 경계에서도 D/H 가 남지 않도록 명시적으로 지운다.
+     *  · 같은 tmsTransactionManager(tmsEm) 컨텍스트에서 D → H 순으로 삭제(FK 역순).
+     */
+    private void cleanupDispatchRows(String dispatchNo) {
+        if (isBlank(dispatchNo)) return;
+        try {
+            int d = tmsEm.createNativeQuery(
+                    "DELETE FROM KNRAWMS.TMS_PS_DISPATCH_D WHERE DISPATCH_NO=?")
+                .setParameter(1, dispatchNo).executeUpdate();
+            int h = tmsEm.createNativeQuery(
+                    "DELETE FROM KNRAWMS.TMS_PS_DISPATCH_H WHERE DISPATCH_NO=?")
+                .setParameter(1, dispatchNo).executeUpdate();
+            log.warn("[배차저장] INSERT 오류 정리 — dispatchNo={} 삭제 (D={}건, H={}건)", dispatchNo, d, h);
+        } catch (Exception cleanEx) {
+            // 정리 자체가 실패해도 상위 예외/롤백이 최종 방어하므로 경고만 남긴다.
+            log.warn("[배차저장] INSERT 오류 정리 실패(무시, 트랜잭션 롤백으로 방어) — dispatchNo={}: {}",
+                     dispatchNo, cleanEx.getMessage());
+        }
+    }
+
     private String[] splitTmsShpdiRow(String orgShpoky, String orgShpoit, double splitQty, String linkMark) {
         if (isBlank(orgShpoky) || isBlank(orgShpoit) || splitQty <= 0) return null;
         String shpokyT = orgShpoky.strip();
