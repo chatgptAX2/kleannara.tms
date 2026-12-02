@@ -12325,7 +12325,14 @@ function _lvRollDiameter(weightKg, gsm, widthMm){
    적재 미리보기(_lvComputePlacement)가 자동배차 엔진과 동일한 높이 상한을 쓰도록 하여,
    원지 최대높이(ROLL_MAX_HEIGHT_M) 제약을 초과한 과높이 적재가 그려지는 것을 방지한다. */
 function _lvExtractLoadConstraints(v){
-  const c = (v && (v._autoMeta && v._autoMeta.constraints)) || (v && v.applied_constraints) || {};
+  /* 우선순위: 차량별 _autoMeta.constraints → 차량 applied_constraints →
+     ★전역 폴백 psopState.lastAppliedConstraints(마지막 자동배차 적용 제약).
+     복원/재조회 경로로 재생성된 pending 차량은 _autoMeta 가 유실돼 BOARD_SOK_* 가
+     undefined 가 되므로, 전역 스냅샷을 최종 폴백으로 써서 속합짐 제약을 유지한다. */
+  const c = (v && (v._autoMeta && v._autoMeta.constraints))
+            || (v && v.applied_constraints)
+            || ((typeof psopState !== 'undefined' && psopState && psopState.lastAppliedConstraints) || null)
+            || {};
   const num = (x)=>{ const n = parseFloat(x); return isFinite(n) ? n : 0; };
   return {
     rollStack:  num(c.MAX_ROLL_STACK_TIER),
@@ -15374,6 +15381,12 @@ const psopState = {
   scope: 'PS',
   searchRows: [],           // 우측 납품문서 목록
   vehicles:   [],           // 좌측 차량(배차) 목록 — 인메모리(저장 전) [{_pendingId,cartype,carclass_cd,items,...}]
+  /* ★[합짐 제약 폴백] 마지막 자동배차(psopAutoDispatch) 적용 제약(applied_constraints) 스냅샷.
+     pending 차량이 복원/재조회 경로(_psopRestorePendingState/psopMergeRestoredVehicles/
+     psopMergeSavedVehicles/psopExecuteManual)로 재생성되면 차량별 _autoMeta.constraints 가
+     유실되어 3D뷰 속합짐(BOARD_SOK_*) 제약이 undefined 가 된다. 이 전역 스냅샷을
+     _lvExtractLoadConstraints 의 최종 폴백으로 사용해 어느 경로의 차량이든 합짐 제약을 적용. */
+  lastAppliedConstraints: null,
   selectedVehicles: new Set(), // 선택된 _pendingId 집합 (다중선택)
   selectedDocs: new Set(),  // 우측 체크된 SHPOKY|SHPOIT
   dragItem: null,           // 드래그 중인 아이템
@@ -21207,6 +21220,9 @@ async function psopAutoDispatch(offline) {
       constraints:   data.applied_constraints || null,
       diag:          data.dispatch_diag || null,
     };
+    /* ★[합짐 제약 폴백] 적용 제약을 전역에 보관 — 이후 복원/재조회로 차량별 _autoMeta 가
+       유실돼도 _lvExtractLoadConstraints 가 이 값을 폴백으로 써 속합짐 제약을 유지한다. */
+    if (data.applied_constraints) psopState.lastAppliedConstraints = data.applied_constraints;
     psopShowAutoResultModal(data.vehicles || [], objNm, isPartial ? targets.length : null, autoMeta);
   } catch(e) {
     if (statusEl) statusEl.textContent = '';
