@@ -1361,17 +1361,27 @@ public class SapRfcService {
                     // LOAD_LAYOUT 컬럼 미생성(DDL 전) 등 → 조용히 실시간 산출로 진행
                     log.warn("[SAP-items] LOAD_LAYOUT 조회 스킵(무시): {}", se.getMessage());
                 }
-                if (!layoutFromSnapshot) {
-                    try {
-                        Map<String, Object> layout = autoDispatchService.computeLoadLayout(items, cartype, null);
-                        if (layout != null) {
-                            out.put("roll_layout",       layout.get("roll_layout"));
-                            out.put("roll3d_fits",       layout.get("roll3d_fits"));
+                // ★[속합짐] 스냅샷 유무와 무관하게 적용 제약(applied_constraints)을 응답에 담는다.
+                //   프론트 sap/배차확정탭 3D·2D 가 '새 세션(자동배차 미실행)'에서도 판지 속합짐
+                //   (BOARD_SOK_*)을 그릴 수 있도록, computeLoadLayout 이 산출한 현재 적용 제약을 전달.
+                //   · 스냅샷이 없을 때: roll_layout + applied_constraints 모두 산출값 사용.
+                //   · 스냅샷이 있을 때: roll_layout 은 스냅샷(배차 당시)을 쓰되, 판지 합짐 제약은
+                //     현재 활성 제약(applied_constraints)으로 프론트가 _lvComputePlacement 산출.
+                try {
+                    Map<String, Object> layout = autoDispatchService.computeLoadLayout(items, cartype, null);
+                    if (layout != null) {
+                        if (!layoutFromSnapshot) {
+                            out.put("roll_layout",        layout.get("roll_layout"));
+                            out.put("roll3d_fits",        layout.get("roll3d_fits"));
                             out.put("board_max_height_m", layout.get("board_max_height_m"));
                         }
-                    } catch (Exception le) {
-                        log.warn("[SAP-items] roll_layout 산출 실패(무시, 기하추정 fallback): {}", le.getMessage());
+                        // applied_constraints 는 스냅샷 유무와 무관하게 항상 전달(판지 속합짐 반영용).
+                        if (layout.get("applied_constraints") != null) {
+                            out.put("applied_constraints", layout.get("applied_constraints"));
+                        }
                     }
+                } catch (Exception le) {
+                    log.warn("[SAP-items] roll_layout/applied_constraints 산출 실패(무시, 기하추정 fallback): {}", le.getMessage());
                 }
                 return out;
             } catch (Exception e) { return errMap(e); }
