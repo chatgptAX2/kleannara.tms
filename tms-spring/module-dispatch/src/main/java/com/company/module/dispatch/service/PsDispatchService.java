@@ -1804,8 +1804,16 @@ public class PsDispatchService {
             return null;
         }
 
-        // 2) 신규 SHPOIT 채번: 같은 SHPOKY 내 최대 숫자 SHPOIT + 10 (원본 자릿수 유지)
-        long maxItem;
+        // 2) 신규 SHPOIT 채번: ★항상 같은 SHPOKY 내 MAX(SHPOIT) + 10 으로 채번한다.
+        //   [버그수정] 과거엔 MAX 조회가 예외로 실패하면 maxItem=원본 SHPOIT(realShpoit)로
+        //     fallback 했다. 예) 원본 000010 → maxItem=10 → 000020 채번 → 이미 존재하는
+        //     000020 과 충돌 → ORA-00001(UK_PS_DISPATCH_D). (SHPOKY=2004711815 는 000010/
+        //     000020/000030 이 이미 존재했음) 또한 같은 트랜잭션에서 직전에 INSERT 한 분할행이
+        //     MAX 에 잡히도록 flush 후 조회하고, 혹시 모를 충돌에 대비해 이미 존재하면 +10 씩
+        //     올려 비어있는 번호를 찾는다(원본 SHPOIT fallback 금지).
+        //   · 반드시 'MAX(SHPOIT)+10' 기준 → 원본 품목순번과 무관하게 항상 최대값 뒤에 채번.
+        tmsEm.flush();   // 같은 트랜잭션의 직전 분할행 INSERT 가 MAX 집계에 반영되도록
+        long maxItem = 0L;
         try {
             Object mx = tmsEm.createNativeQuery(
                     "SELECT NVL(MAX(TO_NUMBER(SHPOIT)),0) FROM KNRAWMS.TMS_SHPDI " +
@@ -1814,12 +1822,28 @@ public class PsDispatchService {
                 .getSingleResult();
             maxItem = mx == null ? 0L : (long) Math.floor(Double.parseDouble(mx.toString()));
         } catch (Exception e) {
+            // ★ MAX 조회 실패 시에도 원본 SHPOIT 로 fallback 하지 않는다(중복 유발 원인이었음).
+            //   재조회 불가면 아래 존재여부 루프가 비어있는 번호를 안전하게 찾는다.
+            log.warn("[PsDispatch] 분할 SHPOIT MAX 조회 실패(SHPOKY={}) → 0 기준 + 존재여부 탐색으로 채번: {}",
+                     realShpoky, e.getMessage());
             maxItem = 0L;
-            try { maxItem = Long.parseLong(realShpoit.trim()); } catch (Exception ignore) {}
         }
-        long newItemNo = maxItem + 10;
         int  width     = realShpoit.trim().length() > 0 ? realShpoit.trim().length() : 6;
+        // MAX+10 부터 시작하되, 만일 이미 존재하는 번호면 비어있을 때까지 +10 씩 증가(최대 1000회 방어).
+        long newItemNo = maxItem + 10;
         String newShpoit = String.format("%0" + width + "d", newItemNo);
+        for (int guard = 0; guard < 1000; guard++) {
+            Object cnt = tmsEm.createNativeQuery(
+                    "SELECT COUNT(*) FROM KNRAWMS.TMS_SHPDI " +
+                    " WHERE SHPOKY=? AND REGEXP_LIKE(SHPOIT,'^[0-9]+$') AND TO_NUMBER(SHPOIT)=?")
+                .setParameter(1, realShpoky.strip())
+                .setParameter(2, newItemNo)
+                .getSingleResult();
+            long exists = cnt == null ? 0L : (long) Math.floor(Double.parseDouble(cnt.toString()));
+            if (exists == 0L) break;    // 비어있는 번호 확보
+            newItemNo += 10;            // 이미 존재 → 다음 후보
+            newShpoit = String.format("%0" + width + "d", newItemNo);
+        }
 
         // 3) 신규 분할 행 INSERT (원본 행 복제 + SHPOIT 신규 / 분할수량 / STDLNR 공백 / 마커)
         int ins = tmsEm.createNativeQuery(
