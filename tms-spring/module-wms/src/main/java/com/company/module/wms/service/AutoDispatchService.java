@@ -1537,12 +1537,23 @@ public class AutoDispatchService {
                     double remR   = bQtyR - fullPlt * bPltPer;           // 자투리 연수(R)
                     int seq = 1;
                     // 온전 PLT 청크들(각 pltPerUnit R = 1PLT)
+                    //  [버그수정] 1PLT 연수가 반올림 0 이면 청크를 만들지 않는다(QTSHPO=0 쓰레기 청크 방지).
                     for (int p = 0; p < fullPlt; p++) {
+                        if (Math.round(bPltPer) <= 0) continue;
                         bulkExpanded.add(_mkBulkPltChunk(it, bPltPer, bQtyR, bItKg, bItCbm, seq++, false));
                     }
                     // 자투리 PLT 청크(나머지 R, 1PLT 미만) — 표시 대상
-                    if (remR > 1e-6) {
+                    //  [버그수정] 자투리 R 이 반올림 시 0 이면 청크를 만들지 않는다. 과거엔 remR>1e-6 만
+                    //    검사해 remR=0.4R 같은 값이 QTSHPO=round(0.4)=0 인 '수량 0 청크'로 생성되어,
+                    //    같은 원본(SHPOKY+SHPOIT)에서 2개 이상 청크가 같은 차량에 들어가면
+                    //    배차저장 시 UK_PS_DISPATCH_D(DISPATCH_NO,SHPOKY,SHPOIT) 중복(ORA-00001)을 유발했다.
+                    if (remR > 1e-6 && Math.round(remR) > 0) {
                         bulkExpanded.add(_mkBulkPltChunk(it, remR, bQtyR, bItKg, bItCbm, seq++, true));
+                    } else if (remR > 1e-6) {
+                        // 자투리가 0 으로 반올림(예: 0.4R) → 수량 0 청크 금지(별도 청크 생성 안 함).
+                        boardSplitNotes.add(String.format(
+                            "[벌크PLT분할] %s %s 자투리 %.2fR 은 반올림 0 → 별도 청크 생략(수량0 청크/중복키 방지)",
+                            str(it.get("SHPOKY")), bsk, remR));
                     }
                     boardSplitNotes.add(String.format(
                         "[벌크PLT분할] %s %s %.0fR → 온전PLT %d개(각 %.0fR)%s (PLT당개수 %.0fR, 속분할 금지)",
