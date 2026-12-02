@@ -15881,6 +15881,7 @@ async function _sapShowLoadImage(stknum, cartype, carclassCd) {
 
     /* 1차: /api/ps-sap/items — {stknum,cartype} → {ok, items[], roll_layout[]} */
     let rollLayout = null;   // 제약조건 기반 3D 배치(서버 산출) — 없으면 기하 추정 fallback
+    let srvCons = null;      // ★[속합짐] 서버 응답 applied_constraints(현재 활성 제약) — 새 세션/새로고침 후 합짐 반영용
     try {
       const res  = await fetch('/api/ps-sap/items', {
         method:'POST', headers:{'Content-Type':'application/json'},
@@ -15900,6 +15901,9 @@ async function _sapShowLoadImage(stknum, cartype, carclassCd) {
           } catch(_e) { /* 파싱 실패 시 아래 실시간 산출값 사용 */ }
         }
         if (rollLayout == null && Array.isArray(data.roll_layout)) rollLayout = data.roll_layout;
+        // ★[속합짐] 서버가 내려준 현재 활성 제약(applied_constraints) 보관 — 새 세션/새로고침 후에도
+        //   전역 스냅샷 없이 판지 속합짐(BOARD_SOK_*)을 반영하기 위함.
+        if (data.applied_constraints) srvCons = data.applied_constraints;
       } else { lastErr = (data && data.error) || 'items 조회 실패'; }
     } catch(e) { lastErr = e.message; }
 
@@ -15944,13 +15948,17 @@ async function _sapShowLoadImage(stknum, cartype, carclassCd) {
       return;
     }
     /* ★[속합짐] sap/배차확정탭 3D·2D 에도 판지 속합짐(BOARD_SOK_*)을 반영하기 위해
-       적용 제약을 캐시에 보관한다. 우선순위: 서버 응답 applied_constraints(있으면) →
-       psopState.lastAppliedConstraints(마지막 자동배차 적용 제약 전역 스냅샷).
+       적용 제약을 캐시에 보관한다. 우선순위:
+         ① 서버 응답 applied_constraints(srvCons) — 새 세션/새로고침 후에도 항상 내려옴(#635).
+         ② psopState.lastAppliedConstraints(같은 세션에서 자동배차 돌린 경우의 전역 스냅샷).
+       [버그수정] 과거엔 ②만 사용 → 새로고침 후 전역이 비면 loadCons=null 로 합짐 미적용.
+       서버가 #635 로 제약을 내려주므로 ①을 우선 사용해 새 세션에서도 합짐을 반영한다.
        sap 는 원지(roll)만 서버 roll_layout 으로 그리고, 판지 배치는 프런트
        _lvComputePlacement 가 전담하므로 여기서 제약만 넘기면 psd 와 동일하게 합짐된다. */
     let sapCons = null;
     try {
-      const _sc = (typeof psopState !== 'undefined' && psopState && psopState.lastAppliedConstraints) || null;
+      const _sc = srvCons
+                  || ((typeof psopState !== 'undefined' && psopState && psopState.lastAppliedConstraints) || null);
       if (_sc) sapCons = { _autoMeta: { constraints: _sc } };
     } catch(_e) { /* 폴백 없음 */ }
     _sapLoadItemsCache[stknum] = { items, veh: vehObj, cartype, roll_layout: rollLayout, loadCons: sapCons ? _lvExtractLoadConstraints(sapCons) : null };
