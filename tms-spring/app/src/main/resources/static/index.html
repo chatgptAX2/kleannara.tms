@@ -12827,6 +12827,44 @@ function _lvComputePlacement(items, veh, ROLL_MAX_STACK, ROLL_MAX_HEIGHT_M, BOAR
     }
   }
 
+  /* ── [적재 안정성] 판지 블록 진행방향 앞쪽 압착(compact) ───────────────────────────
+     [요청] 합짐(속단위 합짐)으로 바닥 점유가 줄면 판지 셸프(행) 사이에 빈 Y 구간이 생겨
+       화물이 앞뒤로 흔들릴 수 있다. 적재 안정성을 위해 판지 블록을 '셸프(같은 Y 시작줄)'
+       단위로 묶어 Y 시작 순으로 정렬한 뒤, 시작 기준점(startY=원지 뒤 또는 0)부터 GAP 만
+       두고 앞으로 당겨 빈 Y 구간을 제거한다. (원지(roll)·파렛트는 건드리지 않는다.)
+     · X(너비)와 Z(높이)는 그대로 유지 → 좌우/적층 배열 불변, Y(진행방향)만 앞으로 압착.
+     · 같은 셸프 판정: Y 시작이 1mm 이내로 같은 블록을 한 묶음으로. */
+  {
+    const boardBlocks = blocks.filter(b => b.type === 'board');
+    if (boardBlocks.length > 0) {
+      // 판지 시작 기준 Y = 원지 블록 Y 끝 뒤(있으면) 또는 0
+      const rollBlocks2 = blocks.filter(b => b.type === 'roll');
+      const startY = rollBlocks2.length
+        ? Math.max(...rollBlocks2.map(b => b.y + (b.l || 0))) + GAP
+        : 0;
+      // 셸프(같은 Y 시작줄) 그룹화 — Y 시작 오름차순
+      const shelfMap = new Map();   // yKey → { y, blocks:[] }
+      boardBlocks.forEach(b => {
+        // 1mm 단위로 반올림해 같은 줄 묶음 키 생성
+        const yKey = Math.round(b.y);
+        if (!shelfMap.has(yKey)) shelfMap.set(yKey, { y: b.y, blocks: [] });
+        shelfMap.get(yKey).blocks.push(b);
+      });
+      const shelves = Array.from(shelfMap.values()).sort((a, c) => a.y - c.y);
+      // 앞에서부터 간격(GAP)만 두고 당겨 재배치
+      let packY = startY;
+      shelves.forEach(sh => {
+        // 이 셸프의 Y 길이 = 셸프 내 블록 중 최대 l
+        const shelfL = Math.max(...sh.blocks.map(b => b.l || 0));
+        const deltaY = packY - sh.y;   // 당길 거리(앞으로: 음수일 수 있음)
+        if (Math.abs(deltaY) > 1e-6) {
+          sh.blocks.forEach(b => { b.y = b.y + deltaY; });
+        }
+        packY += shelfL + GAP;
+      });
+    }
+  }
+
   /* ── 파렛트 footprint 산출 (요청1: 파렛트 너비 = 화물 너비) ──
      화물이 실제 점유한 X(너비)/Y(길이) 범위를 구해 그 위에만 파렛트를 깔고,
      화물은 파렛트 높이(palHgt)만큼 위로 들어올린다(파렛트 위에 적재). */
