@@ -15943,7 +15943,17 @@ async function _sapShowLoadImage(stknum, cartype, carclassCd) {
       document.getElementById('sap-load-summary').innerHTML = '';
       return;
     }
-    _sapLoadItemsCache[stknum] = { items, veh: vehObj, cartype, roll_layout: rollLayout };
+    /* ★[속합짐] sap/배차확정탭 3D·2D 에도 판지 속합짐(BOARD_SOK_*)을 반영하기 위해
+       적용 제약을 캐시에 보관한다. 우선순위: 서버 응답 applied_constraints(있으면) →
+       psopState.lastAppliedConstraints(마지막 자동배차 적용 제약 전역 스냅샷).
+       sap 는 원지(roll)만 서버 roll_layout 으로 그리고, 판지 배치는 프런트
+       _lvComputePlacement 가 전담하므로 여기서 제약만 넘기면 psd 와 동일하게 합짐된다. */
+    let sapCons = null;
+    try {
+      const _sc = (typeof psopState !== 'undefined' && psopState && psopState.lastAppliedConstraints) || null;
+      if (_sc) sapCons = { _autoMeta: { constraints: _sc } };
+    } catch(_e) { /* 폴백 없음 */ }
+    _sapLoadItemsCache[stknum] = { items, veh: vehObj, cartype, roll_layout: rollLayout, loadCons: sapCons ? _lvExtractLoadConstraints(sapCons) : null };
   }
 
   spinner.style.display = 'none';
@@ -15972,7 +15982,10 @@ function _sapSwitchView(view) {
     if (canvasWrap) canvasWrap.style.display = 'none';
     if (d3Wrap)     d3Wrap.style.display = 'block';
     if (cache) {
-      const placement = _lvComputePlacement(cache.items || [], cache.veh, 0, 0, 0, cache.roll_layout || null, 0);
+      /* ★[속합짐] sap/배차확정탭 3D 에도 판지 속합짐 반영 — 캐시에 보관한 loadCons(BOARD_SOK_*) 전달.
+         원지는 서버 roll_layout 으로, 판지 배치/합짐은 _lvComputePlacement 가 산출한다. */
+      const _slc = cache.loadCons || {};
+      const placement = _lvComputePlacement(cache.items || [], cache.veh, 0, 0, 0, cache.roll_layout || null, (_slc.boardStack||0), { stack:!!_slc.boardSokStack, maxItems:_slc.boardSokMaxItems||0, sizeRatio:_slc.boardSokSizeRatio||0 });
       requestAnimationFrame(() => _lvRender3D('sap-load-3d', placement, { title: cache.cartype }));
     }
   } else {
@@ -16042,7 +16055,9 @@ function _sapRenderLoadCanvas() {
   const wrap   = document.getElementById('sap-load-canvas-wrap');
   if (!canvas || !wrap) return;
   /* 공용 2D 렌더러로 위임 (PS배차와 동일 로직 공유) */
-  const { vizItems, legendItems } = _lvRenderLoadCanvas2D(canvas, wrap, items || [], veh, _sapLoadView === 'side' ? 'side' : 'front', (cache && cache.roll_layout) || null);
+  /* ★[속합짐] sap/배차확정탭 정면·측면 2D 에도 판지 속합짐 반영 — 캐시 loadCons(BOARD_SOK_*) 전달.
+     3D(_sapSwitchView)와 동일 제약을 써서 2D/3D 합짐 결과가 일치하도록 한다. */
+  const { vizItems, legendItems } = _lvRenderLoadCanvas2D(canvas, wrap, items || [], veh, _sapLoadView === 'side' ? 'side' : 'front', (cache && cache.roll_layout) || null, (cache && cache.loadCons) || null);
 
 
   /* ── 범례 ── */
