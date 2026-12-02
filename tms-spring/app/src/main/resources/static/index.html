@@ -12179,18 +12179,6 @@ function _psdSwitchView(view) {
       const veh = vi[v.cartype] || null;
       // 적용된 원지 최대높이/단수 제약을 미리보기에도 반영(과높이 적재 표시 방지)
       const _lc = _lvExtractLoadConstraints(v);
-      /* [합짐진단-임시] 프런트(_lvComputePlacement) 경로 진입 확인 + 실제 전달 제약값 */
-      try {
-        const _rawC = (v && v._autoMeta && v._autoMeta.constraints) || (v && v.applied_constraints) || {};
-        console.log('[합짐진단A] 경로=psdShowLoadImage(프런트 _lvComputePlacement)',
-          '\n  dispatch_no =', v && v.dispatch_no,
-          '\n  _autoMeta?constraints =', !!(v && v._autoMeta && v._autoMeta.constraints),
-          '\n  raw BOARD_SOK_STACK_YN =', _rawC.BOARD_SOK_STACK_YN, '(type:'+(typeof _rawC.BOARD_SOK_STACK_YN)+')',
-          '\n  raw BOARD_SOK_SIZE_RATIO =', _rawC.BOARD_SOK_SIZE_RATIO,
-          '\n  raw BOARD_SOK_MAX_ITEMS =', _rawC.BOARD_SOK_MAX_ITEMS,
-          '\n  추출결과 _lc.boardSokStack =', _lc.boardSokStack,
-          ', sizeRatio =', _lc.boardSokSizeRatio, ', maxItems =', _lc.boardSokMaxItems);
-      } catch(_e) { console.log('[합짐진단A] 로그오류', _e && _e.message); }
       const placement = _lvComputePlacement(v.items || [], veh, _lc.rollStack, _lc.rollMaxH, _lc.boardMaxH, v.roll_layout || null, _lc.boardStack, { stack:_lc.boardSokStack, maxItems:_lc.boardSokMaxItems, sizeRatio:_lc.boardSokSizeRatio });
       /* 컨테이너가 레이아웃 잡힌 뒤 렌더 (clientWidth 확보) */
       requestAnimationFrame(() => _lvRender3D('psd-load-3d', placement, { title: v.cartype }));
@@ -15863,10 +15851,6 @@ let _sapLoadItemsCache = {};       // stknum → {items, veh, cartype}
 async function _sapShowLoadImage(stknum, cartype, carclassCd) {
   _sapLoadStknum = stknum;
   _sapLoadView   = 'front';
-  /* [합짐진단-임시] 서버(_sapShowLoadImage) 경로 진입 확인.
-     이 로그가 찍히면 3D뷰는 서버 roll_layout 기반 렌더이며 프런트 합짐 로직(_lvComputePlacement)을
-     타지 않는다 → 합짐은 서버 AutoDispatchService 가 roll_layout 에 반영해야 함(프런트 수정 무효). */
-  console.log('[합짐진단B] 경로=_sapShowLoadImage(서버 roll_layout 렌더) stknum=', stknum, 'cartype=', cartype);
 
   // 모달 열기 + 스피너 표시
   const overlay  = document.getElementById('sap-load-modal-overlay');
