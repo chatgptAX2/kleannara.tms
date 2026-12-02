@@ -752,6 +752,17 @@ public class AutoDispatchService {
             out.put("roll_layout", rollLayout);
             out.put("roll3d_fits", fits);
             out.put("board_max_height_m", cp.maxBoardHeightM);
+            // ★[속합짐] sap/배차확정탭 3D·2D 가 '새 세션(자동배차 미실행)'에서도 판지 속합짐을
+            //   그릴 수 있도록, 적용 제약을 응답에 함께 실어준다. 프런트 _lvExtractLoadConstraints
+            //   가 읽는 키명과 동일하게 구성(runAuto 의 appliedConstraints 와 동일 키).
+            //   판지 배치/합짐은 프런트 _lvComputePlacement 가 이 제약으로 산출한다.
+            Map<String, Object> appliedConstraints = new LinkedHashMap<>();
+            appliedConstraints.put("MAX_BOARD_HEIGHT_M",   cp.maxBoardHeightM);
+            appliedConstraints.put("BOARD_MAX_STACK_TIER", cp.boardMaxStack);
+            appliedConstraints.put("BOARD_SOK_STACK_YN",   cp.boardSokStack);     // 속단위끼리 합짐(다단적재)
+            appliedConstraints.put("BOARD_SOK_MAX_ITEMS",  cp.boardSokMaxItems);
+            appliedConstraints.put("BOARD_SOK_SIZE_RATIO", cp.boardSokSizeRatio);
+            out.put("applied_constraints", appliedConstraints);
             return out;
         } catch (Exception e) {
             // 레이아웃 산출 실패는 3D 표시의 '정확도' 문제일 뿐 치명적이지 않으므로
