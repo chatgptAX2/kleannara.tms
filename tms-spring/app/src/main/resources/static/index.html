@@ -12879,16 +12879,21 @@ function _lvComputePlacement(items, veh, ROLL_MAX_STACK, ROLL_MAX_HEIGHT_M, BOAR
     const _repackByPtnr = (type, startY) => {
       const list = blocks.filter(b => b.type === type);
       if (!list.length) return startY;
-      // (1) 같은 바닥셀(= 같은 sku·원래 x·원래 y) 끼리 묶어 '스택 셀' 생성 — z적층 보존.
-      const cellMap = new Map();   // key → { key, ptnr, w, l, blocks:[] }
+      // (1) 같은 바닥셀(= 원래 x·원래 y) 끼리 묶어 '스택 셀' 생성 — z적층 보존.
+      //  [중요] cellKey 에 sku 를 넣으면 안 된다. 합짐(BOARD_SOK_STACK) 스택은 '서로 다른 sku'
+      //   가 같은 (x,y) 바닥셀에 z축으로 쌓여 있으므로, sku 를 키에 넣으면 합짐이 sku 별로
+      //   쪼개져 X축으로 펼쳐진다(합짐 풀림). → (x,y) 바닥셀 기준으로만 묶어 스택을 통째 보존.
+      const cellMap = new Map();   // key → { ptnr, w, l, blocks:[] }
       list.forEach(b => {
-        const cellKey = `${b.sku}|${Math.round(b.x)}|${Math.round(b.y)}`;
+        const cellKey = `${Math.round(b.x)}|${Math.round(b.y)}`;
         if (!cellMap.has(cellKey)) {
           cellMap.set(cellKey, { ptnr: _ptnrKey(b), w: b.w || 0, l: b.l || 0, blocks: [] });
         }
         const cell = cellMap.get(cellKey);
         cell.w = Math.max(cell.w, b.w || 0);
         cell.l = Math.max(cell.l, b.l || 0);
+        // 셀의 대표 납품처 = 셀 내 블록 중 '먼저 등장한(랭크 작은)' 납품처(합짐은 같은 납품처끼리가 원칙)
+        if (_ptnrRank(_ptnrKey(b)) < _ptnrRank(cell.ptnr)) cell.ptnr = _ptnrKey(b);
         cell.blocks.push(b);
       });
       // (2) 납품처 그룹별로 스택셀 모음. 그룹 순서 = 납품처 첫 등장 순(원래 배치 순).
