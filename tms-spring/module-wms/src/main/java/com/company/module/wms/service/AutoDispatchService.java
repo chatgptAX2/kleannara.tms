@@ -3223,12 +3223,19 @@ public class AutoDispatchService {
         //  여유를 제거해 '맞닿게(간격0)' 배치한다. 반올림 겹침 방지는 열 판정에만 미소 epsilon(0.5mm) 허용.
         double dx = footMm * ROLL_ZZ_RATIO;
         int zz = Math.max(1, (int) ((carWmm - footMm + 0.5) / dx) + 1);
-        if (zz >= 2) return new int[]{zz, 1};
-        // ── [X타이트 2열 제거(#647)] 육각밀착(√3/2)으로도 2열이 안 되는 폭(큰 원지)에서는,
-        //    X를 더 좁혀 2열을 만들면(zigzag=2 였음) Y엇갈림 dyOff=√(footMm²−dx²)가 반피치보다
-        //    훨씬 커져(예: Ø1500·차폭2400 → dyOff=1200) 적재 길이(Y)가 과도하게 늘어난다.
-        //    그 결과 ① 3D 행 간 겹침 ② 1열 다단(2~3단)보다 비효율 → 차량 증가 가 실측되어 되돌림.
-        //    → 육각밀착이 안 되면 1열(다단은 heightTierCap/maxStack 이 담당)로 처리한다.
+        if (zz >= 2) return new int[]{zz, 1};   // zigzag=1 : 육각밀착(X·Y 맞닿음)
+        // ── [X타이트 2열 재도입(#648, 올바른 기하)] 육각밀착(√3/2)으로도 2열이 안 되는 폭이라도,
+        //    원지는 한 축(X)만 맞닿게 해서 지그재그 2열로 적재 가능(요청: 첨부 이미지 형태).
+        //    · 좌열 중심 X=footMm/2, 우열 중심 X=carWmm−footMm/2 → 두 열 중심 X거리 = carWmm−footMm
+        //    · 겹침방지(중심거리 ≥ footMm): Y엇갈림 dyStagger = √(footMm² − (carWmm−footMm)²)
+        //      (#646 실패는 'X타이트 개념'이 아니라 Y행 피치를 footMm 로 고정해 겹친 구현버그였음.
+        //       #648 에서 호출부가 dyStagger 를 정확히 반영 → 겹침 없음, 1열보다 Y 짧아 효율↑)
+        //    · 성립 조건: carWmm−footMm < footMm (즉 carWmm < 2·footMm, 위 straight 에서 이미 1열 확정구간)
+        //      이고 두 열 중심 X거리 > 0.5 (원지 1개 폭보다 차폭이 커야 2개가 좌우로 들어감).
+        double centerDx = carWmm - footMm;   // 두 열 중심 간 X거리
+        if (centerDx > 0.5 && centerDx < footMm) {
+            return new int[]{2, 2};          // zigzag=2 : X만 맞닿음(Y 엇갈림) 2열
+        }
         return new int[]{1, 0};
     }
 
@@ -4149,10 +4156,19 @@ public class AutoDispatchService {
                 // 평행 2열 불가 → 지그재그로 2열 이상 가능한지 기하 판정(√3/2 육각밀착).
                 int[] plan = planRollCols(colPitchMm, carWmm);
                 cols = plan[0]; zz = (plan[1] >= 1); zzMode = plan[1];
-                // Y엇갈림 오프셋(겹침방지: 인접열 중심거리 = colPitchMm):
-                //  · 육각밀착(zzMode=1): dx=colPitchMm×√3/2 → dyOff = colPitchMm/2 (반피치)
-                //  (#647 X타이트(zzMode=2) 제거 — Y 과대증가/겹침/차량증가 때문. 육각밀착 안 되면 1열.)
-                zzDyOffMm = (zzMode == 1) ? colPitchMm / 2.0 : 0.0;
+                // Y엇갈림 오프셋(겹침방지: 인접 두 열 원 중심거리 = colPitchMm):
+                //  · 육각밀착(zzMode=1): 두 열 중심 X거리 = colPitchMm×√3/2 → dyOff = colPitchMm/2 (반피치)
+                //  · X타이트(zzMode=2, #648): 두 열 중심 X거리 = carWmm−colPitchMm →
+                //       dyOff = √(colPitchMm² − (carWmm−colPitchMm)²)  (중심거리 = colPitchMm 유지)
+                if (zzMode == 1) {
+                    zzDyOffMm = colPitchMm / 2.0;
+                } else if (zzMode == 2) {
+                    double centerDx = carWmm - colPitchMm;                 // 두 열 중심 간 X거리
+                    double inside   = colPitchMm * colPitchMm - centerDx * centerDx;
+                    zzDyOffMm = inside > 0 ? Math.sqrt(inside) : colPitchMm / 2.0;
+                } else {
+                    zzDyOffMm = 0.0;
+                }
             }
 
             // 세워 적재: 1단 높이 = 원지 높이(widthMm)+단간격. 높이가 차량 가용높이보다 작아야 2단 이상 가능.
@@ -4245,15 +4261,28 @@ public class AutoDispatchService {
                 rows = (int) Math.ceil((double) floorRolls / Math.max(1, cols))
                        * Math.max(1, floorGroups);
                 perSlice = cols * maxTiers;
-                // Y축(길이) 점유: 바닥 행 간격도 실제 직경(colPitchMm) 기준. 지그재그면 Y엇갈림 오프셋 추가.
-                //  (zzMode=2 X타이트는 dyOff가 반피치보다 커 Y가 더 길어짐 → fits/용량 판정에 정확 반영)
-                layerLengthMm = rows * colPitchMm + (zz && rows > 0 ? zzDyOffMm : 0.0);
+                // Y축(길이) 점유:
+                //  · 비지그재그(1열/평행2열): rows × colPitchMm
+                //  · 지그재그(#648 단일 나열): 바닥 N개를 좌/우 번갈아 y=k·dyOff 로 깔면
+                //    Y총길이 = (N−1)·dyOff + colPitchMm. (N = 바닥 롤 수 = floorRolls×floorGroups 근사)
+                if (zz) {
+                    int floorRollsZ = (int) Math.ceil((double) layer.totalRolls / Math.max(1, maxTiers));
+                    layerLengthMm = Math.max(0, floorRollsZ - 1) * zzDyOffMm + colPitchMm;
+                } else {
+                    layerLengthMm = rows * colPitchMm;
+                }
                 usedLengthMm += layerLengthMm;
                 totalCap += tier1Count * maxTiers * floorGroups;
             } else {
                 perSlice = cols * maxTiers; // 깊이 슬라이스(사이클)당 수용 롤 수 = 열 × 단
                 rows = (int) Math.ceil((double) layer.totalRolls / perSlice);
-                layerLengthMm = rows * colPitchMm + (zz && rows > 0 ? zzDyOffMm : 0.0);
+                // Y축(길이): 지그재그(#648 단일 나열)는 (바닥N−1)·dyOff + colPitchMm, 아니면 rows·colPitchMm
+                if (zz) {
+                    int floorRollsZ = (int) Math.ceil((double) layer.totalRolls / Math.max(1, maxTiers));
+                    layerLengthMm = Math.max(0, floorRollsZ - 1) * zzDyOffMm + colPitchMm;
+                } else {
+                    layerLengthMm = rows * colPitchMm;
+                }
                 usedLengthMm += layerLengthMm;
                 totalCap += rows * perSlice;
             }
