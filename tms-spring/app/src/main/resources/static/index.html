@@ -12921,6 +12921,22 @@ function _lvComputePlacement(items, veh, ROLL_MAX_STACK, ROLL_MAX_HEIGHT_M, BOAR
     const _rollMix  = _dynMix('roll');
     const _boardMix = _dynMix('board');
 
+    // ── [임시 진단] 납품처 별 적재 동작 측정 (운영 F12 콘솔에서 확인) ──
+    try {
+      const _diagRoll  = blocks.filter(b => b.type === 'roll');
+      const _diagBoard = blocks.filter(b => b.type === 'board');
+      const _uniq = (arr) => Array.from(new Set(arr));
+      console.log('[납품처적재진단]', {
+        groupByPtnr: _grpByPtnr,
+        rollMix: _rollMix, boardMix: _boardMix,
+        rollCnt: _diagRoll.length, boardCnt: _diagBoard.length,
+        rollPtnrKeys:  _uniq(_diagRoll.map(_ptnrKey)),
+        boardPtnrKeys: _uniq(_diagBoard.map(_ptnrKey)),
+        boardSample: _diagBoard.slice(0, 4).map(b => ({ sku: b.sku, dptnky: b.dptnky, dptnm: b.dptnm, unitKind: b.unitKind })),
+        rollSample:  _diagRoll.slice(0, 4).map(b => ({ sku: b.sku, dptnky: b.dptnky, dptnm: b.dptnm }))
+      });
+    } catch (e) { console.warn('[납품처적재진단] 로그 실패', e); }
+
     if (_rollMix || _boardMix) {
       // ── 납품처 별 완전 재레이아웃 경로 ──
       let yCursor = 0;
