@@ -3218,8 +3218,11 @@ public class AutoDispatchService {
     private int[] planRollCols(double footMm, double carWmm) {
         int straight = Math.max(1, (int) (carWmm / footMm));
         if (straight >= 2) return new int[]{straight, 0};
-        double dx = footMm * ROLL_ZZ_RATIO + 2.0;
-        int zz = Math.max(1, (int) ((carWmm - footMm) / dx) + 1);
+        // [요청: 원지 맞닿게] 지그재그 X간격 = footMm×(√3/2) — 인접 원 중심거리=footMm(접촉).
+        //  기존엔 +2.0mm 안전여유로 '틈'을 뒀으나, 실제 상차는 원지끼리 맞닿게 적재 가능하므로
+        //  여유를 제거해 '맞닿게(간격0)' 배치한다. 반올림 겹침 방지는 열 판정에만 미소 epsilon(0.5mm) 허용.
+        double dx = footMm * ROLL_ZZ_RATIO;
+        int zz = Math.max(1, (int) ((carWmm - footMm + 0.5) / dx) + 1);
         if (zz >= 2) return new int[]{zz, 1};
         return new int[]{1, 0};
     }
