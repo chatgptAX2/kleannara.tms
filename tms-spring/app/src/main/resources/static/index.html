@@ -12857,89 +12857,111 @@ function _lvComputePlacement(items, veh, ROLL_MAX_STACK, ROLL_MAX_HEIGHT_M, BOAR
     const _grpByPtnr = !!_sok.groupByPtnr;
     // 납품처 키 정규화 — 키 없으면 '(미지정)' 한 그룹으로 취급(기존 동작과 동일 결과).
     const _ptnrKey = (b) => ((b && (b.dptnky || b.dptnm)) || '').toString().trim() || '__NONE__';
-    // 납품처 첫 등장 순서 맵 작성(원지→판지 순으로 스캔: 진행방향 앞쪽이 원지이므로 원지 우선).
-    const _ptnrOrder = new Map();   // key → 등장 순번
-    if (_grpByPtnr) {
-      let _ord = 0;
-      // 원지 먼저, 그 다음 판지 순으로 첫 등장 순서 수집
-      blocks.filter(b => b.type === 'roll').forEach(b => {
-        const k = _ptnrKey(b); if (!_ptnrOrder.has(k)) _ptnrOrder.set(k, _ord++);
-      });
-      blocks.filter(b => b.type === 'board').forEach(b => {
-        const k = _ptnrKey(b); if (!_ptnrOrder.has(k)) _ptnrOrder.set(k, _ord++);
-      });
-    }
-    const _ptnrRank = (k) => (_ptnrOrder.has(k) ? _ptnrOrder.get(k) : 1e9);
 
-    // ── (1) 원지(roll) 납품처 그룹 재배치 ─────────────────────────────
-    //  groupByPtnr=Y 이고 납품처가 2개 이상 섞였을 때만 재배치(그 외엔 기존 레이아웃 유지).
-    if (_grpByPtnr) {
-      const rollAll = blocks.filter(b => b.type === 'roll');
-      if (rollAll.length > 0) {
-        const rollKeys = new Set(rollAll.map(_ptnrKey));
-        if (rollKeys.size >= 2) {
-          // 같은 바닥행(= 같은 y 시작) 단위로 묶어, 행을 '납품처 랭크 → 원래 y' 순으로 재정렬.
-          //  (행 내부의 X/Z 배열은 그대로 유지 → 좌우/적층 불변, Y만 앞으로 압착)
-          const rowMap = new Map();   // yKey → { y, rank, blocks:[] }
-          rollAll.forEach(b => {
-            const yKey = Math.round(b.y);
-            if (!rowMap.has(yKey)) rowMap.set(yKey, { y: b.y, rank: _ptnrRank(_ptnrKey(b)), blocks: [] });
-            const row = rowMap.get(yKey);
-            // 행의 대표 납품처 랭크 = 행 내 최소 랭크(먼저 등장한 납품처 우선)
-            row.rank = Math.min(row.rank, _ptnrRank(_ptnrKey(b)));
-            row.blocks.push(b);
-          });
-          const rollRows = Array.from(rowMap.values())
-            .sort((a, c) => (a.rank - c.rank) || (a.y - c.y));
-          // 앞에서부터 GAP 만 두고 당겨 재배치(원지 시작 Y=0 기준)
-          let packRollY = 0;
-          rollRows.forEach(row => {
-            const rowL = Math.max(...row.blocks.map(b => b.l || 0));
-            const deltaY = packRollY - row.y;
-            if (Math.abs(deltaY) > 1e-6) row.blocks.forEach(b => { b.y = b.y + deltaY; });
-            packRollY += rowL + GAP;
-          });
+    /* ── [납품처 별 적재] 완전 재레이아웃(re-pack) ──────────────────────────────
+       [문제] 기존 '셸프/행 순서만 재정렬' 방식은, 서로 다른 납품처가 '같은 Y줄(셸프)'에
+         X축으로 섞여 배치되면 분리하지 못한다. 그 결과 같은 납품처가 앞/뒤로 흩어져 보인다
+         (흥아지업 → 식스플러스 → 다시 흥아지업). 셸프 '순서'만 바꿔서는 못 고친다.
+       [해결] groupByPtnr=Y 이고 납품처가 2종 이상이면, 블록을 '납품처 그룹' 단위로
+         묶어 X열/Y줄을 처음부터 다시 채운다(완전 재배치). 같은 (sku,원래 x,원래 y) 바닥셀의
+         z-적층은 하나의 '스택 셀'로 묶어 통째로 옮겨 적층이 무너지지 않게 한다.
+         · 블록 크기(w/l/h)·z(적층 높이)·색은 불변, (x,y) 바닥 위치만 재배치.
+         · 원지(roll)는 앞(진행방향 앞)부터, 판지(board)는 원지 뒤부터 납품처 그룹 순으로.
+       안전: groupByPtnr=N 또는 납품처 1종이면 아래 '기존 압착' 분기로만 동작(동작 불변). */
+    const _dynMix = (type) => {
+      if (!_grpByPtnr) return false;
+      const keys = new Set(blocks.filter(b => b.type === type).map(_ptnrKey));
+      return keys.size >= 2;   // 해당 타입에 납품처 2종 이상 섞였을 때만 재배치
+    };
+
+    // 같은 타입 블록을 '납품처 그룹 → 그룹 내 바닥셀(스택)' 단위로 다시 깔아주는 공통 함수.
+    //   startY: 이 타입의 시작 Y(원지=0, 판지=원지 뒤). 반환: 재배치 후 마지막 Y 끝.
+    const _repackByPtnr = (type, startY) => {
+      const list = blocks.filter(b => b.type === type);
+      if (!list.length) return startY;
+      // (1) 같은 바닥셀(= 같은 sku·원래 x·원래 y) 끼리 묶어 '스택 셀' 생성 — z적층 보존.
+      const cellMap = new Map();   // key → { key, ptnr, w, l, blocks:[] }
+      list.forEach(b => {
+        const cellKey = `${b.sku}|${Math.round(b.x)}|${Math.round(b.y)}`;
+        if (!cellMap.has(cellKey)) {
+          cellMap.set(cellKey, { ptnr: _ptnrKey(b), w: b.w || 0, l: b.l || 0, blocks: [] });
         }
-      }
-    }
+        const cell = cellMap.get(cellKey);
+        cell.w = Math.max(cell.w, b.w || 0);
+        cell.l = Math.max(cell.l, b.l || 0);
+        cell.blocks.push(b);
+      });
+      // (2) 납품처 그룹별로 스택셀 모음. 그룹 순서 = 납품처 첫 등장 순(원래 배치 순).
+      const groupOrder = [];                 // 납품처 키 등장 순
+      const groups = new Map();              // ptnr → [cell,...]
+      cellMap.forEach(cell => {
+        if (!groups.has(cell.ptnr)) { groups.set(cell.ptnr, []); groupOrder.push(cell.ptnr); }
+        groups.get(cell.ptnr).push(cell);
+      });
+      // (3) 그룹 순서대로 Y를 앞→뒤로 전진시키며, 각 그룹을 X열로 채우고 넘치면 다음 Y줄.
+      let packY = startY;
+      groupOrder.forEach(ptnr => {
+        const cells = groups.get(ptnr);
+        let gx = 0, rowL = 0, started = false;
+        cells.forEach(cell => {
+          // X 넘치면 다음 Y줄로(현재 줄 길이만큼 전진)
+          if (started && gx + cell.w > carWmm + 0.5) { packY += rowL + GAP; gx = 0; rowL = 0; }
+          started = true;
+          // 이 스택셀의 모든 블록을 (gx, packY) 바닥으로 평행이동(z는 그대로)
+          cell.blocks.forEach(b => { b.x = gx; b.y = packY; });
+          rowL = Math.max(rowL, cell.l);
+          gx += cell.w + GAP;
+        });
+        // 그룹 종료 → 다음 그룹은 새 Y줄부터(납품처 경계에서 줄바꿈 → 그룹이 섞이지 않음)
+        packY += rowL + GAP;
+      });
+      return packY;
+    };
 
-    // ── (2) 판지(board) 셸프 압착(+ 납품처 그룹 재정렬) ───────────────
-    const boardBlocks = blocks.filter(b => b.type === 'board');
-    if (boardBlocks.length > 0) {
-      // 판지 시작 기준 Y = 원지 블록 Y 끝 뒤(있으면) 또는 0
+    const _rollMix  = _dynMix('roll');
+    const _boardMix = _dynMix('board');
+
+    if (_rollMix || _boardMix) {
+      // ── 납품처 별 완전 재레이아웃 경로 ──
+      let yCursor = 0;
+      if (_rollMix) {
+        yCursor = _repackByPtnr('roll', 0);
+      } else {
+        // 원지는 재배치 대상 아님 → 기존 원지 Y 끝을 판지 시작 기준으로 사용
+        const rollAll = blocks.filter(b => b.type === 'roll');
+        yCursor = rollAll.length ? (Math.max(...rollAll.map(b => b.y + (b.l || 0))) + GAP) : 0;
+      }
+      if (_boardMix) {
+        _repackByPtnr('board', yCursor);
+      } else {
+        // 판지는 재배치 대상 아님 → 기존 압착(셸프 Y오름차순) 로직으로만 처리
+        _compactBoardShelves(yCursor);
+      }
+    } else {
+      // ── 기존 압착(compact) 경로 — groupByPtnr=N 또는 납품처 1종 ──
       const rollBlocks2 = blocks.filter(b => b.type === 'roll');
       const startY = rollBlocks2.length
         ? Math.max(...rollBlocks2.map(b => b.y + (b.l || 0))) + GAP
         : 0;
-      // 셸프(같은 Y 시작줄) 그룹화 — Y 시작 오름차순
+      _compactBoardShelves(startY);
+    }
+
+    // 기존 판지 셸프 압착(Y오름차순, 빈 Y구간 제거) — 납품처 그룹핑을 쓰지 않을 때 사용.
+    function _compactBoardShelves(startY) {
+      const boardBlocks = blocks.filter(b => b.type === 'board');
+      if (!boardBlocks.length) return;
       const shelfMap = new Map();   // yKey → { y, blocks:[] }
       boardBlocks.forEach(b => {
-        // 1mm 단위로 반올림해 같은 줄 묶음 키 생성
         const yKey = Math.round(b.y);
         if (!shelfMap.has(yKey)) shelfMap.set(yKey, { y: b.y, blocks: [] });
         shelfMap.get(yKey).blocks.push(b);
       });
-      let shelves = Array.from(shelfMap.values());
-      if (_grpByPtnr) {
-        // 각 셸프의 대표 납품처 랭크 = 셸프 내 블록 중 최소 랭크(먼저 등장한 납품처 우선)
-        shelves.forEach(sh => {
-          sh.rank = Math.min(...sh.blocks.map(b => _ptnrRank(_ptnrKey(b))));
-        });
-        // 납품처 그룹 순(랭크) → 같은 그룹 내 원래 Y 순으로 정렬 → 같은 납품처가 연속 배치
-        shelves.sort((a, c) => (a.rank - c.rank) || (a.y - c.y));
-      } else {
-        // 기존 동작: Y 시작 오름차순
-        shelves.sort((a, c) => a.y - c.y);
-      }
-      // 앞에서부터 간격(GAP)만 두고 당겨 재배치
+      const shelves = Array.from(shelfMap.values()).sort((a, c) => a.y - c.y);
       let packY = startY;
       shelves.forEach(sh => {
-        // 이 셸프의 Y 길이 = 셸프 내 블록 중 최대 l
         const shelfL = Math.max(...sh.blocks.map(b => b.l || 0));
-        const deltaY = packY - sh.y;   // 당길 거리(앞으로: 음수일 수 있음)
-        if (Math.abs(deltaY) > 1e-6) {
-          sh.blocks.forEach(b => { b.y = b.y + deltaY; });
-        }
+        const deltaY = packY - sh.y;
+        if (Math.abs(deltaY) > 1e-6) sh.blocks.forEach(b => { b.y = b.y + deltaY; });
         packY += shelfL + GAP;
       });
     }
