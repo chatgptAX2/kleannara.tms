@@ -12294,10 +12294,11 @@ function _lvPlanRollCols(footMm, carWmm){
   const straight = Math.max(1, Math.floor(carWmm / footMm));
   if (straight >= 2) return { mode:'straight', cols:straight, dx:footMm, zigzag:false };
   // straight == 1 → 지그재그 시도
-  //  dx = footMm×(√3/2) 이면 인접 원 중심거리 = footMm(접촉). 반올림 오차로
-  //  미세 겹침(<0.5mm)이 생길 수 있어 안전 여유 2mm 를 더해 확실히 비겹침 보장.
-  const dx = footMm * _LV_ZZ_RATIO + 2;
-  const zz = Math.max(1, Math.floor((carWmm - footMm) / dx) + 1);
+  //  [요청: 원지 맞닿게] dx = footMm×(√3/2) → 인접 원 중심거리 = footMm(접촉).
+  //  기존 +2mm 안전여유(틈)를 제거해 원지끼리 맞닿게. 서버 planRollCols 와 공식 일치.
+  //  반올림 겹침 방지는 열 판정에만 미소 epsilon(0.5mm) 허용(서버와 동일).
+  const dx = footMm * _LV_ZZ_RATIO;
+  const zz = Math.max(1, Math.floor((carWmm - footMm + 0.5) / dx) + 1);
   if (zz >= 2) return { mode:'zigzag', cols:zz, dx, zigzag:true };
   return { mode:'straight', cols:1, dx:footMm, zigzag:false };
 }
@@ -12459,7 +12460,8 @@ function _lvComputePlacement(items, veh, ROLL_MAX_STACK, ROLL_MAX_HEIGHT_M, BOAR
     if (lo) {
       plan = { mode: (lo.zigzag ? 'zigzag' : 'straight'),
                cols: Math.max(1, lo.cols|0),
-               dx: (lo.zigzag ? (pMm * _LV_ZZ_RATIO + 2) : pMm),
+               // [요청: 원지 맞닿게] 지그재그 X간격 = pMm×(√3/2) — 기존 +2mm 여유 제거(원지끼리 접촉)
+               dx: (lo.zigzag ? (pMm * _LV_ZZ_RATIO) : pMm),
                zigzag: !!lo.zigzag };
     } else if (pMm * 2.0 <= carWmm) {
       plan = { mode:'straight', cols: Math.max(2, Math.floor(carWmm / pMm)), dx: pMm, zigzag:false };
@@ -12507,11 +12509,12 @@ function _lvComputePlacement(items, veh, ROLL_MAX_STACK, ROLL_MAX_HEIGHT_M, BOAR
       while (qi < queue.length) {
         const groupStartY = rollY;
         if (groupStartY + pMm > carLmm + 0.5) break;
-        // 1단 슬롯(행×열) 산출 — tier1Count 상한, 차량 길이 내에서만. (간격=실제 직경 pMm)
+        // 1단 슬롯(행×열) 산출 — tier1Count 상한, 차량 길이 내에서만.
+        //  [요청: 원지 맞닿게] Y행 간격 = pMm(실제 직경)만, 기존 +GAP 제거 → 앞뒤 원지 접촉.
         const slots = [];
         let lastRowY = groupStartY;
         for (let r = 0; r < rowsPerTier && slots.length < tier1Count; r++) {
-          const rowY = groupStartY + r * (pMm + GAP);
+          const rowY = groupStartY + r * pMm;
           if (rowY + pMm > carLmm + 0.5) break;   // 이 행부터 차량 길이 초과 → 그룹 종료
           for (let ci = 0; ci < cols && slots.length < tier1Count; ci++) {
             const x   = plan.zigzag ? Math.round(ci * plan.dx) : ci * pMm;
@@ -12543,7 +12546,8 @@ function _lvComputePlacement(items, veh, ROLL_MAX_STACK, ROLL_MAX_HEIGHT_M, BOAR
         }
         if (!anyPlaced) break;
         // 다음 그룹은 이번 그룹의 마지막 행 바로 뒤에 이어붙임(공간 낭비 제거).
-        rollY = lastRowY + pMm + GAP;
+        //  [요청: 원지 맞닿게] 그룹 이어붙임 Y간격도 pMm 만, 기존 +GAP 제거.
+        rollY = lastRowY + pMm;
         if (rollY > carLmm) break;
       }
     } else {
@@ -12555,7 +12559,8 @@ function _lvComputePlacement(items, veh, ROLL_MAX_STACK, ROLL_MAX_HEIGHT_M, BOAR
         for (let ci = 0; ci < cols && qi < queue.length; ci++) {
           const x         = plan.zigzag ? Math.round(ci * plan.dx) : ci * pMm;
           const offY      = plan.zigzag ? (ci % 2) * (pMm / 2) : 0;
-          const rowStartY = cycleStartY + cycle * (pMm + GAP) + offY;
+          // [요청: 원지 맞닿게] Y행 간격 = pMm 만, 기존 +GAP 제거 → 앞뒤 원지 접촉.
+          const rowStartY = cycleStartY + cycle * pMm + offY;
           if (rowStartY + pMm > carLmm + 0.5) continue;
           for (let ti = 0; ti < tiers && qi < queue.length; ti++) {
             const z  = ti * (heightMm + TIER_GAP);
@@ -12575,7 +12580,8 @@ function _lvComputePlacement(items, veh, ROLL_MAX_STACK, ROLL_MAX_HEIGHT_M, BOAR
         }
         if (!anyPlaced) break;
         cycle++;
-        rollY = cycleStartY + cycle * (pMm + GAP) + (plan.zigzag ? (pMm / 2) : 0);
+        // [요청: 원지 맞닿게] 사이클 Y 전진도 pMm 만, 기존 +GAP 제거. 지그재그면 반피치 오프셋 유지.
+        rollY = cycleStartY + cycle * pMm + (plan.zigzag ? (pMm / 2) : 0);
         if (rollY > carLmm) break;
       }
     }
