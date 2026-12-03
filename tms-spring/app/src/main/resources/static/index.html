@@ -12300,15 +12300,8 @@ function _lvPlanRollCols(footMm, carWmm){
   const dx = footMm * _LV_ZZ_RATIO;
   const zz = Math.max(1, Math.floor((carWmm - footMm + 0.5) / dx) + 1);
   if (zz >= 2) return { mode:'zigzag', cols:zz, dx, dyOff:footMm/2, zzMode:1, zigzag:true };
-  // ── [요청: X만 맞닿게 지그재그] 육각밀착(√3/2) 2열도 폭 부족이면,
-  //    두 번째 열을 X로 더 좁혀(dx=carW−footMm, 차폭 딱맞) 2열을 성립시킨다. 겹침 방지를 위해
-  //    Y엇갈림(dyOff=√(footMm²−dx²))이 반피치보다 커져 '적재 길이(Y)'가 늘어난다(서버와 동일).
-  const dxT = carWmm - footMm;
-  if (dxT > 0.5 && dxT < footMm) {
-    const inside = footMm*footMm - dxT*dxT;
-    const dyOff = inside > 0 ? Math.sqrt(inside) : footMm/2;
-    return { mode:'zigzag', cols:2, dx:dxT, dyOff, zzMode:2, zigzag:true };
-  }
+  // (#647 X타이트(zzMode=2) 제거 — Y 과대증가로 겹침/차량증가 유발. 육각밀착 안 되면 1열,
+  //  다단(최대 MAX_ROLL_STACK_TIER)은 높이 기준으로 별도 처리.)
   return { mode:'straight', cols:1, dx:footMm, dyOff:0, zzMode:0, zigzag:false };
 }
 function _lvRollDiameter(weightKg, gsm, widthMm){
@@ -12471,20 +12464,11 @@ function _lvComputePlacement(items, veh, ROLL_MAX_STACK, ROLL_MAX_HEIGHT_M, BOAR
       //  차폭(carWmm)·pMm 로 프런트가 직접 재계산해 서버 planRollCols 와 동일 기하로 그린다.
       //  (서버 zigzag=1=육각밀착 / =2=X타이트(Y벌림). roll_layout 은 cols/zigzag 만 내려주므로
       //   dyOff 는 여기서 복원 — 3D뷰가 서버 Y길이 산출과 일치.)
+      //  (#647 X타이트 제거: 서버는 육각밀착(√3/2)까지만 zigzag=true 를 내려준다. dx=pMm×√3/2,
+      //   dyOff=pMm/2(반피치). 육각밀착이 안 되는 큰 원지는 서버가 1열로 내려주므로 여기도 straight.)
       const _loZig = !!lo.zigzag;
-      let _dx = pMm, _dyOff = 0;
-      if (_loZig) {
-        const _hexDx = pMm * _LV_ZZ_RATIO;                 // 육각밀착 X간격
-        const _needHex = pMm + _hexDx;                     // 육각밀착 2열 필요폭
-        if (carWmm + 0.5 >= _needHex) {                    // 육각밀착(X·Y 맞닿음) 가능
-          _dx = _hexDx; _dyOff = pMm / 2;
-        } else {                                           // X타이트(X만 맞닿음, Y 벌림)
-          const _dxT = carWmm - pMm;
-          const _inside = pMm*pMm - _dxT*_dxT;
-          _dx = _dxT > 0 ? _dxT : _hexDx;
-          _dyOff = _inside > 0 ? Math.sqrt(_inside) : pMm/2;
-        }
-      }
+      const _dx = _loZig ? (pMm * _LV_ZZ_RATIO) : pMm;
+      const _dyOff = _loZig ? (pMm / 2) : 0;
       plan = { mode: (_loZig ? 'zigzag' : 'straight'),
                cols: Math.max(1, lo.cols|0),
                dx: _dx, dyOff: _dyOff, zigzag: _loZig };
@@ -12543,7 +12527,7 @@ function _lvComputePlacement(items, veh, ROLL_MAX_STACK, ROLL_MAX_HEIGHT_M, BOAR
           if (rowY + pMm > carLmm + 0.5) break;   // 이 행부터 차량 길이 초과 → 그룹 종료
           for (let ci = 0; ci < cols && slots.length < tier1Count; ci++) {
             const x   = plan.zigzag ? Math.round(ci * plan.dx) : ci * pMm;
-            // [요청: X만 맞닿게 지그재그] Y엇갈림 = plan.dyOff (육각밀착=pMm/2, X타이트=√(pMm²−dx²)로 더 큼)
+            // 지그재그 Y엇갈림(반피치) = plan.dyOff (육각밀착=pMm/2). #647 X타이트 제거됨.
             const offY= plan.zigzag ? (ci % 2) * (plan.dyOff || (pMm / 2)) : 0;
             const y   = rowY + offY;
             if (y + pMm > carLmm + 0.5) continue;
@@ -12584,7 +12568,7 @@ function _lvComputePlacement(items, veh, ROLL_MAX_STACK, ROLL_MAX_HEIGHT_M, BOAR
         let anyPlaced = false;
         for (let ci = 0; ci < cols && qi < queue.length; ci++) {
           const x         = plan.zigzag ? Math.round(ci * plan.dx) : ci * pMm;
-          // [요청: X만 맞닿게 지그재그] Y엇갈림 = plan.dyOff (육각밀착=pMm/2, X타이트=√(pMm²−dx²)로 더 큼)
+          // 지그재그 Y엇갈림(반피치) = plan.dyOff (육각밀착=pMm/2). #647 X타이트 제거됨.
           const offY      = plan.zigzag ? (ci % 2) * (plan.dyOff || (pMm / 2)) : 0;
           // [요청: 원지 맞닿게] Y행 간격 = pMm 만, 기존 +GAP 제거 → 앞뒤 원지 접촉.
           const rowStartY = cycleStartY + cycle * pMm + offY;

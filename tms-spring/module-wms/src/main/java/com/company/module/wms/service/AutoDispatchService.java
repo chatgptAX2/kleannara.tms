@@ -3224,16 +3224,11 @@ public class AutoDispatchService {
         double dx = footMm * ROLL_ZZ_RATIO;
         int zz = Math.max(1, (int) ((carWmm - footMm + 0.5) / dx) + 1);
         if (zz >= 2) return new int[]{zz, 1};
-        // ── [요청: X만 맞닿게 지그재그] 육각밀착(√3/2) 2열도 폭 부족이면,
-        //    두 번째 열을 X로 더 좁혀(dx=carW−footMm) 2열을 성립시킨다. 대신 겹침 방지를 위해
-        //    Y엇갈림(dyOff=√(footMm²−dx²))이 반피치보다 커져 '적재 길이(Y)'가 늘어난다.
-        //    여기선 2열 가능 여부만 판정(zigzag=2); dx·dyOff·Y길이 영향은 호출부에서 재계산.
-        //    조건: footMm < carW (1열은 당연히 되고) 이고 dx>0 이어야 함. (carW ≥ 2·footMm 는 위 straight에서 처리)
-        double dxTight = carWmm - footMm;   // 2열이 차폭에 딱 맞는 최소 X간격
-        if (dxTight > 0.5 && dxTight < footMm) {
-            // dx<footMm 이어야 dyOff=√(footMm²−dx²) 가 실수(겹침 없이 2열 가능)
-            return new int[]{2, 2};   // zigzag=2 : 'X만 맞닿게(타이트)' 2열
-        }
+        // ── [X타이트 2열 제거(#647)] 육각밀착(√3/2)으로도 2열이 안 되는 폭(큰 원지)에서는,
+        //    X를 더 좁혀 2열을 만들면(zigzag=2 였음) Y엇갈림 dyOff=√(footMm²−dx²)가 반피치보다
+        //    훨씬 커져(예: Ø1500·차폭2400 → dyOff=1200) 적재 길이(Y)가 과도하게 늘어난다.
+        //    그 결과 ① 3D 행 간 겹침 ② 1열 다단(2~3단)보다 비효율 → 차량 증가 가 실측되어 되돌림.
+        //    → 육각밀착이 안 되면 1열(다단은 heightTierCap/maxStack 이 담당)로 처리한다.
         return new int[]{1, 0};
     }
 
@@ -4151,21 +4146,13 @@ public class AutoDispatchService {
             if (straight2) {
                 cols = Math.max(2, (int) (carWmm / colPitchMm)); zz = false; zzMode = 0; zzDyOffMm = 0.0;
             } else {
-                // 평행 2열 불가 → 지그재그로 2열 이상 가능한지 기하 판정(√3/2 네스팅 → 안 되면 X타이트).
+                // 평행 2열 불가 → 지그재그로 2열 이상 가능한지 기하 판정(√3/2 육각밀착).
                 int[] plan = planRollCols(colPitchMm, carWmm);
                 cols = plan[0]; zz = (plan[1] >= 1); zzMode = plan[1];
-                // Y엇갈림 오프셋 산출(겹침방지: 인접열 중심거리 = colPitchMm):
-                //  · 육각밀착(zzMode=1): dx=colPitchMm×√3/2 → dyOff = colPitchMm/2 (중심거리=colPitchMm)
-                //  · X타이트(zzMode=2): dx=carW−colPitchMm(차폭 딱맞) → dyOff=√(colPitchMm²−dx²) (중심거리=colPitchMm)
-                if (zzMode == 1) {
-                    zzDyOffMm = colPitchMm / 2.0;
-                } else if (zzMode == 2) {
-                    double dxT = carWmm - colPitchMm;                       // X간격(차폭 딱맞)
-                    double inside = colPitchMm * colPitchMm - dxT * dxT;    // √ 안쪽(음수방지)
-                    zzDyOffMm = inside > 0 ? Math.sqrt(inside) : colPitchMm / 2.0;
-                } else {
-                    zzDyOffMm = 0.0;
-                }
+                // Y엇갈림 오프셋(겹침방지: 인접열 중심거리 = colPitchMm):
+                //  · 육각밀착(zzMode=1): dx=colPitchMm×√3/2 → dyOff = colPitchMm/2 (반피치)
+                //  (#647 X타이트(zzMode=2) 제거 — Y 과대증가/겹침/차량증가 때문. 육각밀착 안 되면 1열.)
+                zzDyOffMm = (zzMode == 1) ? colPitchMm / 2.0 : 0.0;
             }
 
             // 세워 적재: 1단 높이 = 원지 높이(widthMm)+단간격. 높이가 차량 가용높이보다 작아야 2단 이상 가능.
