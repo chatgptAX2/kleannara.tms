@@ -590,6 +590,7 @@ public class AutoDispatchService {
         appliedConstraints.put("BOARD_SOK_STACK_YN",     cp.boardSokStack);     // 속단위끼리 합짐(다단적재)
         appliedConstraints.put("BOARD_SOK_MAX_ITEMS",    cp.boardSokMaxItems);
         appliedConstraints.put("BOARD_SOK_SIZE_RATIO",   cp.boardSokSizeRatio);
+        appliedConstraints.put("GROUP_BY_PTNR_YN",       cp.groupByPtnr);       // [전역] 납품처 별 적재(동적차량 납품처별 앞→뒤 적재)
         appliedConstraints.put("ALLOW_SPLIT_ITEM",      cp.allowSplit);  // SPLIT_ALLOWED 별칭 포함
         appliedConstraints.put("ROLL_SPLIT_ALLOWED",    cp.rollSplitAllowed);
         appliedConstraints.put("ROLL_INTEGER_ONLY",     cp.rollIntegerOnly);
@@ -762,6 +763,7 @@ public class AutoDispatchService {
             appliedConstraints.put("BOARD_SOK_STACK_YN",   cp.boardSokStack);     // 속단위끼리 합짐(다단적재)
             appliedConstraints.put("BOARD_SOK_MAX_ITEMS",  cp.boardSokMaxItems);
             appliedConstraints.put("BOARD_SOK_SIZE_RATIO", cp.boardSokSizeRatio);
+            appliedConstraints.put("GROUP_BY_PTNR_YN",     cp.groupByPtnr);       // [전역] 납품처 별 적재(동적차량 납품처별 앞→뒤 적재)
             out.put("applied_constraints", appliedConstraints);
             return out;
         } catch (Exception e) {
@@ -3662,6 +3664,8 @@ public class AutoDispatchService {
         cp.boardSokStack     = cbool(C, "BOARD_SOK_STACK_YN",      false);       // N(기본)=기존 동작 유지
         cp.boardSokMaxItems  = (int) cfloat(C, "BOARD_SOK_MAX_ITEMS", 0.0);      // 0=제한없음
         cp.boardSokSizeRatio = cfloat(C, "BOARD_SOK_SIZE_RATIO",   0.0);         // %(면적편차), 0=면적무관
+        // ── 전역: 납품처 별 적재(GROUP_BY_PTNR_YN) — 동적차량 시 같은 납품처끼리 모아 앞→뒤 적재(원지·판지 공통) ──
+        cp.groupByPtnr       = cbool(C, "GROUP_BY_PTNR_YN",        false);       // N(기본)=기존 동작 유지
 
         // ── 원지 다단 적재높이 상한(m) (ROLL §2-2) — 신규 ──
         //  0 = 미설정(차량 가용높이만 사용). 자동배차 시 차량 톤수별 높이와 min() 연동.
@@ -3902,6 +3906,10 @@ public class AutoDispatchService {
         boolean boardSokStack     = false;
         int     boardSokMaxItems  = 0;
         double  boardSokSizeRatio = 0.0;
+        // ── 전역: 납품처 별 적재(GROUP_BY_PTNR_YN) — 동적차량 시 같은 납품처끼리 모아 앞→뒤 적재 ──
+        //  Y = 한 차량에 여러 납품처(동적차량)가 실릴 때 같은 납품처 품목끼리 모아 진행방향 앞→뒤로 적재(원지·판지 공통).
+        //  N(기본) = 기존 배치. ※ 현재는 3D/2D 적재뷰(프런트) 반영용으로 applied_constraints 로 전달.
+        boolean groupByPtnr       = false;
         // ── 원지 다단 적재높이 상한(m) (ROLL §2-2) ──
         //  0 = 미설정(차량 가용높이만 사용). >0 = 차량 가용높이와 min() 적용.
         //  실제 적용 시 차량유형관리(TMS_DS_VEHICLE) 톤수별 높이값과 연동(min)됨.
