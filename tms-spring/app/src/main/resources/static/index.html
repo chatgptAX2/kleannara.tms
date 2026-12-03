@@ -12892,8 +12892,12 @@ function _lvComputePlacement(items, veh, ROLL_MAX_STACK, ROLL_MAX_HEIGHT_M, BOAR
         const cell = cellMap.get(cellKey);
         cell.w = Math.max(cell.w, b.w || 0);
         cell.l = Math.max(cell.l, b.l || 0);
-        // 셀의 대표 납품처 = 셀 내 블록 중 '먼저 등장한(랭크 작은)' 납품처(합짐은 같은 납품처끼리가 원칙)
-        if (_ptnrRank(_ptnrKey(b)) < _ptnrRank(cell.ptnr)) cell.ptnr = _ptnrKey(b);
+        // 셀의 대표 납품처 = 셀 내 '첫 블록'의 납품처(합짐은 같은 납품처끼리가 원칙이라 셀 내 동일).
+        //  단, 첫 블록이 미지정(__NONE__)이고 뒤 블록에 실제 납품처가 있으면 그 값으로 보정.
+        if (cell.ptnr === '__NONE__') {
+          const k = _ptnrKey(b);
+          if (k !== '__NONE__') cell.ptnr = k;
+        }
         cell.blocks.push(b);
       });
       // (2) 납품처 그룹별로 스택셀 모음. 그룹 순서 = 납품처 첫 등장 순(원래 배치 순).
