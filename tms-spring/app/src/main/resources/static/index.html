@@ -13352,10 +13352,15 @@ function _lvRender3D(containerId, placement, opts) {
   // 품목별 치수 라벨은 1회만(각 품목 최상단 블록 위) 표시 → 화면 과밀 방지
   const dimShownIdx = {};
   const topBlockByIdx = {};
+  // [요청] 품목별 '속(SOK)' 총 개수 집계 — 3D 속 라벨을 1속~N속 단별로 겹쳐 그리지 않고
+  //  품목별 '총 N속'만 최상단 블록에 1회 표시하기 위함.
+  const sokCntByIdx = {};   // idx → 속 블록 총 개수
+  const sokShownIdx = {};   // idx → 이미 속 라벨을 그렸는지(1회 제한)
   (placement.blocks || []).forEach(b => {
     const top = b.z + b.h;
     if (!topBlockByIdx[b.idx] || top > topBlockByIdx[b.idx]._top)
       topBlockByIdx[b.idx] = Object.assign({ _top: top }, b);
+    if ((b.unitKind || '') === '속') sokCntByIdx[b.idx] = (sokCntByIdx[b.idx] || 0) + 1;
   });
   (placement.blocks || []).forEach(b => {
     const bw = Math.max(b.w*S, 0.02);
@@ -13410,14 +13415,23 @@ function _lvRender3D(containerId, placement, opts) {
       eg.userData.isCylEdge = false;   // 박스(판지) 테두리
       eg.userData.baseColorHex = _psdDarken(b.color,.4);
       grp.add(eg);
-      if ((b.totalTiers||1) > 1) {
-        const tl = _lvTierSprite(`${b.tier}${b.unitKind||'단'}`);   // 판지: '단'(벌크·비분할) | '속'(속포장 분할)
-        tl.position.set(cxm, cym, czm + bl*0.5 + 0.001);
-        tl.scale.set(carW*0.16, carW*0.06, 1);
-        grp.add(tl);
-      } else if (b.sokStack && b.sokMemberCnt > 0) {
-        // [속단위 합짐] 합짐 스택의 각 속 품목 블록에 'N속' 라벨 표시 (요청: 품목별 몇 속인지).
-        const tl = _lvTierSprite(`${b.sokMemberCnt}속`);
+      if ((b.unitKind||'단') === '속') {
+        // [요청] '속(SOK)' 블록은 1속~N속을 단별로 겹쳐 그리지 않고, 품목별 '총 N속'만
+        //  최상단 블록 위에 1회 표시(화면 과밀/겹침 제거). N = 이 품목의 속 블록 총 개수.
+        const isTop = topBlockByIdx[b.idx] &&
+                      Math.abs((topBlockByIdx[b.idx]._top) - (b.z + b.h)) < 0.5 &&
+                      topBlockByIdx[b.idx].x === b.x && topBlockByIdx[b.idx].y === b.y;
+        if (isTop && !sokShownIdx[b.idx]) {
+          sokShownIdx[b.idx] = true;
+          const totSok = sokCntByIdx[b.idx] || b.sokMemberCnt || b.tier || 1;
+          const tl = _lvTierSprite(`${totSok}속`);
+          tl.position.set(cxm, cym, czm + bl*0.5 + 0.001);
+          tl.scale.set(carW*0.16, carW*0.06, 1);
+          grp.add(tl);
+        }
+      } else if ((b.totalTiers||1) > 1) {
+        // '단'(파렛트) 다단: 각 단에 'N단' 표시(겹침 없고 단 구분 의미 있음) — 기존 동작 유지.
+        const tl = _lvTierSprite(`${b.tier}${b.unitKind||'단'}`);
         tl.position.set(cxm, cym, czm + bl*0.5 + 0.001);
         tl.scale.set(carW*0.16, carW*0.06, 1);
         grp.add(tl);
