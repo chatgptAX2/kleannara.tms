@@ -11953,13 +11953,16 @@ function psdBuildVehicleCard(v) {
     ? `<span class="psd-car-status confirmed">확정</span>`
     : `<span class="psd-car-status draft">가배차</span>`;
 
+  // [저장 전 수동 드래그 안전] 분할 조각 구분을 위해 렌더 전 모든 아이템에 _uid 보장(폴백).
+  (v.items||[]).forEach(_psdEnsureItemUid);
   const itemsHtml = (v.items||[]).map(it => `
     <div class="psd-car-item" draggable="true"
          data-dispatch="${v.dispatch_no}"
+         data-uid="${it._uid}"
          data-shpoky="${it.SHPOKY}" data-shpoit="${it.SHPOIT}"
-         ondragstart="psdDragStartCarItem(event,'${v.dispatch_no}','${it.SHPOKY}','${it.SHPOIT}')"
+         ondragstart="psdDragStartCarItem(event,'${v.dispatch_no}','${it._uid}')"
          ondragend="psdDragEndDoc(event)"
-         ondblclick="psdRemoveItemFromVehicle('${v.dispatch_no}','${it.SHPOKY}','${it.SHPOIT}')">
+         ondblclick="psdRemoveItemFromVehicle('${v.dispatch_no}','${it._uid}')">
       <span class="psd-car-item-drag">⠿</span>
       <span class="psd-car-item-shpo" title="출하문서키(SHPOKY): ${it.SHPOKY||''}">${it.SVBELN||it.SHPOKY}</span>
       <span class="psd-car-item-desc" title="${it.DESC01||''}">${it.DESC01||it.SKUKEY||''}</span>
@@ -14230,6 +14233,8 @@ function psdDragStartDoc(ev, shpoky, shpoit) {
     const [sk, sit] = k.split('|');
     return psdState.searchRows.find(r => r.SHPOKY===sk && r.SHPOIT===sit);
   }).filter(Boolean);
+  // [저장 전 수동 드래그 안전] 우측 아이템에도 _uid 보장 → 차량 추가 시 동일 식별자로 추적.
+  payload.forEach(_psdEnsureItemUid);
   ev.dataTransfer.setData('application/json', JSON.stringify({source:'right', items: payload}));
   ev.dataTransfer.effectAllowed = 'move';
   document.querySelectorAll('#psd-doc-tbody tr.selected-row').forEach(r => r.classList.add('dragging-row'));
@@ -14238,11 +14243,12 @@ function psdDragStartDoc(ev, shpoky, shpoit) {
   if (hint) hint.style.background='rgba(16,185,129,.08)';
 }
 
-/* 차량 카드 아이템 → 드래그 시작 */
-function psdDragStartCarItem(ev, dispatch_no, shpoky, shpoit) {
+/* 차량 카드 아이템 → 드래그 시작
+   [저장 전 수동 드래그 안전] 분할 조각 구분을 위해 SHPOKY+SHPOIT 가 아닌 _uid 로 식별한다. */
+function psdDragStartCarItem(ev, dispatch_no, uid) {
   psdState.dragSource = `vehicle-${dispatch_no}`;
   const veh = psdState.vehicles.find(v => v.dispatch_no===dispatch_no);
-  const item = veh?.items?.find(it => it.SHPOKY===shpoky && it.SHPOIT===shpoit);
+  const item = veh?.items?.find(it => it._uid===uid);
   ev.dataTransfer.setData('application/json', JSON.stringify({
     source: `vehicle-${dispatch_no}`, dispatch_no, items: item ? [item] : []
   }));
@@ -14255,6 +14261,30 @@ function psdDragEndDoc(ev) {
   document.querySelectorAll('.dragging').forEach(r => r.classList.remove('dragging'));
   document.querySelectorAll('.drag-over').forEach(r => r.classList.remove('drag-over'));
   document.getElementById('psd-doc-tbl-wrap')?.classList.remove('psd-drop-active');
+}
+
+/* ────────────────────────────────────────────────────────────────
+   [저장 전 수동 드래그 안전] 아이템 고유 식별자(_uid)
+   ─ 자동배차 분할 조각은 같은 SHPOKY+SHPOIT 를 공유하므로, 조각을 정확히
+     구분하려면 아이템 1건당 '고유 키'가 필요하다. _uid 는 클라이언트 전용
+     식별자로, 서버로 전송하지 않으며(저장 payload 구성 시 제외) 기존
+     SHPOKY/SHPOIT/SVBELN/SPLIT 메타에는 전혀 영향을 주지 않는다.
+   ─ 분할 조각까지 반드시 고유하도록 _SPLIT_IDX + 랜덤값을 조합한다.
+   ──────────────────────────────────────────────────────────────── */
+function _psdNewUid() {
+  try { if (crypto && crypto.randomUUID) return crypto.randomUUID(); } catch(_) {}
+  return 'u' + Date.now().toString(36) + Math.random().toString(36).slice(2, 10);
+}
+/* 아이템 1건에 _uid 부여(이미 있으면 유지). 분할조각 구분용으로 _SPLIT_IDX 포함. */
+function _psdEnsureItemUid(it) {
+  if (it && !it._uid) {
+    it._uid = `${it.SHPOKY||''}|${it.SHPOIT||''}|${it._SPLIT_IDX ?? 0}|${_psdNewUid()}`;
+  }
+  return it ? it._uid : null;
+}
+/* 차량 v 의 모든 아이템에 _uid 부여(1회). */
+function _psdAssignItemUids(v) {
+  if (v && Array.isArray(v.items)) v.items.forEach(_psdEnsureItemUid);
 }
 
 /* 차량 카드 dragover */
@@ -14347,8 +14377,53 @@ async function psdDropToRight(ev) {
   await psdRemoveItemsFromVehicleAPI(dispatch_no, items);
 }
 
-/* ── 차량에 아이템 추가 (API) ─────────────────────── */
+/* 저장 전(가배차/미리보기) 차량인지 판정.
+   저장 전 상태는 순수 프런트 메모리(psdState.vehicles)이고 DB 행이 없으므로
+   서버 update-item 을 호출하면 'disp_d_id 필수' 로 실패한다. → 저장 전에는
+   서버를 호출하지 않고 메모리(vehicles/searchRows)만 조작한다.
+   판정: status 가 'CONFIRMED' 가 아니면(가배차/draft/미리보기) 저장 전으로 본다. */
+function _psdIsPreSaveVehicle(veh) {
+  return !veh || String(veh.status||'').toUpperCase() !== 'CONFIRMED';
+}
+/* 차량 합계(total_kg/total_cnt) 프런트 재계산 — 저장 전 메모리 조작용. */
+function _psdRecalcVehicleTotals(veh) {
+  if (!veh) return;
+  let kg = 0;
+  (veh.items||[]).forEach(it => { kg += parseFloat(it.KG_WEIGHT ?? it.QTSHPO ?? 0) || 0; });
+  veh.total_kg  = Math.round(kg * 10) / 10;
+  veh.total_cnt = (veh.items||[]).length;
+}
+
+/* ── 차량에 아이템 추가 ───────────────────────────────
+   [저장 전] 서버 미호출 — 대상 차량 메모리에 _uid 기준으로 아이템 이동.
+   [저장 후] 기존 서버 API 경로 유지(이번 범위 외 — 변경 없음). */
 async function psdAddItemsToVehicle(dispatch_no, items) {
+  const veh = psdState.vehicles.find(v => v.dispatch_no===dispatch_no);
+
+  // ── 저장 전: 메모리만 조작 ──────────────────────────────
+  if (_psdIsPreSaveVehicle(veh)) {
+    if (!veh) { showToast('❌ 대상 차량을 찾을 수 없습니다.'); return; }
+    veh.items = veh.items || [];
+    items.forEach(it => {
+      _psdEnsureItemUid(it);
+      // _uid 기준 중복 방지(분할 조각도 _uid 로 정확히 구분)
+      if (!veh.items.find(x => x._uid === it._uid)) veh.items.push(it);
+    });
+    _psdRecalcVehicleTotals(veh);
+    // 우측 목록 배차완료 표시 — _uid 우선, 없으면 SHPOKY+SHPOIT 폴백
+    items.forEach(it => {
+      const row = psdState.searchRows.find(r =>
+        (it._uid && r._uid===it._uid) || (r.SHPOKY===it.SHPOKY && r.SHPOIT===it.SHPOIT));
+      if (row) row.DISPATCHED = true;
+    });
+    psdState.selectedDocs.clear();
+    psdRenderVehicleArea();
+    psdRenderDocTable();
+    showToast(`✅ ${dispatch_no}에 ${items.length}건 추가됨`);
+    return;
+  }
+
+  // ── 저장 후: 기존 서버 API 경로(변경 없음) ──────────────
   try {
     const res = await fetch('/api/ps-dispatch/update-item', {
       method:'POST', headers:{'Content-Type':'application/json'},
@@ -14356,8 +14431,6 @@ async function psdAddItemsToVehicle(dispatch_no, items) {
     });
     const data = await res.json();
     if (!data.ok) throw new Error(data.error);
-    // 로컬 상태 갱신
-    const veh = psdState.vehicles.find(v => v.dispatch_no===dispatch_no);
     if (veh && data.header) {
       veh.total_kg  = data.header.TOTAL_KG;
       veh.total_cnt = data.header.TOTAL_CNT;
@@ -14366,7 +14439,6 @@ async function psdAddItemsToVehicle(dispatch_no, items) {
           veh.items.push(it);
       });
     }
-    // 우측에서 배차완료 표시
     items.forEach(it => {
       const row = psdState.searchRows.find(r => r.SHPOKY===it.SHPOKY && r.SHPOIT===it.SHPOIT);
       if (row) row.DISPATCHED = true;
@@ -14380,8 +14452,43 @@ async function psdAddItemsToVehicle(dispatch_no, items) {
   }
 }
 
-/* ── 차량에서 아이템 제거 (API) ────────────────────── */
+/* ── 차량에서 아이템 제거 ─────────────────────────────
+   [옵션 A] 빼낸 조각은 '그 조각만' 차량에서 제거해 우측 미배차로 되돌린다.
+     다른 선적(차량)에 있는 같은 원본의 다른 조각은 절대 건드리지 않는다.
+   [개별 표시] 분할 조각은 우측 목록에 독립 행으로 남겨 사용자가 각 수량을 인지. */
 async function psdRemoveItemsFromVehicleAPI(dispatch_no, items) {
+  const veh = psdState.vehicles.find(v => v.dispatch_no===dispatch_no);
+
+  // ── 저장 전: 메모리만 조작 ──────────────────────────────
+  if (_psdIsPreSaveVehicle(veh)) {
+    if (!veh) { showToast('❌ 대상 차량을 찾을 수 없습니다.'); return; }
+    items.forEach(it => {
+      _psdEnsureItemUid(it);
+      // _uid 로 '그 조각만' 제거 (같은 SHPOKY+SHPOIT 분할 조각 오삭제 방지)
+      let idx = it._uid ? veh.items.findIndex(x => x._uid===it._uid) : -1;
+      if (idx < 0) idx = veh.items.findIndex(x => x.SHPOKY===it.SHPOKY && x.SHPOIT===it.SHPOIT);
+      if (idx >= 0) veh.items.splice(idx, 1);
+    });
+    _psdRecalcVehicleTotals(veh);
+    // 우측 목록 복귀 — 해당 _uid 행이 있으면 미배차로, 없으면 조각을 독립 행으로 추가(개별 표시)
+    items.forEach(it => {
+      let row = it._uid ? psdState.searchRows.find(r => r._uid===it._uid) : null;
+      if (row) {
+        row.DISPATCHED = false;
+      } else {
+        // 우측에 없던 조각(자동분할 조각 등) → 독립 행으로 추가해 개별 수량 표시
+        const clone = Object.assign({}, it, { DISPATCHED:false });
+        _psdEnsureItemUid(clone);
+        psdState.searchRows.push(clone);
+      }
+    });
+    psdRenderVehicleArea();
+    psdRenderDocTable();
+    showToast(`↩️ ${items.length}건 배차 해제됨`);
+    return;
+  }
+
+  // ── 저장 후: 기존 서버 API 경로(변경 없음) ──────────────
   try {
     const res = await fetch('/api/ps-dispatch/update-item', {
       method:'POST', headers:{'Content-Type':'application/json'},
@@ -14389,8 +14496,6 @@ async function psdRemoveItemsFromVehicleAPI(dispatch_no, items) {
     });
     const data = await res.json();
     if (!data.ok) throw new Error(data.error);
-    // 로컬 상태 갱신
-    const veh = psdState.vehicles.find(v => v.dispatch_no===dispatch_no);
     if (veh) {
       items.forEach(it => {
         const idx = veh.items.findIndex(x => x.SHPOKY===it.SHPOKY && x.SHPOIT===it.SHPOIT);
@@ -14413,10 +14518,15 @@ async function psdRemoveItemsFromVehicleAPI(dispatch_no, items) {
   }
 }
 
-/* ── 차량에서 개별 아이템 더블클릭 제거 ──────────── */
-async function psdRemoveItemFromVehicle(dispatch_no, shpoky, shpoit) {
-  if (!confirm(`배차번호 ${dispatch_no}에서 납품문서 ${shpoky}를 제거하시겠습니까?`)) return;
-  await psdRemoveItemsFromVehicleAPI(dispatch_no, [{SHPOKY:shpoky, SHPOIT:shpoit}]);
+/* ── 차량에서 개별 아이템 더블클릭 제거 ──────────────
+   [저장 전 수동 드래그 안전] _uid 로 '그 조각만' 제거. */
+async function psdRemoveItemFromVehicle(dispatch_no, uid) {
+  const veh = psdState.vehicles.find(v => v.dispatch_no===dispatch_no);
+  const item = veh?.items?.find(it => it._uid===uid);
+  if (!item) { showToast('❌ 제거할 항목을 찾을 수 없습니다.'); return; }
+  const label = item.SVBELN || item.SHPOKY || '';
+  if (!confirm(`배차번호 ${dispatch_no}에서 납품문서 ${label}를 제거하시겠습니까?`)) return;
+  await psdRemoveItemsFromVehicleAPI(dispatch_no, [item]);
 }
 
 /* ═══════════════════════════════════════════════════
@@ -14475,6 +14585,11 @@ async function psdAutoDispatch() {
     if (statusEl) statusEl.textContent = '';
     /* ④ 결과 미리보기 모달 — 두 API 모두 vehicles 배열 반환 */
     const vehicles = data.vehicles || [];
+    /* [저장 전 수동 드래그 안전] 자동배차로 분할된 조각은 같은 SHPOKY+SHPOIT 를 공유하므로
+       SHPOKY+SHPOIT 만으로는 조각을 구분할 수 없다(find/findIndex 가 첫 조각만 잡음).
+       → 모든 아이템에 클라이언트 고유식별자 _uid 를 1회 부여해, 드래그/넣기/빼기를 _uid 로
+         정확히 식별한다. (기존 SHPOKY/SHPOIT/SVBELN 등은 그대로 보존 → 저장/분할 메타 무영향) */
+    vehicles.forEach(v => _psdAssignItemUids(v));
     /* 자동배차로 발생한 납품분할 대상 보관 — 배차 저장 확정 시 SAP RFC(Z_TMS_DELIVERY_SPLIT) 적용 */
     _psdAutoSplitTargets = data.split_targets || [];
     /* [버그수정] 서버 applied_constraints 는 응답 최상위에만 1개 오므로, 미리보기 3D뷰
@@ -14900,9 +15015,14 @@ async function psdShowAutoLoadImage(idx) {
 async function psdSaveAutoResult(vehicles) {
   document.getElementById('psd-auto-modal')?.remove();
   try {
+    // [저장 전 수동 드래그 안전] _uid 는 클라이언트 전용 식별자 → 서버 전송 payload 에서 제외.
+    //   (서버는 모르는 필드라 무시되지만, 계약을 깨끗하게 유지하기 위해 명시적으로 제거)
+    const cleanVehicles = (vehicles||[]).map(v => Object.assign({}, v, {
+      items: (v.items||[]).map(it => { const c = Object.assign({}, it); delete c._uid; return c; })
+    }));
     const res = await fetch('/api/ps-dispatch/save', {
       method:'POST', headers:{'Content-Type':'application/json'},
-      body: JSON.stringify({ vehicles })
+      body: JSON.stringify({ vehicles: cleanVehicles })
     });
     const data = await res.json();
     // 응답 래퍼: { ok, success, code, message, data:{ saved, dispatch_nos } }
