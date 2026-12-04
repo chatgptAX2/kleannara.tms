@@ -295,6 +295,17 @@ public class PsDispatchService {
         //   컬럼 함수(TRIM/COALESCE) 없이 raw 컬럼 부등호 비교로 충분하다.
         where.append(" AND i.STATIT <> 'FCO'")
              .append(" AND h.STATDO <> 'OCN'");
+        // ── [납품수량 0 제외] 표시 납품수량이 0 이하인 행은 배차 목록에서 비노출 ──────
+        //   · SAP 선적생성 과정의 납품분할(Z_TMS_DELIVERY_SPLIT)은 '원본 행 수량 차감
+        //     (QTSHPO = QTSHPO - 분할수량)' + '신규 분할 행 추가' 로 처리된다. 분할이 성공한
+        //     뒤 선적생성 실패/배차삭제가 이어지면, 차감으로 0 이 된 원본(또는 잔재 분할행)이
+        //     목록에 '납품수량 0' 으로 남아 사용자 혼란을 준다.
+        //   · 배차 대상은 '실어야 할 수량이 남은' 문서뿐이므로, 표시 납품수량 0 이하는 제외한다.
+        //   [자료형/일관성] 표시 수량은 SELECT 의 QTSHPO 와 '동일 산식'으로 판정한다
+        //     (PS(판지'10' 등)=i.QTSHPO / HL(생활'20')=i.QTYORG). COALESCE 로 NULL=0 처리.
+        where.append(" AND (CASE WHEN TRIM(COALESCE(i.SKUG05,''))='20'")
+             .append("           THEN COALESCE(i.QTYORG,0)")
+             .append("           ELSE COALESCE(i.QTSHPO,0) END) > 0");
         List<Object> params = new ArrayList<>();
         params.add(vWareky);
         params.add(vSkug05);
