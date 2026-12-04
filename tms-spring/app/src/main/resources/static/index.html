@@ -15048,7 +15048,12 @@ async function psdSaveAutoResult(vehicles) {
 }
 
 /* 자동배차 납품분할 대상(_psdAutoSplitTargets)에 대해 SAP RFC 납품분할 적용.
-   원본 납품문서(SVBELN) 단위로 그룹핑하여 /api/ps-dispatch/split 을 호출한다. */
+   원본 납품문서(SVBELN) 단위로 그룹핑하여 /api/ps-dispatch/split 을 호출한다.
+   [개선] 수기배차(psopApplySaveSapSplit)와 동일하게 '정상완료/오류중단/미처리'를 집계하고,
+     실패가 있으면 토스트가 아니라 상세 리포팅 모달(psopShowSapSplitReport)로 명확히
+     경고 + 재시도(배차확정 탭에서 이어서 처리) 안내한다. 과거엔 실패를 토스트로만 알려
+     사용자가 놓치고 'SAP 선적생성 시 납품분할 오류'로 뒤늦게 발견되는 문제가 있었다.
+   정책(수기배차와 동일): 롤백 없음 / 오류 발생 문서에서 중단 / 이후는 미처리로 수집. */
 async function psdApplyAutoSplitRfc() {
   const targets = _psdAutoSplitTargets || [];
   if (!targets.length) return;
@@ -15056,7 +15061,7 @@ async function psdApplyAutoSplitRfc() {
   // SVBELN(원본 납품문서) 단위 그룹핑
   const bySvbeln = new Map();
   for (const t of targets) {
-    const key = t.SVBELN || '';
+    const key = (t.SVBELN || '').trim();
     if (!key) continue;
     if (!bySvbeln.has(key)) bySvbeln.set(key, []);
     bySvbeln.get(key).push({
@@ -15066,25 +15071,51 @@ async function psdApplyAutoSplitRfc() {
       split_qty: t.split_qty,
     });
   }
+  const svbelnList = [...bySvbeln.keys()];
+  _psdAutoSplitTargets = [];   // 1회 적용 후 초기화(재호출 방지)
+  if (!svbelnList.length) return;
 
-  let rfcOkCnt = 0, rfcFailCnt = 0;
-  for (const [svbeln, splits] of bySvbeln.entries()) {
+  // 처리 결과 집계: 정상완료 / 오류중단 / 미처리(중단 이후) — 수기배차와 동일 구조
+  const report = { done: [], failed: null, pending: [] };
+  let stopped = false;
+
+  for (let i = 0; i < svbelnList.length; i++) {
+    const svbeln = svbelnList[i];
+    const splits = bySvbeln.get(svbeln);
+
+    // 앞 문서에서 오류로 중단된 경우: 이후 문서는 호출하지 않고 '미처리'로 수집.
+    if (stopped) { report.pending.push({ svbeln, cnt: splits.length }); continue; }
+
+    let d = null, httpOk = false, errMsg = '';
     try {
       const res = await fetch('/api/ps-dispatch/split', {
         method:'POST', headers:{'Content-Type':'application/json'},
         body: JSON.stringify({ SVBELN: svbeln, splits })
       });
-      const d = await res.json();
-      if (res.ok && d.ok) rfcOkCnt += splits.length;
-      else rfcFailCnt += splits.length;
+      httpOk = res.ok;
+      d = await res.json().catch(() => null);
     } catch(e) {
-      rfcFailCnt += splits.length;
+      errMsg = e.message || '네트워크 오류';
+    }
+
+    const okFlag = httpOk && d && (d.ok === true);
+    if (okFlag) {
+      report.done.push({ svbeln, cnt: splits.length });
+    } else {
+      const msg = (d && (d.error || d.rfc_msg || d.message))
+                  || errMsg || `HTTP ${httpOk ? '200(but ok=false)' : '오류'}`;
+      report.failed = { svbeln, cnt: splits.length, msg };
+      stopped = true;   // 이 문서에서 중단 — 이후 문서는 미처리로 수집
     }
   }
-  if (rfcOkCnt > 0 || rfcFailCnt > 0) {
-    showToast(`📦 납품분할 SAP 반영: 성공 ${rfcOkCnt}건${rfcFailCnt ? ` / 실패 ${rfcFailCnt}건` : ''}`);
+
+  // 전부 성공이면 토스트, 오류가 있으면 수기배차와 동일한 상세 리포팅 모달.
+  if (!report.failed) {
+    const totalCnt = report.done.reduce((s, x) => s + x.cnt, 0);
+    showToast(`📦 SAP 납품분할 완료: 납품문서 ${report.done.length}건 / 품목 ${totalCnt}건 정상 처리`);
+  } else {
+    psopShowSapSplitReport(report);
   }
-  _psdAutoSplitTargets = [];   // 1회 적용 후 초기화
 }
 
 /* ═══════════════════════════════════════════════════════════════════════════
