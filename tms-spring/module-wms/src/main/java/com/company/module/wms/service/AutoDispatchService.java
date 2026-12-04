@@ -3610,6 +3610,14 @@ public class AutoDispatchService {
         cp.maxStack         = (int) maxStackVal;
         // ── 판지 최대 적재 단수(BOARD_MAX_STACK_TIER): 0=제한없음(높이 상한까지). >0=단수 제한 ──
         cp.boardMaxStack    = (int) cfloat(C, "BOARD_MAX_STACK_TIER", 0.0);
+        // [판지단수진단] 제약 세트에 저장된 BOARD_MAX_STACK_TIER 원시값(파싱 전)과 파싱 결과 비교용.
+        //   · 원시값이 "1" 이 아니거나(예: "1단"/빈값/키부재) 파싱 실패 시 cp.boardMaxStack=0(제한없음)이 되어 2단 발생.
+        try {
+            Map<String, Object> _bmsRow = C.get("BOARD_MAX_STACK_TIER");
+            Object _bmsRaw = _bmsRow == null ? null : _bmsRow.get("CONST_VALUE");
+            log.info("[판지단수진단] 제약로드 BOARD_MAX_STACK_TIER rawRow={} rawValue=[{}] -> cp.boardMaxStack={}",
+                (_bmsRow == null ? "KEY_ABSENT" : "present"), _bmsRaw, cp.boardMaxStack);
+        } catch (Exception _ignored) {}
         // ── 원지 단수 최소화(바닥 우선 안정 적재): Y=바닥에 다 깔리면 단수를 낮춤 ──
         cp.rollStackMinimize = cbool(C, "ROLL_STACK_MINIMIZE_YN", false);
         // ── 원지(롤) 분할 제약 ──────────────────────────────────────────────

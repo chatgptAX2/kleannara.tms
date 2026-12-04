@@ -12399,6 +12399,7 @@ function _lvComputePlacement(items, veh, ROLL_MAX_STACK, ROLL_MAX_HEIGHT_M, BOAR
   const maxStack = ROLL_MAX_STACK > 0 ? ROLL_MAX_STACK : 4;
   // 판지 최대 적재 단수(BOARD_MAX_STACK_TIER): 0/미설정=제한없음(높이 상한까지)
   const boardMaxStack = (BOARD_MAX_STACK > 0) ? BOARD_MAX_STACK : 0;
+  try { console.log('[판지단수진단] _lvComputePlacement 진입 BOARD_MAX_STACK(raw)=', BOARD_MAX_STACK, 'boardMaxStack=', boardMaxStack); } catch(e){}
   const rollCapMm  = (ROLL_MAX_HEIGHT_M  > 0) ? Math.min(carHmm, ROLL_MAX_HEIGHT_M  * 1000.0) : carHmm;
   const boardCapMm = (BOARD_MAX_HEIGHT_M > 0) ? Math.min(carHmm, BOARD_MAX_HEIGHT_M * 1000.0) : carHmm;
 
@@ -12831,6 +12832,7 @@ function _lvComputePlacement(items, veh, ROLL_MAX_STACK, ROLL_MAX_HEIGHT_M, BOAR
       //  단수 제약을 그대로 적용하면 속이 몇 개만 쌓이고 나머지가 바닥으로 펼쳐진다(적재공간 낭비).
       //  → 속은 단수 제약을 적용하지 않고 '높이 상한(boardCapMm)' 까지 적층하여 세로로 쌓는다.
       if (boardMaxStack > 0 && kind !== '속') tiersCap = Math.min(tiersCap, boardMaxStack);
+      try { console.log('[판지단수진단] _placeUnits sku=', sk, 'kind=', kind, 'count=', count, 'unitH=', Math.round(unitH), 'boardCapMm=', Math.round(boardCapMm), 'boardMaxStack=', boardMaxStack, '-> tiersCap=', tiersCap); } catch(e){}
       while (remaining > 0) {
         if (curX + bw > carWmm + 0.5) { curY += curShelfL + GAP; curX = 0; curShelfL = bl; }
         if (curShelfL <= 0) curShelfL = bl;
