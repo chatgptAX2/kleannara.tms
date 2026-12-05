@@ -917,15 +917,23 @@ body.dc-dragging{user-select:none !important;-webkit-user-select:none !important
 .db-date-filter button:hover{background:var(--primary-dark)}
 /* 제품군(PS/HL/전체) 선택 버튼 — TMS 톤 통일, 버튼 간 간격 분리 */
 .db-pg-seg{display:inline-flex;align-items:center;gap:6px;background:transparent}
+/* 툴바(네이비 그라데이션) 위에 놓이므로, 비활성은 '반투명 어두운 톤 + 연한 글자',
+   활성은 '밝은 흰색 배경 + 네이비 글자 + 그림자'로 대비를 극대화해 선택 구분을 명확히 한다.
+   (기존엔 비활성 흰색·활성 하늘색이 네이비 위에서 명도차가 약해 셋 다 비슷하게 보였음) */
 .db-pg-btn{
   padding:4px 14px;font-size:11px;font-weight:700;cursor:pointer;
-  background:var(--surface);color:var(--text2);border:1px solid var(--border);border-radius:7px;
-  transition:background .15s,color .15s,border-color .15s;display:inline-flex;align-items:center;gap:3px;
+  background:rgba(255,255,255,.12);color:rgba(255,255,255,.72);
+  border:1px solid rgba(255,255,255,.28);border-radius:7px;
+  transition:background .15s,color .15s,border-color .15s,box-shadow .15s;
+  display:inline-flex;align-items:center;gap:3px;
 }
-.db-pg-btn:hover{background:var(--surface2)}
-.db-pg-btn.active{background:var(--primary);color:#fff;border-color:var(--primary)}
-.db-pg-btn .db-pg-sub{font-size:9px;font-weight:600;opacity:.75}
-.db-pg-btn.active .db-pg-sub{opacity:.9}
+.db-pg-btn:hover{background:rgba(255,255,255,.22);color:#fff}
+.db-pg-btn.active{
+  background:#ffffff;color:var(--primary-navy,#1e3a5f);
+  border-color:#ffffff;box-shadow:0 1px 6px rgba(0,0,0,.25);font-weight:800;
+}
+.db-pg-btn .db-pg-sub{font-size:9px;font-weight:600;opacity:.7}
+.db-pg-btn.active .db-pg-sub{opacity:.85;color:var(--primary-navy,#1e3a5f)}
 
 /* ── MODAL ── */
 /* ── THEME TOGGLE BUTTON ── */
