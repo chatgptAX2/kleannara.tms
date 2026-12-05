@@ -277,6 +277,35 @@ public class DashboardService {
                 ? Math.round((todayTotal - yestTotal) * 1000.0 / yestTotal) / 10.0
                 : 0.0;
 
+        // ── [D] 분할 출고 비율 (이번주) — SVBELN 1개가 선적(STKNUM) 2개 이상이면 분할 출고 ──
+        //   실집계: 선적완료(STKNUM 채번)된 출고라인을 SVBELN별로 묶어 DISTINCT STKNUM>=2 판정.
+        //   제품군 필터는 출고라인 TMS_SHPDI.SKUG05 직접 조건으로 적용(ALL=조건없음).
+        String skug05 = resolveSkug05(productGroup);
+        String pgfShpdiCond = (skug05 == null) ? "" : " AND TRIM(COALESCE(SI.SKUG05,''))='" + skug05 + "' ";
+        String splitSql =
+            "SELECT COUNT(*) AS TOTAL_DLV, " +
+            "  SUM(CASE WHEN STK_CNT>=2 THEN 1 ELSE 0 END) AS SPLIT_DLV FROM ( " +
+            "  SELECT SI.SVBELN, COUNT(DISTINCT SI.STKNUM) AS STK_CNT " +
+            "  FROM KNRAWMS.TMS_SHPDI SI JOIN KNRAWMS.TMS_SHPDH SH ON SI.SHPOKY=SH.SHPOKY " +
+            "  WHERE SI.STKNUM IS NOT NULL AND TRIM(SI.STKNUM)<>'' " +
+            "    AND SH.RQSHPD>=? AND SH.RQSHPD<=? " +
+            "    AND SI.SVBELN IS NOT NULL AND TRIM(SI.SVBELN)<>'' " + pgfShpdiCond +
+            "  GROUP BY SI.SVBELN )";
+        Map<String, Object> splitRow = safeQueryForMap(splitSql, weekStart, today);
+        long totalDlv = toLong(splitRow.get("TOTAL_DLV"));
+        long splitDlv = toLong(splitRow.get("SPLIT_DLV"));
+        Double splitRatePct = totalDlv > 0 ? Math.round((double) splitDlv / totalDlv * 1000.0) / 10.0 : null;
+
+        // ── [D] 미출고 건수 (이번주) — 배차확정(CONFIRMED)됐으나 SAP 선적(STKNUM) 미채번 ──
+        //   실집계: 확정배차(STDLNR 채번)인데 해당 STDLNR 의 TMS_SHPDI 에 STKNUM 이 하나도 없는 건수.
+        String notShippedSql =
+            "SELECT COUNT(*) AS NOT_SHIPPED FROM KNRAWMS.TMS_PS_DISPATCH_H PH " +
+            "WHERE PH.RQSHPD>=? AND PH.RQSHPD<=? AND NVL(PH.STATUS,'DRAFT')='CONFIRMED' " +
+            "  AND NOT EXISTS (SELECT 1 FROM KNRAWMS.TMS_SHPDI SI " +
+            "      WHERE SI.STDLNR=PH.DISPATCH_NO AND SI.STKNUM IS NOT NULL AND TRIM(SI.STKNUM)<>'')" + pgf;
+        Map<String, Object> nsRow = safeQueryForMap(notShippedSql, weekStart, today);
+        long notShipped = toLong(nsRow.get("NOT_SHIPPED"));
+
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("today",       today);
         result.put("todayPending",   toLong(todayRow.get("PENDING")));
@@ -289,6 +318,11 @@ public class DashboardService {
         result.put("weekTotalCar",   toLong(weekRow.get("TOTAL_CAR")));
         result.put("weekTotalTon",   weekRow.getOrDefault("TOTAL_TON", 0));
         result.put("weekAvgLoadRate",weekRow.getOrDefault("AVG_LOAD_RATE", 0));
+        // [D] 이번주 분할 출고 / 미출고 (실집계)
+        result.put("weekSplitTotalDlv", totalDlv);       // 선적완료 납품문서 수
+        result.put("weekSplitDlv",      splitDlv);        // 그 중 분할 출고 건수
+        result.put("weekSplitRatePct",  splitRatePct);    // 분할 비율(%) — null=집계불가
+        result.put("weekNotShipped",    notShipped);      // 확정배차 중 SAP 선적 미채번 건수
         return result;
     }
 

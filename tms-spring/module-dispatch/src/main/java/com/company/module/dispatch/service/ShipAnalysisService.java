@@ -91,6 +91,27 @@ public class ShipAnalysisService {
         long dayCnt      = toLong(row.get("DAY_CNT"));
         double totalTon  = toDouble(row.get("TOTAL_TON"));
         double avgPerDay = dayCnt > 0 ? Math.round(totalTon / dayCnt * 10.0) / 10.0 : 0.0;
+        // [A] 선적 1건당 평균 출고중량(톤) — 선적 규모 지표(실집계: 총톤 / 선적건수)
+        double avgTonPerShip = shipmentCnt > 0 ? Math.round(totalTon / shipmentCnt * 100.0) / 100.0 : 0.0;
+
+        // [C-증감] 직전 '동일 길이' 기간과 비교(전기간 대비 총톤 증감률).
+        //   · 현재 구간 길이(일수)를 구해 바로 앞 같은 길이 구간을 산출 → 총톤 비교.
+        //   · 데이터가 없는(과거) 구간이면 prevTon=0 → 증감률 null 처리(가상값 금지).
+        Double tonChangePct = null;
+        double prevTon = 0.0;
+        try {
+            java.time.LocalDate curFrom = java.time.LocalDate.parse(r[0], FMT);
+            java.time.LocalDate curTo   = java.time.LocalDate.parse(r[1], FMT);
+            long days = java.time.temporal.ChronoUnit.DAYS.between(curFrom, curTo) + 1;
+            String prevTo   = curFrom.minusDays(1).format(FMT);
+            String prevFrom = curFrom.minusDays(days).format(FMT);
+            String prevSql =
+                "SELECT ROUND(SUM(" + LINE_KG + ")/1000, 1) AS TOTAL_TON " +
+                BASE_FROM + SAP_DONE_WHERE + scopeFilter(scope);
+            Map<String, Object> prevRow = safeQueryForMap(prevSql, prevFrom, prevTo);
+            prevTon = toDouble(prevRow.get("TOTAL_TON"));
+            if (prevTon > 0) tonChangePct = Math.round((totalTon - prevTon) / prevTon * 1000.0) / 10.0;
+        } catch (Exception ignore) { /* 파싱/조회 실패 시 증감 생략(null) */ }
 
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("rangeFrom",    r[0]);
@@ -102,6 +123,9 @@ public class ShipAnalysisService {
         out.put("totalTon",     totalTon);
         out.put("totalQty",     toLong(row.get("TOTAL_QTY")));
         out.put("avgTonPerDay", avgPerDay);
+        out.put("avgTonPerShip", avgTonPerShip);   // [A] 선적 1건당 평균 톤
+        out.put("prevTon",       prevTon);          // [C] 직전 동일기간 총톤
+        out.put("tonChangePct",  tonChangePct);     // [C] 전기간 대비 증감률(%) — null=비교불가
         return out;
     }
 
@@ -150,6 +174,83 @@ public class ShipAnalysisService {
             BASE_FROM + SAP_DONE_WHERE + scopeF +
             "GROUP BY NVL(SH.SHPMTY,'기타') ORDER BY TON DESC";
         out.put("shpmty", safeQueryList(shpmtySql, r[0], r[1]));
+
+        // ══════════════════════════════════════════════════════════════
+        //  [B] 적재효율 분석 — 배차헤더(TMS_PS_DISPATCH_H)의 TOTAL_KG/LOAD_KG 실집계
+        //    · 적재율 = TOTAL_KG / LOAD_KG × 100 (LOAD_KG=차량 적재가능중량). LOAD_KG>0 만.
+        //    · 출고 라인(SI)과 조인하지 않고, 해당 기간 'SAP 선적완료된 배차'만 대상으로
+        //      차종별 집계한다(배차 1건=행 1개라 라인조인 시 중복증식 방지).
+        //    · 저적재(70% 미만) 차량 비율 → 개선 포인트(합짐/차종 하향 여지) 도출.
+        // ══════════════════════════════════════════════════════════════
+        // 차종별 적재율: 선적완료(STKNUM 채번)된 배차만. SI→PH 역방향으로 선적완료 배차 식별.
+        String loadRateSql =
+            "SELECT NVL(PH.CARTYPE,'미지정') AS CARTYPE, " +
+            "  COUNT(*) AS CAR_CNT, " +
+            "  ROUND(AVG(CASE WHEN PH.LOAD_KG>0 THEN PH.TOTAL_KG/PH.LOAD_KG*100 END),1) AS AVG_RATE, " +
+            "  SUM(CASE WHEN PH.LOAD_KG>0 AND PH.TOTAL_KG/PH.LOAD_KG*100 < 70 THEN 1 ELSE 0 END) AS LOW_CNT " +
+            "FROM KNRAWMS.TMS_PS_DISPATCH_H PH " +
+            "WHERE PH.RQSHPD >= ? AND PH.RQSHPD <= ? " +
+            "  AND NVL(PH.STATUS,'DRAFT') <> 'CANCELLED' " +
+            "  AND PH.DISPATCH_NO IN (SELECT DISTINCT STDLNR FROM KNRAWMS.TMS_SHPDI " +
+            "        WHERE STKNUM IS NOT NULL AND TRIM(STKNUM) <> '' AND STDLNR IS NOT NULL) " +
+            "  AND PH.CARTYPE IS NOT NULL " +
+            "GROUP BY NVL(PH.CARTYPE,'미지정') ORDER BY CAR_CNT DESC";
+        List<Map<String, Object>> loadRateRows = safeQueryList(loadRateSql, r[0], r[1]);
+        out.put("loadRate", loadRateRows);
+
+        // 전체 적재율 요약(평균/저적재 대수·비율) — 위 결과를 합산(가상값 없이 실측 합산).
+        long totCar = 0, totLow = 0; double rateSum = 0; int rateN = 0;
+        for (Map<String, Object> m : loadRateRows) {
+            long c = toLong(m.get("CAR_CNT")); totCar += c;
+            totLow += toLong(m.get("LOW_CNT"));
+            Object ar = m.get("AVG_RATE");
+            if (ar != null) { rateSum += toDouble(ar) * c; rateN += c; }
+        }
+        Map<String, Object> loadSummary = new LinkedHashMap<>();
+        loadSummary.put("carCnt",      totCar);
+        loadSummary.put("avgRate",     rateN > 0 ? Math.round(rateSum / rateN * 10.0) / 10.0 : null);
+        loadSummary.put("lowCnt",      totLow);
+        loadSummary.put("lowRatePct",  totCar > 0 ? Math.round((double) totLow / totCar * 1000.0) / 10.0 : null);
+        out.put("loadSummary", loadSummary);
+
+        // ══════════════════════════════════════════════════════════════
+        //  [C] 상위 납품처 Top 10 (톤/선적건수) — 집중도 분석(실집계)
+        //    거래처명(BZPTN CT)은 BASE_FROM 에 이미 LEFT JOIN 되어 있어 활용.
+        // ══════════════════════════════════════════════════════════════
+        String topPartnerSql =
+            "SELECT * FROM ( " +
+            "  SELECT SH.DPTNKY AS DPTNKY, NVL(MAX(CT.NAME01), SH.DPTNKY) AS PARTNER_NM, " +
+            "    COUNT(DISTINCT SI.STKNUM) AS SHIP_CNT, " +
+            "    ROUND(SUM(" + LINE_KG + ")/1000, 1) AS TON " +
+            BASE_FROM + SAP_DONE_WHERE + scopeF +
+            "  GROUP BY SH.DPTNKY ORDER BY TON DESC " +
+            ") WHERE ROWNUM <= 10";
+        out.put("topPartner", safeQueryList(topPartnerSql, r[0], r[1]));
+
+        // ══════════════════════════════════════════════════════════════
+        //  [D] 분할 출고 비율 — 같은 SAP 납품문서(SVBELN)가 여러 선적(STKNUM)으로
+        //    나뉘어 나간 비율. SVBELN 1개가 STKNUM 2개 이상이면 '분할 출고'로 판정.
+        //    (실집계: SVBELN별 DISTINCT STKNUM 개수로 판단 — 가상값 없음)
+        //    분할이 잦은 납품처/품목은 포장·발주단위·배차 개선 포인트.
+        // ══════════════════════════════════════════════════════════════
+        String splitSql =
+            "SELECT " +
+            "  COUNT(*) AS TOTAL_DLV, " +
+            "  SUM(CASE WHEN STK_CNT >= 2 THEN 1 ELSE 0 END) AS SPLIT_DLV " +
+            "FROM ( " +
+            "  SELECT SI.SVBELN, COUNT(DISTINCT SI.STKNUM) AS STK_CNT " +
+            BASE_FROM + SAP_DONE_WHERE + scopeF +
+            "    AND SI.SVBELN IS NOT NULL AND TRIM(SI.SVBELN) <> '' " +
+            "  GROUP BY SI.SVBELN " +
+            ")";
+        Map<String, Object> splitRow = safeQueryForMap(splitSql, r[0], r[1]);
+        long totalDlv = toLong(splitRow.get("TOTAL_DLV"));
+        long splitDlv = toLong(splitRow.get("SPLIT_DLV"));
+        Map<String, Object> splitSummary = new LinkedHashMap<>();
+        splitSummary.put("totalDlv",    totalDlv);
+        splitSummary.put("splitDlv",    splitDlv);
+        splitSummary.put("splitRatePct", totalDlv > 0 ? Math.round((double) splitDlv / totalDlv * 1000.0) / 10.0 : null);
+        out.put("splitSummary", splitSummary);
 
         return out;
     }
