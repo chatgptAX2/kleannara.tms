@@ -31835,6 +31835,20 @@ function renderShipAnalysis() {
       </div>
     </div>
 
+    <!-- [B] 적재효율 분석 — 저적재 개선 포인트 도출 -->
+    <div class="sa-grid sa-grid-2">
+      <div class="sa-card">
+        <div class="sa-card-hdr"><span class="sa-card-title">⚖️ 적재효율 분석 (차종별)</span><span class="sa-card-sub" id="sa-loadrate-sub">—</span></div>
+        <div class="sa-chart-wrap"><canvas id="sa-chart-loadrate"></canvas></div>
+        <div id="sa-loadrate-note" style="font-size:11px;color:var(--text3);padding:6px 10px 2px"></div>
+      </div>
+      <!-- [C] 상위 납품처 Top 10 -->
+      <div class="sa-card">
+        <div class="sa-card-hdr"><span class="sa-card-title">🏢 상위 납품처 Top 10 (출고중량)</span><span class="sa-card-sub">집중도 분석</span></div>
+        <div id="sa-top-partner" style="overflow:auto"></div>
+      </div>
+    </div>
+
     <!-- 품목별 출고 빈도 테이블 -->
     <div class="sa-card">
       <div class="sa-card-hdr"><span class="sa-card-title">🏷️ 품목별 출고 빈도 (상위 15)</span><span class="sa-card-sub">출고 라인수 기준</span></div>
@@ -31847,7 +31861,7 @@ function renderShipAnalysis() {
 }
 
 function _saSkeletonKpi(){
-  const items = ['출고 선적건수','납품문서 수','총 출고중량(톤)','납품처 수','일평균 출고(톤)'];
+  const items = ['출고 선적건수','납품문서 수','총 출고중량(톤)','총 출고수량','납품처 수','일평균 출고(톤)','선적당 평균(톤)','총중량 증감'];
   return items.map(t=>`<div class="sa-kpi"><div class="sa-kpi-label">${t}</div><div class="sa-kpi-value">—</div></div>`).join('');
 }
 
@@ -31898,14 +31912,27 @@ function _saRefresh(){
 
 function _saRenderKpi(d){
   const el=document.getElementById('sa-kpi'); if(!el) return;
+  // [C-증감] 전기간 대비 총톤 증감률 — null(비교불가)이면 '—', 아니면 ▲/▼ 색상 표기.
+  let changeHtml = '<span style="font-size:11px;color:var(--text3)">전기간 비교 불가</span>';
+  if (d.tonChangePct !== null && d.tonChangePct !== undefined) {
+    const pct = Number(d.tonChangePct);
+    const up = pct >= 0;
+    const color = up ? '#10b981' : '#ef4444';
+    const arrow = up ? '▲' : '▼';
+    changeHtml = `<span style="color:${color};font-weight:700">${arrow} ${Math.abs(pct)}%</span>`
+               + `<span style="font-size:10px;color:var(--text3);margin-left:4px">직전동기 ${_saFmt(d.prevTon)}톤</span>`;
+  }
   const cards=[
     {label:'출고 선적건수', value:_saFmt(d.shipmentCnt)+' 건'},
     {label:'납품문서 수',   value:_saFmt(d.deliveryCnt)+' 건'},
     {label:'총 출고중량',   value:_saFmt(d.totalTon)+' 톤'},
+    {label:'총 출고수량',   value:_saFmt(d.totalQty)+' '},
     {label:'납품처 수',     value:_saFmt(d.partnerCnt)+' 곳'},
     {label:'일평균 출고',   value:_saFmt(d.avgTonPerDay)+' 톤'},
+    {label:'선적당 평균',   value:_saFmt(d.avgTonPerShip)+' 톤'},
+    {label:'총중량 증감',   value:changeHtml, raw:true},
   ];
-  el.innerHTML=cards.map(c=>`<div class="sa-kpi"><div class="sa-kpi-label">${c.label}</div><div class="sa-kpi-value">${c.value}</div></div>`).join('');
+  el.innerHTML=cards.map(c=>`<div class="sa-kpi"><div class="sa-kpi-label">${c.label}</div><div class="sa-kpi-value"${c.raw?' style="font-size:15px"':''}>${c.value}</div></div>`).join('');
 }
 
 function _saDestroy(id){ if(_saCharts[id]){ try{_saCharts[id].destroy();}catch(e){} delete _saCharts[id]; } }
@@ -31924,6 +31951,75 @@ function _saRenderAgg(d){
   _saBar('sa-chart-cartype', cartype.map(x=>x.CARTYPE), cartype.map(x=>Number(x.TON)||0), '출고중량(톤)', true);
   // 출하유형별 — 도넛
   _saDonut('sa-chart-shpmty', shpmty.map(x=>x.SHPMTY), shpmty.map(x=>Number(x.TON)||0), '톤');
+
+  // [B] 적재효율(차종별 평균 적재율) — 막대 + 요약 노트(저적재 비율)
+  const loadRate = d.loadRate||[], ls = d.loadSummary||{};
+  const lrSub = document.getElementById('sa-loadrate-sub');
+  if (lrSub) lrSub.textContent = (ls.avgRate != null ? `평균 ${ls.avgRate}%` : '데이터 없음');
+  _saBar('sa-chart-loadrate', loadRate.map(x=>x.CARTYPE), loadRate.map(x=>Number(x.AVG_RATE)||0), '평균 적재율(%)', true);
+  const lrNote = document.getElementById('sa-loadrate-note');
+  if (lrNote) {
+    if (ls.carCnt > 0) {
+      const lowTxt = (ls.lowRatePct != null)
+        ? `저적재(70% 미만) <b style="color:#ef4444">${ls.lowCnt}대 (${ls.lowRatePct}%)</b> — 합짐/차종 하향 검토 대상`
+        : '';
+      lrNote.innerHTML = `선적완료 배차 ${_saFmt(ls.carCnt)}대 기준 · ${lowTxt}`;
+    } else {
+      lrNote.innerHTML = '적재율 집계 가능한 선적완료 배차가 없습니다.';
+    }
+  }
+
+  // [C] 상위 납품처 Top 10 테이블
+  const tp = d.topPartner||[];
+  const tpEl = document.getElementById('sa-top-partner');
+  if (tpEl) {
+    if (!tp.length) {
+      tpEl.innerHTML = '<div style="color:var(--text3);font-size:11px;padding:16px 0;text-align:center">데이터 없음</div>';
+    } else {
+      const rows = tp.map((x,i)=>`<tr>
+        <td style="padding:5px 8px;text-align:center;color:var(--text3)">${i+1}</td>
+        <td style="padding:5px 8px" title="${x.DPTNKY||''}">${(x.PARTNER_NM||x.DPTNKY||'-')}</td>
+        <td style="padding:5px 8px;text-align:right;font-weight:700">${_saFmt(x.TON)}</td>
+        <td style="padding:5px 8px;text-align:right;color:var(--text2)">${_saFmt(x.SHIP_CNT)}</td>
+      </tr>`).join('');
+      tpEl.innerHTML = `<table style="width:100%;border-collapse:collapse;font-size:12px">
+        <thead><tr style="color:var(--text3);border-bottom:1px solid var(--border)">
+          <th style="padding:5px 8px;width:36px">#</th><th style="padding:5px 8px;text-align:left">납품처</th>
+          <th style="padding:5px 8px;text-align:right">출고(톤)</th><th style="padding:5px 8px;text-align:right">선적건수</th>
+        </tr></thead><tbody>${rows}</tbody></table>`;
+    }
+  }
+
+  // [D] 분할 출고 비율 — region sub 영역 옆 또는 별도 배지. 지역 카드 sub 에 병기.
+  const ss = d.splitSummary||{};
+  if (rSub && ss.totalDlv != null) {
+    const base = `${region.length}개 지역`;
+    rSub.textContent = base;
+  }
+  // 분할 비율은 KPI 영역 아래 별도 안내 배지로 표시(있을 때만).
+  _saRenderSplitBadge(ss);
+}
+
+/* [D] 분할 출고 비율 배지 — KPI 행 하단에 1줄로 표시(실집계: SVBELN별 STKNUM 2개 이상). */
+function _saRenderSplitBadge(ss){
+  let el = document.getElementById('sa-split-badge');
+  const kpi = document.getElementById('sa-kpi');
+  if (!kpi) return;
+  if (!el) {
+    el = document.createElement('div');
+    el.id = 'sa-split-badge';
+    el.style.cssText = 'grid-column:1/-1;font-size:12px;color:var(--text2);background:var(--surface2);border:1px solid var(--border);border-radius:8px;padding:8px 12px;margin-top:-4px';
+    kpi.insertAdjacentElement('afterend', el);
+  }
+  if (ss && ss.totalDlv > 0 && ss.splitRatePct != null) {
+    const warn = ss.splitRatePct >= 20 ? '#f59e0b' : 'var(--text2)';
+    el.innerHTML = `✂️ <b>분할 출고 비율</b> : 전체 납품문서 ${_saFmt(ss.totalDlv)}건 중 `
+      + `<b style="color:${warn}">${_saFmt(ss.splitDlv)}건 (${ss.splitRatePct}%)</b>이 2개 이상 선적으로 분할 출고됨`
+      + ` <span style="color:var(--text3)">· 분할이 잦으면 발주단위/포장/배차 묶음 개선 검토</span>`;
+    el.style.display = '';
+  } else {
+    el.style.display = 'none';
+  }
 }
 
 function _saRenderForecast(d){
@@ -33097,6 +33193,11 @@ function _dbRenderKPI(d) {
   const growthTxt  = growthRate > 0 ? `▲ ${growthRate}%` : growthRate < 0 ? `▼ ${Math.abs(growthRate)}%` : '→ 변동없음';
   const avgRate    = d.weekAvgLoadRate ?? 0;
   const rateColor  = avgRate >= 80 ? '#10b981' : avgRate >= 60 ? '#0ea5e9' : avgRate >= 40 ? '#f59e0b' : '#ef4444';
+  // [D] 분할 출고 비율 / 미출고 색상 — 높을수록 경고색
+  const splitPct   = d.weekSplitRatePct;
+  const splitColor = (splitPct == null) ? 'var(--text3)' : (splitPct >= 20 ? '#ef4444' : splitPct >= 10 ? '#f59e0b' : '#10b981');
+  const notShipped = d.weekNotShipped ?? 0;
+  const nsColor    = notShipped > 0 ? '#ef4444' : '#10b981';
 
   row.innerHTML = `
     <div class="db-kpi">
@@ -33131,6 +33232,18 @@ function _dbRenderKPI(d) {
       <div class="db-kpi-label">주간 평균 적재율</div>
       <div class="db-kpi-value" style="color:${rateColor}">${avgRate ?? 0}<span style="font-size:12px;font-weight:500">%</span></div>
       <div class="db-kpi-sub">차량 평균 적재 효율</div>
+    </div>
+    <div class="db-kpi">
+      <div class="db-kpi-icon" style="background:rgba(245,158,11,.12);font-size:18px">✂️</div>
+      <div class="db-kpi-label">주간 분할 출고 비율</div>
+      <div class="db-kpi-value" style="color:${splitColor}">${d.weekSplitRatePct != null ? d.weekSplitRatePct : '-'}<span style="font-size:12px;font-weight:500">%</span></div>
+      <div class="db-kpi-sub">납품문서 ${fmtNum(d.weekSplitTotalDlv ?? 0)}건 중 <b>${fmtNum(d.weekSplitDlv ?? 0)}건</b> 분할</div>
+    </div>
+    <div class="db-kpi">
+      <div class="db-kpi-icon" style="background:rgba(239,68,68,.12);font-size:18px">⏳</div>
+      <div class="db-kpi-label">주간 미출고(선적대기)</div>
+      <div class="db-kpi-value" style="color:${nsColor}">${fmtNum(d.weekNotShipped ?? 0)}<span style="font-size:12px;font-weight:500"> 건</span></div>
+      <div class="db-kpi-sub">배차확정·SAP 선적 미생성</div>
     </div>`;
 }
 
