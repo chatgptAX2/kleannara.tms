@@ -19046,28 +19046,38 @@ function psopShowDocSummary() {
     else sumOther += qty;
   });
 
-  // 합계 텍스트 조합 (단위별 수량 + 중량(KG) 합계)
-  // 단위가 'KG'인 항목은 중량 합계(sumKg)와 개념이 동일하므로 단위별 합계에서 제외한다.
+  // 합계 텍스트 조합 (단위별 납품수량 + 중량(KG) 합계)
+  //  · R 등 비(非)KG 단위 납품수량은 그대로 표기.
+  //  · [요청] 단위가 'KG'인 납품수량(QTSHPO)의 합계도 R 옆에 별도 표기한다.
+  //    (이는 '중량(KG) 합계=KG_WEIGHT 합'과는 다른 값 — 납품수량 자체가 KG 단위인 라인의 합)
   const uomEntries = Object.entries(sumByUom).filter(([uom]) => uom !== 'KG');
   const uomParts = uomEntries
     .map(([uom, sum]) => `<strong>${psopFmtNum(sum)}</strong> ${uom}`)
     .join(' &nbsp;/&nbsp; ');
+  // 단위가 KG 인 납품수량 합계(QTSHPO where UOMKEY='KG')
+  const sumQtyKg = sumByUom['KG'] || 0;
+  const sumQtyKgRounded = Math.round(sumQtyKg * 10) / 10;
+  const qtyKgPart = `<strong>${psopFmtNum(sumQtyKgRounded)}</strong> KG`;
   const kgPart = `<strong style="color:#d97706">${psopFmtNum(sumKgRounded)}</strong> KG`;
 
   const label = hasSel ? `선택 ${targetRows.length}건` : `전체 ${targetRows.length}건`;
   const summaryEl = document.getElementById('psop-stat-summary');
   if (summaryEl) {
     summaryEl.style.display = '';
-    const uomSeg = uomParts ? `${uomParts} &nbsp;·&nbsp; ` : '';
-    summaryEl.innerHTML = `Σ ${label}: ${uomSeg}중량 ${kgPart}`;
+    // 납품수량 세그먼트: R 등 비KG 단위 + (있으면)KG 단위 납품수량을 ' / '로 이어 붙임.
+    const qtySegs = [];
+    if (uomParts)       qtySegs.push(uomParts);
+    if (sumQtyKg > 0)   qtySegs.push(qtyKgPart);
+    const qtySeg = qtySegs.length ? `${qtySegs.join(' &nbsp;/&nbsp; ')} &nbsp;·&nbsp; ` : '';
+    summaryEl.innerHTML = `Σ ${label}: ${qtySeg}중량 ${kgPart}`;
   }
 
-  // 토스트로도 표시 (단위가 KG인 항목 제외)
-  const toastParts = uomEntries
-    .map(([uom, sum]) => `${psopFmtNum(sum)} ${uom}`)
-    .join(' / ');
-  const toastUomSeg = toastParts ? `${toastParts} · ` : '';
-  showToast(`📊 ${label} 합계: ${toastUomSeg}중량 ${psopFmtNum(sumKgRounded)} KG`);
+  // 토스트로도 표시 (R 등 비KG 단위 + KG 단위 납품수량 + 중량)
+  const toastQty = [];
+  uomEntries.forEach(([uom, sum]) => toastQty.push(`${psopFmtNum(sum)} ${uom}`));
+  if (sumQtyKg > 0) toastQty.push(`${psopFmtNum(sumQtyKgRounded)} KG`);
+  const toastQtySeg = toastQty.length ? `${toastQty.join(' / ')} · ` : '';
+  showToast(`📊 ${label} 합계: ${toastQtySeg}중량 ${psopFmtNum(sumKgRounded)} KG`);
 }
 
 /* ── 체크박스 선택 ────────────────────────────────── */
