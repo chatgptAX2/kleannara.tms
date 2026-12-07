@@ -591,6 +591,7 @@ public class AutoDispatchService {
         appliedConstraints.put("BOARD_SOK_MAX_ITEMS",    cp.boardSokMaxItems);
         appliedConstraints.put("BOARD_SOK_SIZE_RATIO",   cp.boardSokSizeRatio);
         appliedConstraints.put("GROUP_BY_PTNR_YN",       cp.groupByPtnr);       // [전역] 납품처 별 적재(동적차량 납품처별 앞→뒤 적재)
+        appliedConstraints.put("LOAD_HEAVY_FRONT_YN",    cp.loadHeavyFront);    // [전역] 중량 우선 앞쪽 적재(납품처 블록 내 중량 내림차순)
         appliedConstraints.put("ALLOW_SPLIT_ITEM",      cp.allowSplit);  // SPLIT_ALLOWED 별칭 포함
         appliedConstraints.put("ROLL_SPLIT_ALLOWED",    cp.rollSplitAllowed);
         appliedConstraints.put("ROLL_INTEGER_ONLY",     cp.rollIntegerOnly);
@@ -764,6 +765,7 @@ public class AutoDispatchService {
             appliedConstraints.put("BOARD_SOK_MAX_ITEMS",  cp.boardSokMaxItems);
             appliedConstraints.put("BOARD_SOK_SIZE_RATIO", cp.boardSokSizeRatio);
             appliedConstraints.put("GROUP_BY_PTNR_YN",     cp.groupByPtnr);       // [전역] 납품처 별 적재(동적차량 납품처별 앞→뒤 적재)
+            appliedConstraints.put("LOAD_HEAVY_FRONT_YN",  cp.loadHeavyFront);    // [전역] 중량 우선 앞쪽 적재(납품처 블록 내 중량 내림차순)
             out.put("applied_constraints", appliedConstraints);
             return out;
         } catch (Exception e) {
@@ -3708,6 +3710,8 @@ public class AutoDispatchService {
         cp.boardSokSizeRatio = cfloat(C, "BOARD_SOK_SIZE_RATIO",   0.0);         // %(면적편차), 0=면적무관
         // ── 전역: 납품처 별 적재(GROUP_BY_PTNR_YN) — 동적차량 시 같은 납품처끼리 모아 앞→뒤 적재(원지·판지 공통) ──
         cp.groupByPtnr       = cbool(C, "GROUP_BY_PTNR_YN",        false);       // N(기본)=기존 동작 유지
+        // ── 전역: 중량 우선 앞쪽 적재(LOAD_HEAVY_FRONT_YN) — 납품처 블록 보존 + 블록 내부 중량 내림차순 ──
+        cp.loadHeavyFront    = cbool(C, "LOAD_HEAVY_FRONT_YN",     true);        // Y(기본)=블록 내 중량 큰 품목부터 앞쪽
 
         // ── 원지 다단 적재높이 상한(m) (ROLL §2-2) — 신규 ──
         //  0 = 미설정(차량 가용높이만 사용). 자동배차 시 차량 톤수별 높이와 min() 연동.
@@ -3952,6 +3956,13 @@ public class AutoDispatchService {
         //  Y = 한 차량에 여러 납품처(동적차량)가 실릴 때 같은 납품처 품목끼리 모아 진행방향 앞→뒤로 적재(원지·판지 공통).
         //  N(기본) = 기존 배치. ※ 현재는 3D/2D 적재뷰(프런트) 반영용으로 applied_constraints 로 전달.
         boolean groupByPtnr       = false;
+        // ── 전역: 중량 우선 앞쪽 적재(LOAD_HEAVY_FRONT_YN) ──
+        //  Y(기본) = 같은 납품처 품목끼리 중량이 큰 품목부터 진행방향 앞쪽으로 적재(원지·판지 공통).
+        //           단, 납품처 블록 순서(GROUP_BY_PTNR_YN 등 상위 정렬)는 그대로 보존하고,
+        //           각 납품처 블록 내부에서만 중량 내림차순으로 재정렬한다.
+        //           (동적배차 시 납품처가 다른데 중량이 크다고 무조건 앞쪽으로 배치하지 않음)
+        //  N = 기존 입력순서 유지(재정렬 안 함).
+        boolean loadHeavyFront    = true;
         // ── 원지 다단 적재높이 상한(m) (ROLL §2-2) ──
         //  0 = 미설정(차량 가용높이만 사용). >0 = 차량 가용높이와 min() 적용.
         //  실제 적용 시 차량유형관리(TMS_DS_VEHICLE) 톤수별 높이값과 연동(min)됨.
@@ -4048,6 +4059,44 @@ public class AutoDispatchService {
     }
 
     /**
+     * [전역] 중량 우선 앞쪽 적재(LOAD_HEAVY_FRONT_YN) — (A)안: 납품처 블록 보존 + 블록 내부 중량 내림차순.
+     *
+     *  입력 items 의 "DPTNKY(납품처) 최초 등장 순서"를 납품처 블록 순서(1차 키)로 그대로 보존하고,
+     *  각 납품처 블록 내부에서만 중량(KG) 내림차순으로 정렬한 새 리스트를 반환한다.
+     *  → GROUP_BY_PTNR_YN 등 상위 정렬이 만든 납품처 블록 순서를 깨지 않으면서,
+     *    같은 납품처 품목들 중 중량이 큰 것이 진행방향(Y축) 앞쪽에 오도록 한다.
+     *    (동적배차 시 납품처가 다른데 중량이 크다고 무조건 앞쪽으로 당기지 않음 — 블록을 넘지 않음)
+     *
+     *  ※ 원본 리스트를 변형하지 않고 새 리스트를 반환하므로 호출측 데이터(배차 확정 등)에 영향 없음.
+     *  ※ 중량 산정: 원지=itemRollKg(단중×개수), 판지(비원지)=KG_WEIGHT→GRSWGT fallback. 동일중량은 입력순서 유지(안정정렬).
+     */
+    private List<Map<String, Object>> sortHeavyFrontWithinPtnr(
+            List<Map<String, Object>> items, Map<String, SkuInfo> skumaMap, ConstraintParams cp) {
+        if (items == null || items.size() <= 1) return items;
+        // 1) DPTNKY 최초 등장 순서 → 블록 순서(1차 키) 보존
+        Map<String, Integer> ptnrOrder = new LinkedHashMap<>();
+        for (Map<String, Object> it : items) {
+            String dk = str(it.get("DPTNKY"));
+            if (!ptnrOrder.containsKey(dk)) ptnrOrder.put(dk, ptnrOrder.size());
+        }
+        // 2) 안정정렬: (납품처 블록 순서 asc) → (블록 내 중량 desc). 동일 조건은 원래 입력순서 유지.
+        List<Map<String, Object>> out = new ArrayList<>(items);
+        out.sort(Comparator
+                .<Map<String, Object>>comparingInt(it -> ptnrOrder.getOrDefault(str(it.get("DPTNKY")), Integer.MAX_VALUE))
+                .thenComparing(Comparator.comparingDouble(
+                        (Map<String, Object> it) -> heavyKgForSort(it, skumaMap, cp)).reversed()));
+        return out;
+    }
+
+    /** 중량 우선 정렬용 품목 중량(KG): 원지=itemRollKg, 비원지(판지)=KG_WEIGHT→GRSWGT fallback. */
+    private double heavyKgForSort(Map<String, Object> it, Map<String, SkuInfo> skumaMap, ConstraintParams cp) {
+        if (isRollItem(it)) return itemRollKg(it, skumaMap, cp.rollSingleKg);
+        double kg = dbl(it.get("KG_WEIGHT"));
+        if (kg <= 0) kg = dbl(it.get("GRSWGT"));
+        return kg;
+    }
+
+    /**
      * 원지(원통형) 3D 물리검증
      *
      * @param items      원지 아이템 목록 (각 아이템에 SKUKEY, QTSHPO, KG_WEIGHT, WIDTH_MM 포함)
@@ -4081,6 +4130,14 @@ public class AutoDispatchService {
         //   직경 D:  gsm/밀도/중량 역산 calcRollDiameter
         //
         // 레이어 그룹: {직경_반올림50mm → RollLayer}
+        // ── [전역] 중량 우선 앞쪽 적재(LOAD_HEAVY_FRONT_YN) ──────────────
+        //  입력 items 를 "납품처 블록 보존 + 블록 내부 중량 내림차순"으로 재정렬한 뒤
+        //  아래 LinkedHashMap(layerMap) 삽입순서 = Y축(진행방향) 앞→뒤 배치에 반영한다.
+        //  (원본 불변 — 새 리스트 반환. GROUP_BY_PTNR 등 상위 납품처 블록 순서는 그대로 유지)
+        if (cp != null && cp.loadHeavyFront) {
+            items = sortHeavyFrontWithinPtnr(items, skumaMap, cp);
+        }
+
         Map<Integer, RollLayer> layerMap = new LinkedHashMap<>(); // key = 직경 50mm 버킷
 
         int totalRolls = 0;

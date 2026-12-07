@@ -111,6 +111,8 @@ VALUES
      1040, '최소 적재율(%) — 0=제한없음', '§GLOBAL', 'Y', NULL, CURDATE(), CURDATE()),
     ('MAX_FILL_RATIO', '최대 적재율(%) — 초과배차 방지', 'GLOBAL', 'NUM', '100', '%', '<=',
      1050, '최대 적재율(%) — 초과배차 방지', '§GLOBAL', 'Y', NULL, CURDATE(), CURDATE()),
+    ('LOAD_HEAVY_FRONT_YN', '중량 우선 앞쪽 적재', 'GLOBAL', 'YN', 'Y', 'Y/N', '=',
+     1055, '납품처 기준 품목 중 중량이 큰 품목부터 진행방향 앞쪽으로 적재(원지/판지 공통). 납품처 블록 순서(GROUP_BY_PTNR_YN 등)는 그대로 유지하고, 각 납품처 블록 내부에서만 중량 내림차순 정렬 → 배차엔진·3D검증·적재뷰 공통 반영. (동적배차 시 납품처가 다른데 중량이 크다고 무조건 앞쪽으로 배치하지 않음)', '§GLOBAL', 'Y', NULL, CURDATE(), CURDATE()),
     ('BOARD_MIN_FILL_RATIO', '판지 전용 최소 적재율(%) — 0=미적용, 값설정 시 적재율 하한 강제 (BOARD_BULK_INTEGER_ONLY 연계)', 'GLOBAL', 'NUM', '0', 'm', '>=',
      1060, '판지 전용 최소 적재율(%) — 0=미적용, 값설정 시 적재율 하한 강제 (BOARD_BULK_INTEGER_ONLY 연계)', '§GLOBAL', 'Y', NULL, CURDATE(), CURDATE()),
     -- ─── 화물 제약 (CARGO) ─────────────────────────────────
