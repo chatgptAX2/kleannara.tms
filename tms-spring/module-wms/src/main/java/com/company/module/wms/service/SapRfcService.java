@@ -1133,8 +1133,15 @@ public class SapRfcService {
                 // [문서수 고유합계] 선적 간 중복 제거한 '고유 납품문서 수'를 프런트 합계에서
                 //   산출할 수 있도록, 이 선적(STDLNR)에 속한 DISTINCT SVBELN 목록을 쉼표로 제공.
                 //   프런트는 선택/전체 행들의 SVBELN 을 Set 으로 합쳐 중복 없는 고유 개수를 센다.
-                //   (LISTAGG 길이 상한 4000byte 초과 시 ON OVERFLOW TRUNCATE 로 안전 처리)
-                "  LISTAGG(DISTINCT SI.SVBELN, ',') WITHIN GROUP (ORDER BY SI.SVBELN) AS SVBELN_LIST, " +
+                //   ★[ORA-01489 수정] LISTAGG 는 결과가 VARCHAR2 상한(4000 byte)을 넘으면
+                //     'ORA-01489: 문자열 연결의 결과가 너무 깁니다' 오류가 난다(선적당 SVBELN 이
+                //     많으면 10자리×N 이 상한 초과). ON OVERFLOW TRUNCATE 로 자르면 목록이 잘려
+                //     프런트 고유 집계가 부정확해지므로, 길이 제한이 없는 CLOB 연결(XMLAGG)로
+                //     전체 목록을 안전하게 반환한다. DISTINCT 는 서브쿼리에서 미리 제거한다.
+                "  (SELECT RTRIM(XMLAGG(XMLELEMENT(E, D.SVBELN || ',') " +
+                "                        ORDER BY D.SVBELN).EXTRACT('//text()').GETCLOBVAL(), ',') " +
+                "     FROM (SELECT DISTINCT DI.SVBELN FROM KNRAWMS.TMS_SHPDI DI " +
+                "            WHERE DI.STDLNR = SI.STDLNR AND DI.SVBELN <> ' ') D) AS SVBELN_LIST, " +
                 "  COUNT(DISTINCT SI.SHPOKY) AS SHPOKY_CNT, " +
                 "  COUNT(*) AS ITEM_CNT, " +
                 // 납품수량: 선적(STDLNR) 내 전체 아이템 출고수량 합계
