@@ -1003,23 +1003,42 @@ public class AutoDispatchService {
                         chunk.put("_SPLIT_FROM", it.get("SHPOIT"));
                         chunk.put("_SPLIT_IDX",  idx);
                         chunk.put("_SPLIT_ROLLS", cr);            // 참고용 롤 개수(표기/로그용)
-                        // ── SAP 납품분할 RFC 적용을 위한 표준 분할 메타 ──
-                        //   자동배차 결과 확정(배차저장) 시, 이 메타로 /api/ps-dispatch/split
-                        //   과 동일하게 Z_TMS_DELIVERY_SPLIT RFC 를 호출한다.
-                        chunk.put("IS_SPLIT",   1);
-                        // ★[버그수정] SAP 납품분할(Z_TMS_DELIVERY_SPLIT) 대상은 'SAP 납품문서번호(SVBELN)'다.
-                        //   과거엔 SHPOKY(출하문서번호)를 SVBELN 자리에 넣어, SAP 에 출하문서번호가
-                        //   전송돼 'E: 대상 품목을 찾을 수 없습니다' 오류 발생.
-                        //   원본 아이템(it)에는 SVBELN(납품문서)과 SHPOKY(출하문서)가 별개로 존재하므로
-                        //   SVBELN 은 반드시 it.SVBELN 을 사용한다(없으면 SHPOKY 폴백).
-                        //   ※ ORG_SHPOKY/ORG_SHPOIT 는 로컬 TMS_SHPDI(SHPOKY+SHPOIT) 분할 키이므로 SHPOKY 유지.
-                        chunk.put("SVBELN",     !str(it.get("SVBELN")).isEmpty()
-                                                ? str(it.get("SVBELN")) : str(it.get("SHPOKY")));   // SAP 납품문서번호
-                        chunk.put("SPOSNR",     str(it.get("SHPOIT")));   // 품목순번
-                        chunk.put("SKUKEY",     str(it.get("SKUKEY")));
-                        chunk.put("SPLIT_QTY",  ckKg);                     // 분할수량(KG) — QTSHPO 와 동일 단위
-                        chunk.put("ORG_SHPOKY", str(it.get("SHPOKY")));
-                        chunk.put("ORG_SHPOIT", str(it.get("SHPOIT")));
+                        // ★★[근본수정] '마지막 조각(원본 잔량)'은 분할 chunk 가 아니라 '원본행을
+                        //   그대로 쓰는 non-split 항목'으로 만든다.
+                        //   [배경] N대로 나눌 때 올바른 분할은 'N-1개만 신규로 떼어내고, 마지막 1개는
+                        //     원본행(원본 SHPOIT)을 그대로 사용'이다(원본 전량 = 분할합 + 잔량).
+                        //   [기존 버그] 과거엔 N개 '전부'를 IS_SPLIT=1 분할 chunk 로 만들어, 배차저장
+                        //     splitTmsShpdiRow 가 앞 N-1개는 신규행을 만들지만 마지막 조각은
+                        //     splitQty>=원본잔량 이라 null(분할불필요) 반환 → 그 chunk 의 STDLNR 이
+                        //     '원본행'에 부여되지 못하고(신규행 키로만 갱신 시도) 원본행이 미배차로
+                        //     남았다. 결과: 원본행이 STDLNR 미부여 → 좌측 목록 미배차 + 그 차량 누락
+                        //     (미리보기 59대 ↔ 저장 53대 불일치).
+                        //   [해결] remain 이 이번 조각으로 모두 소진(remain - cr <= 0)되는 '마지막
+                        //     조각'은 IS_SPLIT 를 세팅하지 않고(원본행 사용), 분할 메타도 넣지 않는다.
+                        //     → 배차저장이 원본행(SHPOKY,SHPOIT) 에 직접 STDLNR 을 부여 → 미배차 해소.
+                        boolean isLastChunk = (remain - cr) <= 0;
+                        if (!isLastChunk) {
+                            // ── SAP 납품분할 RFC 적용을 위한 표준 분할 메타(앞 N-1개 조각만) ──
+                            //   자동배차 결과 확정(배차저장) 시, 이 메타로 /api/ps-dispatch/split
+                            //   과 동일하게 Z_TMS_DELIVERY_SPLIT RFC 를 호출한다.
+                            chunk.put("IS_SPLIT",   1);
+                            // ★[버그수정] SAP 납품분할 대상은 'SAP 납품문서번호(SVBELN)'다.
+                            //   SVBELN 은 반드시 it.SVBELN 사용(없으면 SHPOKY 폴백).
+                            chunk.put("SVBELN",     !str(it.get("SVBELN")).isEmpty()
+                                                    ? str(it.get("SVBELN")) : str(it.get("SHPOKY")));
+                            chunk.put("SPOSNR",     str(it.get("SHPOIT")));   // 품목순번
+                            chunk.put("SKUKEY",     str(it.get("SKUKEY")));
+                            chunk.put("SPLIT_QTY",  ckKg);                     // 분할수량(KG)
+                            chunk.put("ORG_SHPOKY", str(it.get("SHPOKY")));
+                            chunk.put("ORG_SHPOIT", str(it.get("SHPOIT")));
+                        } else {
+                            // 마지막 조각 = 원본행 그대로 사용(분할 안 함). SHPOKY/SHPOIT 원본 유지,
+                            //   IS_SPLIT 미세팅 → 배차저장이 원본행에 직접 STDLNR 부여.
+                            chunk.put("IS_SPLIT", 0);
+                            chunk.remove("SPLIT_QTY");
+                            chunk.remove("ORG_SHPOKY");
+                            chunk.remove("ORG_SHPOIT");
+                        }
                         splitItems.add(chunk);
                         remain -= cr; idx++;
                     }
