@@ -1036,7 +1036,13 @@ public class PsDispatchService {
                         //   · SPOSNR   : 원본 품목순번(=ORG_SHPOIT)
                         //   · SKUKEY   : 자재코드
                         //   · split_qty: 떼어낼 수량(KG) = 이 청크 QTSHPO (PR#569 로 KG 단위 정정)
-                        if (sapSplitTargetsOut != null && newKey != null
+                        // ★[SAP 분할 N-1 보장] 전량이관 조각(newKey[3]=="WHOLE")은 '원본 문서 자체'
+                        //   이므로 SAP 납품분할 대상에서 제외한다. 포함하면 원본을 0으로 만드는 분할이
+                        //   되어 SAP 가 'E: 수량변경 실패'로 거부한다(원본은 분할하지 않고 유지해야 함).
+                        //   → 같은 원본 SVBELN 의 N조각 중 N-1개(실제 떼어낸 조각)만 SAP 분할 요청됨.
+                        boolean isWholeRow = (newKey != null && newKey.length > 3
+                                              && "WHOLE".equals(newKey[3]));
+                        if (sapSplitTargetsOut != null && newKey != null && !isWholeRow
                                 && !isBlank(orgSi)) {
                             String svbelnFromDb  = (newKey.length > 2) ? newKey[2] : null;   // ① DB 직조회
                             String svbelnForSap  = firstNonBlank(svbelnFromDb, it.getSvbeln());  // ①→②
@@ -2048,7 +2054,14 @@ public class PsDispatchService {
             log.info("[PsDispatch] 분할 선처리(전량이관) — 원본({}/{}, {}) → 신규SHPOIT({}/{}) UPDATE={}건, SVBELN={}",
                      realShpoky, realShpoit, orgQty, realShpoky, newShpoit, renamed, realSvbeln);
             if (renamed == 0) return null;   // 이관 실패 시 원본키 fallback(기존 동작)
-            return new String[]{realShpoky, newShpoit, realSvbeln};
+            // ★[SAP 분할 제외 마커] 4번째 요소 "WHOLE" = '전량이관 조각(=원본 문서 자체)'.
+            //   SAP 납품분할(Z_TMS_DELIVERY_SPLIT)은 'N조각이면 N-1개만 분할, 마지막 1개(원본
+            //   잔량)는 원본 문서에 남겨야' 성공한다. 전량이관 조각은 원본을 '떼어내는' 것이 아니라
+            //   '원본행을 그대로 가져가는(이름만 바꾼)' 것이므로 SAP 분할 대상에서 반드시 제외해야
+            //   한다. 포함하면 원본을 0으로 만드는 분할이 되어 마지막 건이 SAP 'E: 수량변경 실패'.
+            //   (로그 검증: SVBELN 0824050682(27) 에 9+9+9 전량 분할 요청 → 3번째 E 실패.)
+            //   호출측(saveDispatch)은 newKey[3]=="WHOLE" 이면 sapSplitTargetsOut 에 담지 않는다.
+            return new String[]{realShpoky, newShpoit, realSvbeln, "WHOLE"};
         }
 
         // 3) 신규 분할 행 INSERT (원본 행 복제 + SHPOIT 신규 / 분할수량 / STDLNR 공백 / 마커)
