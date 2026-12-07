@@ -1690,6 +1690,25 @@ public class SapRfcService {
      * @return { ok, splits }
      */
     public Map<String, Object> shipmentSplit(String svbeln, List<Map<String, Object>> splits) {
+        // 기존 호환: WMS I/F 를 '매 SVBELN 분할 직후' 호출(과거 동작).
+        return shipmentSplit(svbeln, splits, /*skipWmsIfc=*/false);
+    }
+
+    /**
+     * 납품분할 처리 — WMS I/F 호출 시점 제어 오버로드.
+     *
+     * <p>[WMS I/F 1회 호출 설계] skipWmsIfc=true 면 이 메서드는 'SAP 납품분할 RFC +
+     * TMS_PS_DISPATCH_D 문서번호 갱신'까지만 수행하고 <b>WMS 공통처리 API(TMS_IFC3012)는
+     * 호출하지 않는다</b>. 호출측(배차저장 분할 루프)이 모든 SVBELN 의 SAP 분할을 끝낸 뒤,
+     * 누적된 분할결과로 {@link #flushWmsIfcSplit(List)} 를 <b>1회</b> 호출해 WMS I/F 를 모은다.</p>
+     *
+     * <p>[배경] 과거엔 SVBELN 단위로 shipmentSplit 가 반복 호출되며 WMS I/F 도 매번(예:18회)
+     * 호출됐다. 그 사이 WMS 가 SAP 분할문서를 역방향 I/F 하면서 배차저장 데이터와
+     * 충돌/누락/유실 위험이 있었다. → WMS I/F 를 '모든 납품분할 이후 1회'로 모은다.</p>
+     *
+     * @param skipWmsIfc true 면 WMS I/F(TMS_IFC3012) 호출을 보류(호출측이 나중에 1회 flush)
+     */
+    public Map<String, Object> shipmentSplit(String svbeln, List<Map<String, Object>> splits, boolean skipWmsIfc) {
         if (svbeln == null || svbeln.isBlank()) return err("납품문서(SVBELN) 필수");
         if (splits == null || splits.isEmpty())  return err("splits 필수");
 
@@ -1762,12 +1781,24 @@ public class SapRfcService {
 
         // ── 3) RFC 성공 → WMS_IFC301 API 호출 (개발환경 IP URL 사용) ──
         //   rfcParams 각 항목에는 이미 callSapRfcDeliverySplit() 에서 SVBELN_O 가 채워져 있음.
+        //   [WMS I/F 1회 호출] skipWmsIfc=true 면 여기서 호출하지 않고, 호출측이 모든 SVBELN
+        //   분할을 끝낸 뒤 flushWmsIfcSplit() 로 '1회' 모아서 호출한다.
         String env = detectEnv();
-        Map<String, Object> wmsResult = callWmsIfc301Split(svbeln, rfcParams, env);
+        Map<String, Object> wmsResult;
+        if (skipWmsIfc) {
+            wmsResult = new LinkedHashMap<>();
+            wmsResult.put("ok", true);                 // SAP 분할은 성공 → 이 단계는 성공 처리
+            wmsResult.put("deferred", true);           // WMS I/F 는 뒤에서 1회 flush 예정
+            stdoutLog("납품분할 WMS I/F 보류(skipWmsIfc) — SVBELN=" + svbeln
+                    + " : 모든 납품분할 완료 후 TMS_IFC3012 를 1회만 호출합니다.");
+        } else {
+            wmsResult = callWmsIfc301Split(svbeln, rfcParams, env);
+        }
 
         // ── 4) TMS DB(TMS_PS_DISPATCH_D) 임의 분할 납품문서번호 → SAP SVBELN_O 갱신 ──
         //   이미 저장된 분할행(ORG_SHPOKY=원본 SVBELN, SHPOIT=SPOSNR)이 있으면
         //   SHPOKY 를 SAP 채번번호로 갱신한다. (저장 전이면 update 0건 → 무해)
+        //   ※ 이 갱신은 WMS I/F 와 무관(TMS 내부 DB)하므로 skipWmsIfc 여부와 상관없이 수행한다.
         int updated = updateTmsSplitDocNo(svbeln, rfcParams);
 
         Map<String, Object> r = new LinkedHashMap<>();
@@ -1775,9 +1806,68 @@ public class SapRfcService {
         r.put("rfc_msg", rfcMsg);
         r.put("mock", rfc.get("mock"));
         r.put("wms", wmsResult);
+        r.put("wms_deferred", skipWmsIfc);   // 호출측이 flush 대상인지 식별
         r.put("tms_updated", updated);
-        r.put("splits", rfcParams);   // SVBELN_O(=SHPOKY) 포함 → 프론트 로컬 갱신에 사용
+        r.put("splits", rfcParams);   // SVBELN_O(=SHPOKY) 포함 → 프론트 로컬 갱신 + WMS flush 입력
         return r;
+    }
+
+    /**
+     * [WMS I/F 1회 호출] 모든 SAP 납품분할(shipmentSplit(..., skipWmsIfc=true)) 이 끝난 뒤,
+     * 누적된 분할결과(splits)를 원본 납품문서(SVBELN) 단위로 묶어 WMS 공통처리 API(TMS_IFC3012)를
+     * <b>SVBELN 그룹당 1회</b>(여러 SVBELN 이면 그룹 수만큼, 매 품목/청크마다가 아님)로 호출한다.
+     *
+     * <p>[목적] 과거엔 shipmentSplit 가 SVBELN 마다 WMS I/F 를 즉시 호출(예:18회)하여, WMS 가
+     * 분할문서를 역방향 I/F 하는 시점이 배차저장/후속 분할과 뒤섞여 데이터 충돌·누락·유실 위험이
+     * 있었다. 납품분할을 모두 마친 뒤 한데 모아 호출함으로써 I/F 시점을 '분할 완료 이후'로 고정한다.</p>
+     *
+     * @param allSplits 각 shipmentSplit(skipWmsIfc=true) 응답의 "splits" 를 모두 이어붙인 목록
+     *                  (각 항목에 SVBELN(=SAP 채번 SVBELN_O), SPOSNR, SKUKEY, SPLIT_QTY 등 포함)
+     * @return { ok, groups:[{svbeln, ok, ...}], called(호출 횟수) }
+     */
+    public Map<String, Object> flushWmsIfcSplit(List<Map<String, Object>> allSplits) {
+        Map<String, Object> out = new LinkedHashMap<>();
+        if (allSplits == null || allSplits.isEmpty()) {
+            out.put("ok", true);
+            out.put("called", 0);
+            out.put("groups", new ArrayList<>());
+            stdoutLog("WMS I/F flush — 대상 분할 0건(호출 없음).");
+            return out;
+        }
+
+        // 원본 납품문서(SVBELN) 단위 그룹핑 — 그룹당 WMS I/F 1회.
+        //   ORG_SHPOKY(원본 SVBELN) 가 있으면 그것으로, 없으면 SVBELN 으로 묶는다.
+        java.util.LinkedHashMap<String, List<Map<String, Object>>> byDoc = new java.util.LinkedHashMap<>();
+        for (Map<String, Object> p : allSplits) {
+            if (p == null) continue;
+            String grpKey = firstNonEmpty(str(p.get("ORG_SHPOKY")), str(p.get("SVBELN")));
+            if (grpKey == null || grpKey.isBlank()) continue;
+            byDoc.computeIfAbsent(grpKey.strip(), k -> new ArrayList<>()).add(p);
+        }
+
+        String env = detectEnv();
+        List<Map<String, Object>> groups = new ArrayList<>();
+        boolean allOk = true;
+        int called = 0;
+        for (Map.Entry<String, List<Map<String, Object>>> e : byDoc.entrySet()) {
+            String svbeln = e.getKey();
+            List<Map<String, Object>> params = e.getValue();
+            Map<String, Object> wms = callWmsIfc301Split(svbeln, params, env);
+            called++;
+            boolean ok = Boolean.TRUE.equals(wms.get("ok"));
+            allOk = allOk && ok;
+            Map<String, Object> g = new LinkedHashMap<>();
+            g.put("svbeln", svbeln);
+            g.put("ok", ok);
+            g.put("wms", wms);
+            groups.add(g);
+        }
+        out.put("ok", allOk);
+        out.put("called", called);
+        out.put("groups", groups);
+        stdoutLog("WMS I/F flush 완료 — 납품문서 " + called + "건에 대해 TMS_IFC3012 를 각 1회 호출(총 "
+                + called + "회), 전체성공=" + allOk);
+        return out;
     }
 
     /**

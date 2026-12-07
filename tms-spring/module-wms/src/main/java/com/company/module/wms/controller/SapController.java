@@ -114,6 +114,16 @@ public class SapController {
         return ResponseEntity.ok(sapService.psSplit(body));
     }
 
+    /**
+     * [WMS I/F 1회 호출] 모든 SAP 납품분할(ps-dispatch/split 을 skip_wms=true 로 호출) 완료 후,
+     * 누적된 분할결과로 WMS 공통처리 API(TMS_IFC3012)를 '원본 납품문서 단위 1회' 모아서 호출한다.
+     * 요청: { "splits": [ {SVBELN, ORG_SHPOKY, SPOSNR, SKUKEY, SPLIT_QTY}, ... ] }
+     */
+    @PostMapping("/ps-dispatch/split-flush-wms")
+    public ResponseEntity<Map<String, Object>> psSplitFlushWms(@RequestBody Map<String, Object> body) {
+        return ResponseEntity.ok(sapService.psSplitFlushWms(body));
+    }
+
     @PostMapping("/ps-dispatch/update-item")
     public ResponseEntity<Map<String, Object>> psUpdateItem(@RequestBody Map<String, Object> body) {
         return ResponseEntity.ok(sapService.psUpdateItem(body));

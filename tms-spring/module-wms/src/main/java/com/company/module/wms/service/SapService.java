@@ -208,9 +208,33 @@ public class SapService {
                 return sapRfc.shipmentSplitOffline(svbeln, splits);
             }
 
-            // ── SAP RFC(납품문서 단위) + RFC 성공 시 WMS API 호출을 SapRfcService 로 위임 ──
-            //    RFC 개발 완료 전까지 실제 RFC 호출은 SapRfcService 내부 if(false) 로 비활성화.
-            return sapRfc.shipmentSplit(svbeln, splits);
+            // ── SAP RFC(납품문서 단위) + (옵션) WMS API 호출을 SapRfcService 로 위임 ──
+            //   [WMS I/F 1회 호출] skip_wms=true 면 SAP 납품분할만 수행하고 WMS I/F(TMS_IFC3012)는
+            //   보류한다. 호출측(배차저장 분할 루프)이 모든 SVBELN 분할을 끝낸 뒤
+            //   psSplitFlushWms() 로 WMS I/F 를 1회(원본 납품문서 그룹당 1회) 모아서 호출한다.
+            //   → WMS 가 SAP 분할문서를 역방향 I/F 하는 시점을 '모든 납품분할 이후'로 고정하여
+            //     배차저장 데이터와의 충돌/누락/유실 위험을 제거.
+            boolean skipWms = toBoolFlag(body.get("skip_wms"))
+                           || toBoolFlag(body.get("skipWms"))
+                           || toBoolFlag(body.get("defer_wms"));
+            return sapRfc.shipmentSplit(svbeln, splits, skipWms);
+        } catch (Exception e) { return errMap(e); }
+    }
+
+    /**
+     * [WMS I/F 1회 호출] 배차저장 분할 루프가 모든 SVBELN 의 SAP 납품분할(psSplit skip_wms=true)을
+     * 끝낸 뒤, 누적된 분할결과(splits)로 WMS 공통처리 API(TMS_IFC3012)를 '원본 납품문서 단위 1회'
+     * 모아서 호출한다.
+     *
+     * 요청 형식: { "splits": [ {SVBELN(=SAP채번), ORG_SHPOKY(원본 SVBELN), SPOSNR, SKUKEY, SPLIT_QTY}, ... ] }
+     */
+    public Map<String, Object> psSplitFlushWms(Map<String, Object> body) {
+        try {
+            @SuppressWarnings("unchecked")
+            List<Map<String, Object>> splits =
+                (List<Map<String, Object>>) (body.get("splits") != null ? body.get("splits") : body.get("split_items"));
+            if (splits == null) splits = new ArrayList<>();
+            return sapRfc.flushWmsIfcSplit(splits);
         } catch (Exception e) { return errMap(e); }
     }
 
