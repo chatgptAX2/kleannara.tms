@@ -959,6 +959,50 @@ public class PsDispatchService {
                 }
             }
 
+            // ★★[근본수정 — 미배차/차량수 불일치 방어] 같은 원본(ORG_SHPOKY|ORG_SHPOIT)의
+            //   분할 청크(IS_SPLIT=1) 중 '마지막 1개'를 IS_SPLIT=0(원본행 그대로 사용)으로 강등한다.
+            //   ──────────────────────────────────────────────────────────────────────────
+            //   [배경] 올바른 납품분할은 'N대로 나눌 때 N-1개만 신규로 떼어내고, 마지막 1개는
+            //     원본행(원본 SHPOKY/SHPOIT)을 그대로 사용'이다(원본 전량 = 분할합 + 원본잔량).
+            //   [버그] 호출측(프론트/AutoDispatch)이 같은 원본의 '모든' 조각을 IS_SPLIT=1 로,
+            //     게다가 '균등 분할수량'으로 보내면(예: 원본 70개를 7개×10조각), splitTmsShpdiRow
+            //     가 매 호출마다 신규행을 만들고 원본 QTSHPO 를 차감한다. 마지막 조각조차
+            //     splitQty(7) < 원본잔량(14) 이라 또 신규행을 만들어, 원본행(000010)에 '잔량 7'이
+            //     남지만 그 원본행을 가리키는 청크가 없어 STDLNR 미부여 → 미배차로 남는다.
+            //     (로그 검증: 분할원본 22개 전부에서 원본잔량 1~9개가 고아행으로 잔존 → 미배차.
+            //      미리보기 59대 ↔ 저장 차량에서 원본잔량 품목이 누락되어 좌측 목록 미배차 발생.)
+            //   [해결] 저장 직전, 이 차량의 items 중 같은 (ORG_SHPOKY,ORG_SHPOIT) 분할 그룹별로
+            //     '마지막 청크' 하나만 IS_SPLIT=0 으로 바꾼다. 그러면 splitTmsShpdiRow 를 타지
+            //     않고(원본키 그대로) STDLNR 이 원본행에 직접 부여되어 미배차가 사라지고,
+            //     앞 N-1개만 분할되어 SAP 납품분할(N-1 분할) 패턴도 정확히 유지된다.
+            //   ※ PR #673(AutoDispatchService 미리보기 계산 수정)과 동일 철학을 '실제 저장 경로'
+            //     PsDispatchService.saveDispatch 에 이중 방어로 적용 — 호출측이 어떻게 보내든
+            //     원본잔량행이 항상 배차되도록 보장(기존 기능 영향 없음: 분할 결과 집합은 동일,
+            //     마지막 조각의 표현만 신규행→원본행으로 변경).
+            if (items != null && items.size() > 1) {
+                java.util.LinkedHashMap<String, PsDispatchSaveRequest.ItemBlock> lastSplitOfGroup =
+                        new java.util.LinkedHashMap<>();
+                for (PsDispatchSaveRequest.ItemBlock it : items) {
+                    boolean isSplitChunkG = (it.getIsSplit() != null && it.getIsSplit() == 1);
+                    if (!isSplitChunkG) continue;
+                    String g1 = firstNonBlank(it.getOrgShpoky(), it.getShpoky());
+                    String g2 = firstNonBlank(it.getOrgShpoit(), it.getShpoit());
+                    if (isBlank(g1) || isBlank(g2)) continue;
+                    // 같은 그룹키면 뒤쪽 항목이 계속 덮어써 '마지막 청크'가 남는다.
+                    lastSplitOfGroup.put(g1.strip() + "|" + g2.strip(), it);
+                }
+                int demoted = 0;
+                for (PsDispatchSaveRequest.ItemBlock lastIt : lastSplitOfGroup.values()) {
+                    lastIt.setIsSplit(0);   // 원본행 그대로 사용(분할 생략) → 원본행이 STDLNR 수령
+                    demoted++;
+                }
+                if (demoted > 0) {
+                    log.info("[배차저장] dispatchNo={} 분할그룹 {}개 — 각 그룹 마지막 조각을 원본행(non-split)으로 강등 "
+                            + "(원본잔량행 미배차 방지, SAP 납품분할 N-1 패턴 유지).",
+                            dispatchNo, demoted);
+                }
+            }
+
             if (items != null) {
                 int seq = 1;
                 for (PsDispatchSaveRequest.ItemBlock it : items) {
