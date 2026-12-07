@@ -603,12 +603,29 @@ public class PsDispatchService {
 
             if (items != null) {
                 int seq = 1;
+                // ★[UK 충돌 방지] TEMP(미리보기 임시저장)는 확정저장과 달리 splitTmsShpdiRow 로
+                //   '신규 고유 SHPOIT'를 채번하지 않는다(임시저장이라 TMS_SHPDI 분할 선처리 안 함).
+                //   PR#670 으로 분할 조각(IS_SPLIT=1)이 '중복 병합 제외(개별 보존)'되면서, 같은
+                //   원본에서 나온 여러 조각이 동일 (DISPATCH_NO,SHPOKY,SHPOIT) 로 INSERT 되어
+                //   UK_PS_DISPATCH_D 위반(ORA-00001) → 그 차량 저장 실패 → 미리보기(59)↔저장(53) 불일치.
+                //   → TEMP 저장 한정으로, 같은 차량 내 (SHPOKY,SHPOIT) 가 이미 쓰였으면 분할 조각의
+                //     SHPOIT 에 '-T{seq}' 접미를 붙여 유니크를 보장한다. (확정전환 시 TEMP 는 삭제+
+                //     재저장되며 splitTmsShpdiRow 로 정확히 재채번되므로 TEMP 의 임시 SHPOIT 는 무해)
+                java.util.Set<String> usedKeyInVeh = new java.util.HashSet<>();
                 for (PsDispatchSaveRequest.ItemBlock it : items) {
                     String shpoky = firstNonBlank(it.getShpoky(), it.getOrgShpoky());
                     String shpoit = firstNonBlank(it.getShpoit(), it.getOrgShpoit());
                     if (isBlank(shpoky) || isBlank(shpoit)) {
                         throw new IllegalArgumentException(
                             "임시배차 항목에 납품문서번호(SHPOKY)/품목순번(SHPOIT)이 없습니다. [차량=" + dispatchNo + "]");
+                    }
+                    // 같은 차량 내 (SHPOKY,SHPOIT) 중복이면 유니크 접미 부여(TEMP 전용 임시키)
+                    String uniqShpoit = shpoit;
+                    if (!usedKeyInVeh.add(shpoky + "|" + uniqShpoit)) {
+                        int suffix = 1;
+                        do {
+                            uniqShpoit = shpoit + "-T" + (seq) + "_" + (suffix++);
+                        } while (!usedKeyInVeh.add(shpoky + "|" + uniqShpoit) && suffix < 1000);
                     }
                     tmsEm.createNativeQuery("""
                         INSERT INTO KNRAWMS.TMS_PS_DISPATCH_D
@@ -620,7 +637,7 @@ public class PsDispatchService {
                       .setParameter(1,  dispatchNo)
                       .setParameter(2,  seq++)
                       .setParameter(3,  shpoky)
-                      .setParameter(4,  shpoit)
+                      .setParameter(4,  uniqShpoit)
                       .setParameter(5,  it.getSkukey())
                       .setParameter(6,  it.getDesc01())
                       .setParameter(7,  it.getQtshpo() == null ? 0.0 : it.getQtshpo())
