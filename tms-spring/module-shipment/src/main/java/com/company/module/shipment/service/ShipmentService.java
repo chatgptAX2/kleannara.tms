@@ -214,12 +214,13 @@ public class ShipmentService {
         StringBuilder where = new StringBuilder();
         // ── 고정 제외조건: 취소/삭제된 납품문서는 항상 비노출 ──────────────────
         //   · TMS_SHPDI.STATIT = 'FCO' : 납품문서(아이템) 취소
+        //   · TMS_SHPDI.STATIT = 'FCN' : 납품문서(아이템) 취소(추가 비노출 상태)
         //   · TMS_SHPDH.STATDO = 'OCN' : 오더취소
         //   사용자 필터(statdo 등)와 무관하게 항상 적용한다.
         //   [자료형] STATIT/STATDO 는 NOT NULL DEFAULT ' ' — NULL 불가.
-        //   컬럼 함수(TRIM/COALESCE) 없이 raw 컬럼 부등호 비교로 인덱스 사용 가능.
+        //   컬럼 함수(TRIM/COALESCE) 없이 raw 컬럼 비교로 인덱스 사용 가능.
         where.append(where.length() == 0 ? " WHERE" : " AND")
-             .append(" SI.STATIT <> 'FCO'")
+             .append(" SI.STATIT NOT IN ('FCO', 'FCN')")
              .append(" AND SH.STATDO <> 'OCN'");
         // ── [PR-C 출고실적] SAP 선적번호(STKNUM) 채번 완료분만 조회 ──────────────
         //   STKNUM 은 NOT NULL DEFAULT ' ' 이므로 공백이 아니면 SAP 선적 채번 완료.
