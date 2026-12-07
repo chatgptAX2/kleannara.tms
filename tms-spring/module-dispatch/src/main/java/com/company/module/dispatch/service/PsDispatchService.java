@@ -1962,23 +1962,32 @@ public class PsDispatchService {
         }
 
         // 3) 신규 분할 행 INSERT (원본 행 복제 + SHPOIT 신규 / 분할수량 / STDLNR 공백 / 마커)
+        //  ★[방안 A] SPOSNR(원본 품목순번) 보존 — SAP 납품분할(Z_TMS_DELIVERY_SPLIT)은
+        //    '원본 납품문서의 원본 품목순번(SPOSNR)' 기준으로만 분할 가능하다. 그런데 신규
+        //    분할행의 SHPOIT 은 MAX(SHPOIT)+10 으로 새로 채번되므로(예:000110), 이를 SAP 에
+        //    SPOSNR 로 보내면 'E: 대상 품목을 찾을 수 없습니다'/'분할수량 초과' 오류가 난다.
+        //    → 신규 분할행의 SPOSNR 컬럼에 '원본 SHPOIT(realShpoit)' 를 저장해 둔다.
+        //      (원본행의 SPOSNR 이 이미 채워져 있으면 그 값을, 비어있으면 원본 SHPOIT 를 승계)
+        //    이후 선적생성 사전분할(splitSharedSvbelnForStdlnr)이 이 SPOSNR 을 SAP 입력
+        //    품목순번으로 사용하여 올바르게 분할한다. (SHPOIT 은 TMS 내부 고유키로 유지)
         int ins = tmsEm.createNativeQuery(
                 "INSERT INTO KNRAWMS.TMS_SHPDI " +
-                " (SHPOKY, SHPOIT, SKUKEY, DESC01, DESC02, SKUG05, MEASKY, UOMKEY, " +
+                " (SHPOKY, SHPOIT, SPOSNR, SKUKEY, DESC01, DESC02, SKUG05, MEASKY, UOMKEY, " +
                 "  QTSHPO, QTALOC, QTJCMP, QTSHPD, STATIT, STDLNR, SVBELN, " +
                 "  LOTA01, LOTA02, LOTA03, TLOTA01, TLOTA02, ALSTKY, " +
                 "  CREDAT, CRETIM, CREUSR, LMODAT, LMOTIM, LMOUSR) " +
-                "SELECT SHPOKY, ?, SKUKEY, DESC01, ?, SKUG05, MEASKY, UOMKEY, " +
+                "SELECT SHPOKY, ?, COALESCE(NULLIF(TRIM(SPOSNR),''), ?), SKUKEY, DESC01, ?, SKUG05, MEASKY, UOMKEY, " +
                 "       ?, 0, 0, 0, STATIT, ' ', SVBELN, " +
                 "       LOTA01, LOTA02, LOTA03, TLOTA01, TLOTA02, ALSTKY, " +
                 "       TO_CHAR(SYSDATE,'YYYYMMDD'), TO_CHAR(SYSDATE,'HH24MISS'), 'WEB', " +
                 "       TO_CHAR(SYSDATE,'YYYYMMDD'), TO_CHAR(SYSDATE,'HH24MISS'), 'WEB' " +
                 "  FROM KNRAWMS.TMS_SHPDI WHERE SHPOKY=? AND SHPOIT=?")
             .setParameter(1, newShpoit)
-            .setParameter(2, linkMark)              // DESC02: OFFLINE/ONLINE
-            .setParameter(3, splitQtyL)
-            .setParameter(4, realShpoky)
-            .setParameter(5, realShpoit)
+            .setParameter(2, realShpoit)            // SPOSNR 폴백값: 원본 품목순번
+            .setParameter(3, linkMark)              // DESC02: OFFLINE/ONLINE
+            .setParameter(4, splitQtyL)
+            .setParameter(5, realShpoky)
+            .setParameter(6, realShpoit)
             .executeUpdate();
 
         // 4) 원본 행 수량 차감
