@@ -353,6 +353,7 @@ public class SapRfcService {
                     summ.put("stdlnr", splitStdlnr);
                     summ.put("org_svbeln", sharedSv);
                     summ.put("ok", sp.get("ok"));
+                    summ.put("partial", sp.get("partial"));   // 일부 품목만 성공(성공분 반영됨)
                     summ.put("new_svbeln", sp.get("newSvbeln"));
                     summ.put("msg", sp.get("msg"));
                     summ.put("mock", sp.get("mock"));
@@ -361,6 +362,10 @@ public class SapRfcService {
                     if (Boolean.TRUE.equals(sp.get("ok"))) {
                         stdoutLog("[shipment-create][사전분할-성공] stdlnr=" + splitStdlnr
                                 + " " + sharedSv + " → " + str(sp.get("newSvbeln")));
+                    } else if (Boolean.TRUE.equals(sp.get("partial"))) {
+                        // 부분성공: 성공 품목은 SAP·TMS 반영 완료, 실패 품목만 재시도 필요
+                        stdoutLog("[shipment-create][사전분할-부분성공] stdlnr=" + splitStdlnr
+                                + " SVBELN=" + sharedSv + " msg=" + str(sp.get("msg")));
                     } else {
                         stdoutLog("[shipment-create][사전분할-실패] stdlnr=" + splitStdlnr
                                 + " SVBELN=" + sharedSv + " msg=" + str(sp.get("msg")));
@@ -1978,7 +1983,16 @@ public class SapRfcService {
         // 3) SAP 납품분할 RFC 호출 (Z_TMS_DELIVERY_SPLIT)
         Map<String, Object> rfc = callSapRfcDeliverySplit(rfcParams);
         boolean rfcOk = Boolean.TRUE.equals(rfc.get("ok"));
-        if (!rfcOk) {
+        // ★[부분성공 정합성] SAP 는 '품목별'로 성공(S)/실패(E)를 섞어 응답할 수 있다.
+        //   (예: 같은 SVBELN 의 일부 품목만 이미 선적이 걸려 'E:수량변경 실패', 나머지는
+        //    'S:신규문서 생성'). 과거엔 allOk=false 면 여기서 즉시 return 하여, 이미 SAP 에
+        //   생성된 신규 납품문서(성공 품목)를 TMS 에 반영하지 않아 SAP↔TMS 불일치가 남았다.
+        //   → 전체 실패(성공 품목 0건)일 때만 중단하고, 1건이라도 성공(S + SVBELN_O)이 있으면
+        //     아래 4)로 내려가 '성공 품목만' TMS 에 반영한다. 실패 품목은 msg 로 남겨 재시도.
+        long sapSuccessCnt = rfcParams.stream()
+            .filter(p -> "S".equalsIgnoreCase(str(p.get("MSGTY"))) && !str(p.get("SVBELN_O")).isBlank())
+            .count();
+        if (!rfcOk && sapSuccessCnt == 0) {
             ret.put("ok", false);
             ret.put("msg", "SAP 납품분할 실패: " + str(rfc.get("msg")));
             ret.put("mock", rfc.get("mock"));
@@ -2021,14 +2035,29 @@ public class SapRfcService {
             splitRows.add(sr);
         }
 
-        ret.put("ok", updated > 0);
+        // ★[부분성공 판정] SAP 가 일부 품목만 성공(S)한 경우(sapSuccessCnt>0 && !rfcOk)는
+        //   '성공 품목은 TMS 에 반영(updated)' 하되, 전체로는 '분할 미완료' 이므로 ok=false 로
+        //   돌려 선적생성은 중단시킨다(남은 실패 품목이 있는 가선적은 선적할 수 없음).
+        //   - 완전 성공(rfcOk=true) + updated>0  → ok=true (분할 완료)
+        //   - 부분 성공(rfcOk=false, sapSuccessCnt>0) → ok=false (성공분만 반영, 실패분 재시도 필요)
+        //   - 완전 실패는 위 3) 에서 이미 return 됨
+        boolean partial = !rfcOk && sapSuccessCnt > 0;
+        boolean finalOk = rfcOk && updated > 0;
+        ret.put("ok", finalOk);
+        ret.put("partial", partial);
         ret.put("newSvbeln", repSvbelnO);
         ret.put("splitRows", splitRows);
         ret.put("updated", updated);
         ret.put("mock", rfc.get("mock"));
-        ret.put("msg", updated > 0
-                ? ("납품분할 완료: " + orgSvbeln + " → " + repSvbelnO + " (" + updated + "행 갱신)")
-                : ("납품분할 응답은 성공했으나 TMS_SHPDI 갱신 0건(SVBELN_O 미채번 또는 매칭 실패)"));
+        if (finalOk) {
+            ret.put("msg", "납품분할 완료: " + orgSvbeln + " → " + repSvbelnO + " (" + updated + "행 갱신)");
+        } else if (partial) {
+            // 성공 품목은 반영됐으나 일부 품목 실패 → 원 SAP 메시지를 그대로 전달(재시도 판단 근거)
+            ret.put("msg", "SAP 납품분할 부분성공(성공 " + updated + "행 TMS 반영, 일부 품목 실패): "
+                    + str(rfc.get("msg")));
+        } else {
+            ret.put("msg", "납품분할 응답은 성공했으나 TMS_SHPDI 갱신 0건(SVBELN_O 미채번 또는 매칭 실패)");
+        }
         return ret;
     }
 
