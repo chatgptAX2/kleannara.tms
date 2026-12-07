@@ -1646,6 +1646,20 @@ public class AutoDispatchService {
                     }
                     boardSplitNotes.add("[납품분할-판지] " + str(it.get("SHPOKY")) + "#" + str(it.get("SHPOIT"))
                         + " (" + itQty + " → " + chunkQty + "단위×" + ((itQty + chunkQty - 1) / chunkQty) + "차)");
+                    // ★[진단로그 — 판지 사전분할 수량배분] 원본 수량(itQty)이 chunk 합과 일치하는지 확인.
+                    //   chunk 는 remain 루프로 전량 분할하므로 합=itQty 여야 정상. (나머지 누락 여부 추적용)
+                    {
+                        int _chunkSum = 0, _chunkCnt = 0;
+                        for (Map<String, Object> _c : boardItemsSplit) {
+                            if (str(it.get("SHPOIT")).equals(str(_c.get("_SPLIT_FROM")))
+                                && str(it.get("SHPOKY")).equals(str(_c.get("ORG_SHPOKY")))) {
+                                _chunkSum += (int) dbl(_c.get("QTSHPO")); _chunkCnt++;
+                            }
+                        }
+                        log.info("[배차진단-판지분할] 원본({}/{}) 원수량={} → chunk {}개 합계={} (일치여부={})",
+                            str(it.get("SHPOKY")), str(it.get("SHPOIT")), itQty, _chunkCnt, _chunkSum,
+                            (_chunkSum == itQty ? "OK" : "★불일치 누락=" + (itQty - _chunkSum)));
+                    }
                     continue;
                 }
             }
@@ -1988,6 +2002,20 @@ public class AutoDispatchService {
                     ? "[재질혼적-3D검증] MIX_3D_CHECK_YN=Y — 바닥면적(Y축)·높이 3D 물리검증 적용"
                     : "[재질혼적-3D검증] MIX_3D_CHECK_YN=N — 3D 물리검증 스킵(중량 제약만 적용)");
             }
+        }
+        // ★[진단로그 — 혼적 빈패킹 잔여 판지] 원지 차량 여유공간에 담지 못하고 remaining 으로
+        //   반환되는 판지 chunk 내역(SHPOKY/SHPOIT/원본SHPOIT/수량)을 찍는다. '별도 배차 대상'이
+        //   이후 경로에서 누락되는지(미배차 잔량 원인) 추적용.
+        if (!remaining.isEmpty()) {
+            StringBuilder _sb = new StringBuilder();
+            for (Map<String, Object> _r : remaining) {
+                _sb.append(String.format("{%s/%s org=%s qty=%d split=%s} ",
+                    str(_r.get("SHPOKY")), str(_r.get("SHPOIT")),
+                    str(_r.get("ORG_SHPOIT")), (int) dbl(_r.get("QTSHPO")),
+                    str(_r.get("IS_SPLIT"))));
+            }
+            log.info("[배차진단-혼적잔여] 원지차량 여유에 못담은 판지 {}건 → 별도배차 대상: {}",
+                remaining.size(), _sb.toString().trim());
         }
         return remaining;  // 담지 못한 판지 (별도 배차 대상)
     }

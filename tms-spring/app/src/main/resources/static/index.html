@@ -15094,6 +15094,13 @@ async function psdApplyAutoSplitRfc() {
   // 처리 결과 집계: 정상완료 / 오류중단 / 미처리(중단 이후) — 수기배차와 동일 구조
   const report = { done: [], failed: null, pending: [] };
   let stopped = false;
+  // ★[WMS I/F 1회 호출] 자동배차도 수기배차(psopApplySaveSapSplit)와 동일하게 각 SVBELN 의
+  //   SAP 납품분할을 skip_wms=true 로 호출(WMS I/F 보류)하고, 성공한 분할결과(splits)를 모았다가
+  //   '모든 납품분할 완료 후' WMS I/F(TMS_IFC3012)를 1회만 호출한다.
+  //   [배경] 과거엔 이 함수가 skip_wms 없이 SVBELN 마다 /split 을 호출 → shipmentSplit 이
+  //   매번 WMS I/F 를 즉시 호출(로그 검증: 18개 SVBELN → 18회)했다. 수기배차만 PR #678 로
+  //   1회 호출로 고쳐졌고 자동배차 경로가 누락되어 있었다. → 동일 패턴 이식으로 1회 호출 보장.
+  const wmsFlushSplits = [];   // 서버 응답 splits(SVBELN_O/ORG_SHPOKY 포함) 누적
 
   for (let i = 0; i < svbelnList.length; i++) {
     const svbeln = svbelnList[i];
@@ -15106,7 +15113,7 @@ async function psdApplyAutoSplitRfc() {
     try {
       const res = await fetch('/api/ps-dispatch/split', {
         method:'POST', headers:{'Content-Type':'application/json'},
-        body: JSON.stringify({ SVBELN: svbeln, splits })
+        body: JSON.stringify({ SVBELN: svbeln, splits, skip_wms: true })   // ★ WMS I/F 보류
       });
       httpOk = res.ok;
       d = await res.json().catch(() => null);
@@ -15117,6 +15124,10 @@ async function psdApplyAutoSplitRfc() {
     const okFlag = httpOk && d && (d.ok === true);
     if (okFlag) {
       report.done.push({ svbeln, cnt: splits.length });
+      // SAP 분할 성공분의 결과(splits)를 WMS flush 입력으로 누적(수기배차와 동일).
+      const respSplits = (d && Array.isArray(d.splits)) ? d.splits
+                        : (d && d.data && Array.isArray(d.data.splits)) ? d.data.splits : [];
+      respSplits.forEach(s => wmsFlushSplits.push(s));
     } else {
       const msg = (d && (d.error || d.rfc_msg || d.message))
                   || errMsg || `HTTP ${httpOk ? '200(but ok=false)' : '오류'}`;
@@ -15125,10 +15136,31 @@ async function psdApplyAutoSplitRfc() {
     }
   }
 
+  // ★[WMS I/F 1회 호출] 모든 SAP 납품분할이 끝난 뒤, 성공한 분할결과를 모아 WMS I/F 를 1회 호출.
+  //   (중단되었더라도 '이미 성공한 분할'은 WMS I/F 로 반영 — 롤백 없음 정책과 일치.)
+  let wmsFlushOk = true, wmsFlushErr = '';
+  if (wmsFlushSplits.length > 0) {
+    try {
+      const fres = await fetch('/api/ps-dispatch/split-flush-wms', {
+        method:'POST', headers:{'Content-Type':'application/json'},
+        body: JSON.stringify({ splits: wmsFlushSplits })
+      });
+      const fd = await fres.json().catch(() => null);
+      wmsFlushOk = fres.ok && fd && (fd.ok === true);
+      if (!wmsFlushOk) wmsFlushErr = (fd && (fd.error || fd.message)) || `HTTP ${fres.status}`;
+    } catch(e) {
+      wmsFlushOk = false; wmsFlushErr = e.message || '네트워크 오류';
+    }
+  }
+
   // 전부 성공이면 토스트, 오류가 있으면 수기배차와 동일한 상세 리포팅 모달.
   if (!report.failed) {
     const totalCnt = report.done.reduce((s, x) => s + x.cnt, 0);
-    showToast(`📦 SAP 납품분할 완료: 납품문서 ${report.done.length}건 / 품목 ${totalCnt}건 정상 처리`);
+    if (wmsFlushOk) {
+      showToast(`📦 SAP 납품분할 완료: 납품문서 ${report.done.length}건 / 품목 ${totalCnt}건 정상 처리 (WMS I/F 1회 반영)`);
+    } else {
+      showToast(`⚠️ SAP 납품분할은 완료(납품문서 ${report.done.length}건)됐으나 WMS I/F 반영 실패: ${wmsFlushErr}`);
+    }
   } else {
     psopShowSapSplitReport(report);
   }
