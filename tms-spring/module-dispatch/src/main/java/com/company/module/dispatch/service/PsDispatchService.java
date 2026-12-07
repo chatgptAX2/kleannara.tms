@@ -290,10 +290,11 @@ public class PsDispatchService {
         StringBuilder where = new StringBuilder(" WHERE h.WAREKY = ? AND i.SKUG05 = ?");
         // ── 고정 제외조건: 취소/삭제된 납품문서는 배차 대상에서 항상 비노출 ──────
         //   · TMS_SHPDI.STATIT = 'FCO' : 납품문서(아이템) 취소
+        //   · TMS_SHPDI.STATIT = 'FCN' : 납품문서(아이템) 취소(추가 비노출 상태)
         //   · TMS_SHPDH.STATDO = 'OCN' : 오더취소
         //   [자료형] STATIT/STATDO 는 NOT NULL DEFAULT ' ' 이라 NULL 이 될 수 없으므로
-        //   컬럼 함수(TRIM/COALESCE) 없이 raw 컬럼 부등호 비교로 충분하다.
-        where.append(" AND i.STATIT <> 'FCO'")
+        //   컬럼 함수(TRIM/COALESCE) 없이 raw 컬럼 비교로 충분하다.
+        where.append(" AND i.STATIT NOT IN ('FCO', 'FCN')")
              .append(" AND h.STATDO <> 'OCN'");
         // ── [납품수량 0 제외] 표시 납품수량이 0 이하인 행은 배차 목록에서 비노출 ──────
         //   · SAP 선적생성 과정의 납품분할(Z_TMS_DELIVERY_SPLIT)은 '원본 행 수량 차감
