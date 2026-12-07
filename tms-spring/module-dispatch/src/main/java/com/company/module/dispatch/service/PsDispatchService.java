@@ -1893,13 +1893,14 @@ public class PsDispatchService {
 
         // 1) 원본 행 조회 (정확 매칭 → 실패 시 SHPOIT 숫자 매칭)
         //    ※ SVBELN(SAP 납품문서번호)도 함께 조회 → 호출측 SAP 분할대상 SVBELN 보강용.
+        //    ※ QTYORG(주문수량)도 조회 → 신규 분할행/원본 차감에 QTSHPO 와 동일하게 분할 반영.
         List<?> orgRows = tmsEm.createNativeQuery(
-                "SELECT SHPOKY, SHPOIT, QTSHPO, TRIM(COALESCE(SVBELN,'')) FROM KNRAWMS.TMS_SHPDI WHERE SHPOKY=? AND SHPOIT=?")
+                "SELECT SHPOKY, SHPOIT, QTSHPO, TRIM(COALESCE(SVBELN,'')), COALESCE(QTYORG,0) FROM KNRAWMS.TMS_SHPDI WHERE SHPOKY=? AND SHPOIT=?")
             .setParameter(1, shpokyT).setParameter(2, shpoitT)
             .getResultList();
         if (orgRows.isEmpty()) {
             orgRows = tmsEm.createNativeQuery(
-                    "SELECT SHPOKY, SHPOIT, QTSHPO, TRIM(COALESCE(SVBELN,'')) FROM KNRAWMS.TMS_SHPDI " +
+                    "SELECT SHPOKY, SHPOIT, QTSHPO, TRIM(COALESCE(SVBELN,'')), COALESCE(QTYORG,0) FROM KNRAWMS.TMS_SHPDI " +
                     " WHERE SHPOKY=? AND REGEXP_LIKE(SHPOIT,'^[0-9]+$') AND REGEXP_LIKE(?,'^[0-9]+$') " +
                     "   AND TO_NUMBER(SHPOIT)=TO_NUMBER(?)")
                 .setParameter(1, shpokyT).setParameter(2, shpoitT).setParameter(3, shpoitT)
@@ -1971,33 +1972,49 @@ public class PsDispatchService {
         //      (원본행의 SPOSNR 이 이미 채워져 있으면 그 값을, 비어있으면 원본 SHPOIT 를 승계)
         //    이후 선적생성 사전분할(splitSharedSvbelnForStdlnr)이 이 SPOSNR 을 SAP 입력
         //    품목순번으로 사용하여 올바르게 분할한다. (SHPOIT 은 TMS 내부 고유키로 유지)
+        // ★[원본 데이터 유지] 신규 분할행이 원본의 쪼개기 데이터를 유지하도록 원본 컬럼을
+        //   그대로 복제한다. 과거엔 일부 컬럼만 복제(나머지는 NOT NULL DEFAULT 0/공백으로 유입)
+        //   하여 QTYORG(주문수량)/단위·중량·SAP참조 컬럼이 유실됐다.
+        //   · 수량 컬럼 QTSHPO, QTYORG : 분할수량(splitQtyL)으로 신규행 등록(원본은 아래서 차감)
+        //     — HL(SKUG05='20') 품목은 납품수량 원천이 QTYORG 이므로 QTSHPO 와 동일하게 분할.
+        //   · 나머지 원본 속성/단위/중량/SAP참조 컬럼(QTPUOM, DUOMKY, QTDUOM, ASKU04, SKUG01,
+        //     GRSWGT, NETWGT, WGTUNT, LOTA06, LOTA17, AWMSNO, SEBELN, SEBELP, SSORNU, SSORIT,
+        //     SAPSTS)은 원본 행 값을 그대로 SELECT 복제.
         int ins = tmsEm.createNativeQuery(
                 "INSERT INTO KNRAWMS.TMS_SHPDI " +
                 " (SHPOKY, SHPOIT, SPOSNR, SKUKEY, DESC01, DESC02, SKUG05, MEASKY, UOMKEY, " +
-                "  QTSHPO, QTALOC, QTJCMP, QTSHPD, STATIT, STDLNR, SVBELN, " +
-                "  LOTA01, LOTA02, LOTA03, TLOTA01, TLOTA02, ALSTKY, " +
+                "  QTSHPO, QTYORG, QTALOC, QTJCMP, QTSHPD, STATIT, STDLNR, SVBELN, " +
+                "  QTPUOM, DUOMKY, QTDUOM, ASKU04, SKUG01, GRSWGT, NETWGT, WGTUNT, " +
+                "  LOTA01, LOTA02, LOTA03, LOTA06, LOTA17, TLOTA01, TLOTA02, ALSTKY, " +
+                "  AWMSNO, SEBELN, SEBELP, SSORNU, SSORIT, SAPSTS, " +
                 "  CREDAT, CRETIM, CREUSR, LMODAT, LMOTIM, LMOUSR) " +
                 "SELECT SHPOKY, ?, COALESCE(NULLIF(TRIM(SPOSNR),''), ?), SKUKEY, DESC01, ?, SKUG05, MEASKY, UOMKEY, " +
-                "       ?, 0, 0, 0, STATIT, ' ', SVBELN, " +
-                "       LOTA01, LOTA02, LOTA03, TLOTA01, TLOTA02, ALSTKY, " +
+                "       ?, ?, 0, 0, 0, STATIT, ' ', SVBELN, " +
+                "       QTPUOM, DUOMKY, QTDUOM, ASKU04, SKUG01, GRSWGT, NETWGT, WGTUNT, " +
+                "       LOTA01, LOTA02, LOTA03, LOTA06, LOTA17, TLOTA01, TLOTA02, ALSTKY, " +
+                "       AWMSNO, SEBELN, SEBELP, SSORNU, SSORIT, SAPSTS, " +
                 "       TO_CHAR(SYSDATE,'YYYYMMDD'), TO_CHAR(SYSDATE,'HH24MISS'), 'WEB', " +
                 "       TO_CHAR(SYSDATE,'YYYYMMDD'), TO_CHAR(SYSDATE,'HH24MISS'), 'WEB' " +
                 "  FROM KNRAWMS.TMS_SHPDI WHERE SHPOKY=? AND SHPOIT=?")
             .setParameter(1, newShpoit)
             .setParameter(2, realShpoit)            // SPOSNR 폴백값: 원본 품목순번
             .setParameter(3, linkMark)              // DESC02: OFFLINE/ONLINE
-            .setParameter(4, splitQtyL)
-            .setParameter(5, realShpoky)
-            .setParameter(6, realShpoit)
+            .setParameter(4, splitQtyL)             // QTSHPO = 분할수량
+            .setParameter(5, splitQtyL)             // QTYORG = 분할수량(원본 주문수량에서 분할 반영)
+            .setParameter(6, realShpoky)
+            .setParameter(7, realShpoit)
             .executeUpdate();
 
-        // 4) 원본 행 수량 차감
+        // 4) 원본 행 수량 차감 (QTSHPO, QTYORG 동시 차감 — 분할 전·후 수량 합 보존)
+        //   QTYORG 는 음수 방지를 위해 GREATEST(QTYORG - split, 0) 로 하한 0 처리.
         tmsEm.createNativeQuery(
                 "UPDATE KNRAWMS.TMS_SHPDI SET QTSHPO = QTSHPO - ?, " +
+                " QTYORG = GREATEST(COALESCE(QTYORG,0) - ?, 0), " +
                 " LMODAT=TO_CHAR(SYSDATE,'YYYYMMDD'), LMOUSR='WEB' WHERE SHPOKY=? AND SHPOIT=?")
             .setParameter(1, splitQtyL)
-            .setParameter(2, realShpoky)
-            .setParameter(3, realShpoit)
+            .setParameter(2, splitQtyL)
+            .setParameter(3, realShpoky)
+            .setParameter(4, realShpoit)
             .executeUpdate();
 
         log.info("[PsDispatch] 분할 선처리 — 원본({}/{}, {}) → 신규({}/{}, {}) INSERT={}건, 원본잔량={}, SVBELN={}",
