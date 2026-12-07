@@ -26991,6 +26991,7 @@ const DCON_KEY_META = {
   FIXED_VEH_PRIORITY:{ label:'고정차량 최우선 배차', unit:'Y/N', op:'=', type:'GLOBAL', hint:'Y=고정차량 매핑 오더 사전 할당' },
   MAX_ITEMS_PER_VEHICLE: { label:'차량당 최대 아이템 수', unit:'건', op:'<=', type:'GLOBAL', hint:'0=무제한' },
   GROUP_BY_PTNR_YN: { label:'납품처 별 적재', unit:'Y/N', op:'=', type:'GLOBAL', hint:'Y=한 차량에 여러 납품처(동적차량)가 실릴 때 같은 납품처 품목끼리 모아 진행방향 앞→뒤 순서로 적재(원지·판지 공통). N=기존 배치. ※적재 안정성/하차 편의 향상' },
+  LOAD_HEAVY_FRONT_YN: { label:'중량 우선 앞쪽 적재', unit:'Y/N', op:'=', type:'GLOBAL', hint:'Y=같은 납품처 품목 중 중량이 큰 품목부터 진행방향 앞쪽으로 적재(원지·판지 공통). 납품처 블록 순서(납품처 별 적재 등)는 유지하고 블록 내부에서만 중량 내림차순. (동적배차 시 납품처가 다른데 중량 크다고 무조건 앞쪽 배치 안 함) N=기존 입력순서. ※배차엔진·3D검증·적재뷰 공통 반영' },
   /* VEHICLE */
   USE_YN:          { label:'차종 사용 여부',   unit:'Y/N',op:'=',  type:'VEHICLE', hint:'Y=사용, N=제외' },
   MAX_TON_OVERRIDE:{ label:'개별 차종 최대중량', unit:'ton', op:'<=', type:'VEHICLE', hint:'차종별 적재상한 재정의' },
