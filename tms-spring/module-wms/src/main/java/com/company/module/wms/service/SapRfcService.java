@@ -1841,36 +1841,48 @@ public class SapRfcService {
             String newShpoit = String.format("%0" + itemWidth + "d", newItemNo);
 
             // ── 2) 신규 분할 행 INSERT (원본 행 복제 + SHPOKY 유지 / SHPOIT +10 / 분할수량 / 마커) ──
-            //   SHPOKY, SVBELN 은 원본 값을 그대로 유지한다.
+            //   ★[원본 데이터 유지] 신규 분할행이 원본 쪼개기 데이터를 유지하도록 원본 컬럼을
+            //     그대로 복제한다(과거엔 일부만 복제 → QTYORG/단위·중량·SAP참조 유실).
+            //     · 수량 QTSHPO, QTYORG : 분할수량으로 신규행 등록(원본은 아래서 차감).
+            //       HL(SKUG05='20') 납품수량 원천이 QTYORG 이므로 QTSHPO 와 동일 분할.
+            //     · 나머지 속성/단위/중량/SAP참조(QTPUOM, DUOMKY, QTDUOM, ASKU04, SKUG01,
+            //       GRSWGT, NETWGT, WGTUNT, LOTA06, LOTA17, AWMSNO, SEBELN, SEBELP, SSORNU,
+            //       SSORIT, SAPSTS)은 원본 SELECT 복제. SHPOKY, SVBELN 은 원본 유지.
             String insSql =
                 "INSERT INTO KNRAWMS.TMS_SHPDI " +
                 " (SHPOKY, SHPOIT, SKUKEY, DESC01, DESC02, SKUG05, MEASKY, UOMKEY, " +
-                "  QTSHPO, QTALOC, QTJCMP, QTSHPD, STATIT, STDLNR, SVBELN, " +
-                "  LOTA01, LOTA02, LOTA03, TLOTA01, TLOTA02, ALSTKY, " +
+                "  QTSHPO, QTYORG, QTALOC, QTJCMP, QTSHPD, STATIT, STDLNR, SVBELN, " +
+                "  QTPUOM, DUOMKY, QTDUOM, ASKU04, SKUG01, GRSWGT, NETWGT, WGTUNT, " +
+                "  LOTA01, LOTA02, LOTA03, LOTA06, LOTA17, TLOTA01, TLOTA02, ALSTKY, " +
+                "  AWMSNO, SEBELN, SEBELP, SSORNU, SSORIT, SAPSTS, " +
                 "  CREDAT, CRETIM, CREUSR, LMODAT, LMOTIM, LMOUSR) " +
                 "SELECT SHPOKY, ?, SKUKEY, DESC01, 'OFFLINE', SKUG05, MEASKY, UOMKEY, " +
-                "       ?, 0, 0, 0, STATIT, ' ', SVBELN, " +
-                "       LOTA01, LOTA02, LOTA03, TLOTA01, TLOTA02, ALSTKY, " +
+                "       ?, ?, 0, 0, 0, STATIT, ' ', SVBELN, " +
+                "       QTPUOM, DUOMKY, QTDUOM, ASKU04, SKUG01, GRSWGT, NETWGT, WGTUNT, " +
+                "       LOTA01, LOTA02, LOTA03, LOTA06, LOTA17, TLOTA01, TLOTA02, ALSTKY, " +
+                "       AWMSNO, SEBELN, SEBELP, SSORNU, SSORIT, SAPSTS, " +
                 "       TO_CHAR(SYSDATE,'YYYYMMDD'), TO_CHAR(SYSDATE,'HH24MISS'), 'WEB', " +
                 "       TO_CHAR(SYSDATE,'YYYYMMDD'), TO_CHAR(SYSDATE,'HH24MISS'), 'WEB' " +
                 "  FROM KNRAWMS.TMS_SHPDI " +
                 " WHERE SHPOKY=? AND SHPOIT=?";
             stdoutLog("[납품분할][미연동][SQL-INSERT] " + insSql
-                    + " || params=[" + newShpoit + ", " + splitQty + ", "
+                    + " || params=[" + newShpoit + ", " + splitQty + ", " + splitQty + ", "
                     + realShpoky + ", " + realShpoit + "]");
             int insCnt = wmsJdbc.update(insSql,
-                newShpoit, splitQty, realShpoky, realShpoit);
+                newShpoit, splitQty, splitQty, realShpoky, realShpoit);
             insCntTotal += insCnt;
 
-            // ── 3) 원본 행 수량 차감 UPDATE (원수량 - 분할수량) ──
+            // ── 3) 원본 행 수량 차감 UPDATE (QTSHPO, QTYORG 동시 차감 — 분할 전·후 합 보존) ──
+            //   QTYORG 는 음수 방지를 위해 GREATEST(QTYORG - split, 0) 로 하한 0 처리.
             String updSql =
                 "UPDATE KNRAWMS.TMS_SHPDI " +
                 "   SET QTSHPO = QTSHPO - ?, " +
+                "       QTYORG = GREATEST(COALESCE(QTYORG,0) - ?, 0), " +
                 "       LMODAT = TO_CHAR(SYSDATE,'YYYYMMDD'), LMOUSR = 'WEB' " +
                 " WHERE SHPOKY=? AND SHPOIT=?";
             stdoutLog("[납품분할][미연동][SQL-UPDATE] " + updSql
-                    + " || params=[" + splitQty + ", " + realShpoky + ", " + realShpoit + "]");
-            int updCnt = wmsJdbc.update(updSql, splitQty, realShpoky, realShpoit);
+                    + " || params=[" + splitQty + ", " + splitQty + ", " + realShpoky + ", " + realShpoit + "]");
+            int updCnt = wmsJdbc.update(updSql, splitQty, splitQty, realShpoky, realShpoit);
             updCntTotal += updCnt;
 
             stdoutLog("[납품분할][미연동][결과] 원본(" + realShpoky + "/" + realShpoit + ", " + orgQty
