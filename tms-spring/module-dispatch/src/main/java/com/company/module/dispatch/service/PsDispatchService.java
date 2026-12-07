@@ -552,6 +552,54 @@ public class PsDispatchService {
 
             // 디테일 INSERT — ★ TMS_SHPDI.STDLNR 은 건드리지 않는다(분할 선처리도 하지 않음)
             List<PsDispatchSaveRequest.ItemBlock> items = veh.getItems();
+
+            // ★ [중복 예방 — UK_PS_DISPATCH_D(DISPATCH_NO,SHPOKY,SHPOIT) 유니크 위반(ORA-00001) 근본 차단]
+            //   ★★[중요] 자동배차 '미리보기' 저장(배차저장 확정 전)은 이 saveTempDispatch 경로로 들어온다.
+            //     (프론트 /api/ps-dispatch/save-temp). 같은 차량에 동일 (SHPOKY,SHPOIT)가 2건 담기면
+            //     여기서 ORA-00001 이 발생한다. → 확정 저장(saveDispatch)과 '동일한 병합'을 여기서도 수행.
+            //   비분할(IS_SPLIT!=1) 항목을 (SHPOKY,SHPOIT) 기준 병합, 중복이면 수량 합산 후 1건만 INSERT.
+            //   (saveTempDispatch 는 분할 선처리를 하지 않으므로 분할/비분할 구분 없이 전체 병합해도
+            //    안전하지만, 확정 저장과 로직을 일치시키기 위해 IS_SPLIT=1 은 동일하게 개별 보존한다.)
+            if (items != null && items.size() > 1) {
+                java.util.LinkedHashMap<String, PsDispatchSaveRequest.ItemBlock> mergedMap =
+                        new java.util.LinkedHashMap<>();
+                java.util.List<PsDispatchSaveRequest.ItemBlock> deduped = new ArrayList<>();
+                int mergedCount = 0;
+                for (PsDispatchSaveRequest.ItemBlock it : items) {
+                    boolean isSplitChunk0 = (it.getIsSplit() != null && it.getIsSplit() == 1);
+                    if (isSplitChunk0) { deduped.add(it); continue; }
+                    String k1 = firstNonBlank(it.getShpoky(), it.getOrgShpoky());
+                    String k2 = firstNonBlank(it.getShpoit(), it.getOrgShpoit());
+                    if (isBlank(k1) || isBlank(k2)) { deduped.add(it); continue; }
+                    String mk = k1 + "|" + k2;
+                    PsDispatchSaveRequest.ItemBlock prev = mergedMap.get(mk);
+                    if (prev == null) {
+                        mergedMap.put(mk, it);
+                        deduped.add(it);
+                    } else {
+                        double q  = (prev.getQtshpo()  == null ? 0.0 : prev.getQtshpo())
+                                  + (it.getQtshpo()    == null ? 0.0 : it.getQtshpo());
+                        double g  = (prev.getGrswgt()  == null ? 0.0 : prev.getGrswgt())
+                                  + (it.getGrswgt()    == null ? 0.0 : it.getGrswgt());
+                        double kg = (prev.getKgWeight()== null ? 0.0 : prev.getKgWeight())
+                                  + (it.getKgWeight()  == null ? 0.0 : it.getKgWeight());
+                        prev.setQtshpo(q);
+                        prev.setGrswgt(g);
+                        prev.setKgWeight(kg);
+                        mergedCount++;
+                        log.warn("[TEMP저장] 같은 차량 내 중복 품목 병합 — dispatchNo={}, SHPOKY={}, SHPOIT={} "
+                                + "(합산 후 QTSHPO={}, KG_WEIGHT={}). UK_PS_DISPATCH_D 위반 예방.",
+                                dispatchNo, k1, k2, q, kg);
+                    }
+                }
+                if (mergedCount > 0) {
+                    log.info("[TEMP저장] dispatchNo={} 중복 품목 {}건 병합 완료 ({}건 → {}건).",
+                            dispatchNo, mergedCount, items.size(), deduped.size());
+                    items = deduped;
+                    totalCnt = deduped.size();   // 헤더 TOTAL_CNT 는 이미 INSERT 됐으나, 이후 로그 정합성 위해 갱신
+                }
+            }
+
             if (items != null) {
                 int seq = 1;
                 for (PsDispatchSaveRequest.ItemBlock it : items) {
