@@ -15032,11 +15032,19 @@ async function psdSaveAutoResult(vehicles) {
       method:'POST', headers:{'Content-Type':'application/json'},
       body: JSON.stringify({ vehicles: cleanVehicles })
     });
-    const data = await res.json();
-    // 응답 래퍼: { ok, success, code, message, data:{ saved, dispatch_nos } }
-    const ok = data.ok ?? data.success ?? res.ok;
-    if (!ok) throw new Error(data.message || data.error || `HTTP ${res.status}`);
-    const payload    = data.data || data;                 // 성공 데이터는 data.data 안에 위치
+    // ★[실패인데 성공 표시 방지] HTTP 상태(res.ok)를 최우선으로 확인한다.
+    //   서버가 ORA-00001 등으로 저장을 거부하면 HTTP 500 + {success:false} 가 오는데,
+    //   본문이 비었거나 HTML 에러페이지여서 res.json() 이 깨지는 경우까지 포함해
+    //   '상태코드가 실패면 무조건 실패'로 단정한다. (성공 토스트 오출력 차단)
+    const data = await res.json().catch(() => null);
+    // 응답 래퍼: { success, code, message, data:{ saved, dispatch_nos } }
+    //   성공 판정 = HTTP 2xx AND (success!==false). success 필드가 명시적으로 false 면 실패.
+    const ok = res.ok && !(data && data.success === false);
+    if (!ok) {
+      const msg = (data && (data.message || data.error)) || `HTTP ${res.status}`;
+      throw new Error(msg);
+    }
+    const payload    = (data && data.data) || data || {};  // 성공 데이터는 data.data 안에 위치
     const savedCnt   = payload.saved ?? 0;
     const dispatchNos = payload.dispatch_nos || [];
     showToast(`✅ 자동배차 ${savedCnt}건 저장 완료 (${dispatchNos.join(', ')})`);
@@ -22810,11 +22818,19 @@ async function psopSaveDispatch() {
         items:       v.items,
       })) })
     });
-    const data = await res.json();
-    // 응답 래퍼: { ok, success, code, message, data:{ saved, dispatch_nos } }
-    const ok = data.ok ?? data.success ?? res.ok;
-    if (!ok) throw new Error(data.message || data.error || `HTTP ${res.status}`);
-    const payload = data.data || data;
+    // ★[실패인데 성공 표시 방지] HTTP 상태(res.ok)를 최우선으로 확인한다.
+    //   서버가 ORA-00001 등으로 저장을 거부하면 HTTP 500 + {success:false} 가 오는데,
+    //   본문이 비었거나 HTML 에러페이지여서 res.json() 이 깨지는 경우까지 포함해
+    //   '상태코드가 실패면 무조건 실패'로 단정한다. (성공 토스트 오출력 차단)
+    const data = await res.json().catch(() => null);
+    // 응답 래퍼: { success, code, message, data:{ saved, dispatch_nos } }
+    //   성공 판정 = HTTP 2xx AND (success!==false). success 필드가 명시적으로 false 면 실패.
+    const ok = res.ok && !(data && data.success === false);
+    if (!ok) {
+      const msg = (data && (data.message || data.error)) || `HTTP ${res.status}`;
+      throw new Error(msg);
+    }
+    const payload = (data && data.data) || data || {};
 
     // ★ 커밋 후 검증 결과 확인 — wms 읽기경로(SAP탭)에서 STDLNR 이 실제로 보이는지
     //   서버가 재조회한 건수. 0 이면 tms 에는 썼는데 SAP탭 읽기경로에 반영 안 됨
