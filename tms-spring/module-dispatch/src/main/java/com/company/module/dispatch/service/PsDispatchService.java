@@ -609,9 +609,15 @@ public class PsDispatchService {
                 //   원본에서 나온 여러 조각이 동일 (DISPATCH_NO,SHPOKY,SHPOIT) 로 INSERT 되어
                 //   UK_PS_DISPATCH_D 위반(ORA-00001) → 그 차량 저장 실패 → 미리보기(59)↔저장(53) 불일치.
                 //   → TEMP 저장 한정으로, 같은 차량 내 (SHPOKY,SHPOIT) 가 이미 쓰였으면 분할 조각의
-                //     SHPOIT 에 '-T{seq}' 접미를 붙여 유니크를 보장한다. (확정전환 시 TEMP 는 삭제+
-                //     재저장되며 splitTmsShpdiRow 로 정확히 재채번되므로 TEMP 의 임시 SHPOIT 는 무해)
+                //     SHPOIT 를 '6자리 임시 고유 번호'로 대체해 유니크를 보장한다.
+                //   ★[ORA-12899 수정] SHPOIT 컬럼은 최대 6자(예:000010). 과거엔 '-T{seq}_{n}' 접미를
+                //     붙여 11자가 되어 'ORA-12899: 값이 너무 큼(실제:11, 최대:6)' 발생. → 접미 대신
+                //     6자리 숫자(9xxxxx 대역)로 재채번하여 6자 제약을 지킨다. 9 로 시작하는 높은
+                //     번호대라 기존 품목순번(000010 등)과 충돌 가능성이 낮다.
+                //     (확정전환 시 TEMP 는 삭제+재저장되며 splitTmsShpdiRow 로 정확히 재채번되므로
+                //      TEMP 의 임시 SHPOIT 는 무해 — 조회/공유 목적의 유니크 보장용일 뿐)
                 java.util.Set<String> usedKeyInVeh = new java.util.HashSet<>();
+                int tempSeq = 900001;   // TEMP 임시 SHPOIT 채번 시작(6자리, 9 대역)
                 for (PsDispatchSaveRequest.ItemBlock it : items) {
                     String shpoky = firstNonBlank(it.getShpoky(), it.getOrgShpoky());
                     String shpoit = firstNonBlank(it.getShpoit(), it.getOrgShpoit());
@@ -619,13 +625,13 @@ public class PsDispatchService {
                         throw new IllegalArgumentException(
                             "임시배차 항목에 납품문서번호(SHPOKY)/품목순번(SHPOIT)이 없습니다. [차량=" + dispatchNo + "]");
                     }
-                    // 같은 차량 내 (SHPOKY,SHPOIT) 중복이면 유니크 접미 부여(TEMP 전용 임시키)
+                    // 같은 차량 내 (SHPOKY,SHPOIT) 중복이면 6자리 임시 고유 SHPOIT 로 대체(TEMP 전용)
                     String uniqShpoit = shpoit;
                     if (!usedKeyInVeh.add(shpoky + "|" + uniqShpoit)) {
-                        int suffix = 1;
                         do {
-                            uniqShpoit = shpoit + "-T" + (seq) + "_" + (suffix++);
-                        } while (!usedKeyInVeh.add(shpoky + "|" + uniqShpoit) && suffix < 1000);
+                            uniqShpoit = String.format("%06d", tempSeq++);
+                            if (tempSeq > 999999) tempSeq = 900001;   // 6자리 대역 순환(방어)
+                        } while (!usedKeyInVeh.add(shpoky + "|" + uniqShpoit));
                     }
                     tmsEm.createNativeQuery("""
                         INSERT INTO KNRAWMS.TMS_PS_DISPATCH_D
