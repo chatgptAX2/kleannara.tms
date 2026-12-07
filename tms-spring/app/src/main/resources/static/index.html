@@ -16094,8 +16094,22 @@ function sapLeftSumChecked() {
     ? rows.filter(r => checked.has(r.STDLNR))
     : rows;
   const num = v => { const n = Number(v); return isNaN(n)?0:n; };
-  let qty=0, kg=0, docs=0;
-  target.forEach(r => { qty+=num(r.QTSHPO_SUM); kg+=num(r.TOTAL_KG); docs+=num(r.SVBELN_CNT); });
+  let qty=0, kg=0;
+  // [문서수 고유합계] 선적 간 중복을 제거한 '고유 납품문서(SVBELN) 수'.
+  //   각 선적 행의 SVBELN_LIST(쉼표구분 DISTINCT 목록)를 Set 에 합쳐 중복 없이 센다.
+  //   SVBELN_LIST 가 없으면(구버전 응답 등) SVBELN_CNT 단순합으로 폴백.
+  const svbelnSet = new Set();
+  let docsFallback = 0; let hasList = false;
+  target.forEach(r => {
+    qty += num(r.QTSHPO_SUM); kg += num(r.TOTAL_KG);
+    docsFallback += num(r.SVBELN_CNT);
+    const list = (r.SVBELN_LIST ?? '').toString();
+    if (list) {
+      hasList = true;
+      list.split(',').forEach(s => { const v = s.trim(); if (v) svbelnSet.add(v); });
+    }
+  });
+  const docs = hasList ? svbelnSet.size : docsFallback;
   const fmt = n => (Math.round(n*1000)/1000).toLocaleString(undefined,{maximumFractionDigits:3});
   const scope = (checked && checked.size) ? `선택 ${target.length}건` : `전체 ${target.length}건`;
   const html = `${scope} · 납품수량 <b style="color:var(--primary)">${fmt(qty)}</b> · `

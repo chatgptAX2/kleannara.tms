@@ -1113,6 +1113,11 @@ public class SapRfcService {
                 //   TMS_SHPDI 는 STDLNR 당 여러 행 → MAX 집계 (GROUP BY SI.STDLNR 유지)
                 "  NULLIF(TRIM(COALESCE(MAX(SI.STKNUM), '')), '') AS SAP_STKNUM, " +
                 "  COUNT(DISTINCT SI.SVBELN) AS SVBELN_CNT, " +
+                // [문서수 고유합계] 선적 간 중복 제거한 '고유 납품문서 수'를 프런트 합계에서
+                //   산출할 수 있도록, 이 선적(STDLNR)에 속한 DISTINCT SVBELN 목록을 쉼표로 제공.
+                //   프런트는 선택/전체 행들의 SVBELN 을 Set 으로 합쳐 중복 없는 고유 개수를 센다.
+                //   (LISTAGG 길이 상한 4000byte 초과 시 ON OVERFLOW TRUNCATE 로 안전 처리)
+                "  LISTAGG(DISTINCT SI.SVBELN, ',') WITHIN GROUP (ORDER BY SI.SVBELN) AS SVBELN_LIST, " +
                 "  COUNT(DISTINCT SI.SHPOKY) AS SHPOKY_CNT, " +
                 "  COUNT(*) AS ITEM_CNT, " +
                 // 납품수량: 선적(STDLNR) 내 전체 아이템 출고수량 합계
