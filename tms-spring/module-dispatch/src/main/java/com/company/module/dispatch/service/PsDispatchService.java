@@ -959,49 +959,19 @@ public class PsDispatchService {
                 }
             }
 
-            // ★★[근본수정 — 미배차/차량수 불일치 방어] 같은 원본(ORG_SHPOKY|ORG_SHPOIT)의
-            //   분할 청크(IS_SPLIT=1) 중 '마지막 1개'를 IS_SPLIT=0(원본행 그대로 사용)으로 강등한다.
-            //   ──────────────────────────────────────────────────────────────────────────
-            //   [배경] 올바른 납품분할은 'N대로 나눌 때 N-1개만 신규로 떼어내고, 마지막 1개는
-            //     원본행(원본 SHPOKY/SHPOIT)을 그대로 사용'이다(원본 전량 = 분할합 + 원본잔량).
-            //   [버그] 호출측(프론트/AutoDispatch)이 같은 원본의 '모든' 조각을 IS_SPLIT=1 로,
-            //     게다가 '균등 분할수량'으로 보내면(예: 원본 70개를 7개×10조각), splitTmsShpdiRow
-            //     가 매 호출마다 신규행을 만들고 원본 QTSHPO 를 차감한다. 마지막 조각조차
-            //     splitQty(7) < 원본잔량(14) 이라 또 신규행을 만들어, 원본행(000010)에 '잔량 7'이
-            //     남지만 그 원본행을 가리키는 청크가 없어 STDLNR 미부여 → 미배차로 남는다.
-            //     (로그 검증: 분할원본 22개 전부에서 원본잔량 1~9개가 고아행으로 잔존 → 미배차.
-            //      미리보기 59대 ↔ 저장 차량에서 원본잔량 품목이 누락되어 좌측 목록 미배차 발생.)
-            //   [해결] 저장 직전, 이 차량의 items 중 같은 (ORG_SHPOKY,ORG_SHPOIT) 분할 그룹별로
-            //     '마지막 청크' 하나만 IS_SPLIT=0 으로 바꾼다. 그러면 splitTmsShpdiRow 를 타지
-            //     않고(원본키 그대로) STDLNR 이 원본행에 직접 부여되어 미배차가 사라지고,
-            //     앞 N-1개만 분할되어 SAP 납품분할(N-1 분할) 패턴도 정확히 유지된다.
-            //   ※ PR #673(AutoDispatchService 미리보기 계산 수정)과 동일 철학을 '실제 저장 경로'
-            //     PsDispatchService.saveDispatch 에 이중 방어로 적용 — 호출측이 어떻게 보내든
-            //     원본잔량행이 항상 배차되도록 보장(기존 기능 영향 없음: 분할 결과 집합은 동일,
-            //     마지막 조각의 표현만 신규행→원본행으로 변경).
-            if (items != null && items.size() > 1) {
-                java.util.LinkedHashMap<String, PsDispatchSaveRequest.ItemBlock> lastSplitOfGroup =
-                        new java.util.LinkedHashMap<>();
-                for (PsDispatchSaveRequest.ItemBlock it : items) {
-                    boolean isSplitChunkG = (it.getIsSplit() != null && it.getIsSplit() == 1);
-                    if (!isSplitChunkG) continue;
-                    String g1 = firstNonBlank(it.getOrgShpoky(), it.getShpoky());
-                    String g2 = firstNonBlank(it.getOrgShpoit(), it.getShpoit());
-                    if (isBlank(g1) || isBlank(g2)) continue;
-                    // 같은 그룹키면 뒤쪽 항목이 계속 덮어써 '마지막 청크'가 남는다.
-                    lastSplitOfGroup.put(g1.strip() + "|" + g2.strip(), it);
-                }
-                int demoted = 0;
-                for (PsDispatchSaveRequest.ItemBlock lastIt : lastSplitOfGroup.values()) {
-                    lastIt.setIsSplit(0);   // 원본행 그대로 사용(분할 생략) → 원본행이 STDLNR 수령
-                    demoted++;
-                }
-                if (demoted > 0) {
-                    log.info("[배차저장] dispatchNo={} 분할그룹 {}개 — 각 그룹 마지막 조각을 원본행(non-split)으로 강등 "
-                            + "(원본잔량행 미배차 방지, SAP 납품분할 N-1 패턴 유지).",
-                            dispatchNo, demoted);
-                }
-            }
+            // ★★[근본수정 v2 — 강등 제거] 과거 PR #674 는 '같은 원본의 마지막 분할 조각'을
+            //   IS_SPLIT=0 으로 강등해 원본행(원본 SHPOIT)을 그대로 STDLNR 대상으로 썼다.
+            //   그러나 '같은 원본 SHPOKY/SHPOIT 를 여러 차량이 나눠 싣는' 경우(원지 1롤 원본을
+            //   3~4대로 분할), 각 차량이 모두 '같은 물리 원본행(예 000010)'을 자기 STDLNR 로
+            //   UPDATE 해 서로 덮어쓴다. 결과적으로 마지막 차량만 원본행을 차지하고 앞 차량들은
+            //   원본행을 뺏겨 STDLNR 이 소실된다(자가검증은 커밋전 COUNT 라 각 2건으로 보이지만
+            //   커밋 후엔 1건). 로그 검증: 2004731711/000010 을 261T·262T·263T 가 공유 →
+            //   각 1건씩 총 7건 소실 → 미리보기 59대 ↔ 저장 53대.
+            //   ⇒ 강등을 '제거'한다. 모든 분할 조각은 splitTmsShpdiRow 로 '각자 고유 신규행'을
+            //      갖게 하여 차량 간 원본행 공유/덮어쓰기를 원천 차단한다. 원본잔량행 미배차는
+            //      splitTmsShpdiRow 내부에서 '원본 전량 요청(splitQty>=원본잔량) 조각은 원본행을
+            //      신규 SHPOIT 로 이관(rename)'하여 해결한다(아래 메서드 참조).
+            //   (강등 블록 전체 삭제 — IS_SPLIT 은 호출측이 보낸 값 그대로 유지)
 
             if (items != null) {
                 int seq = 1;
@@ -2004,10 +1974,14 @@ public class PsDispatchService {
         String realSvbeln = row.length > 3 ? str(row[3]) : "";   // 원본 SVBELN(DB 직조회)
         long   orgQty     = row[2] == null ? 0L : (long) Math.floor(Double.parseDouble(row[2].toString()));
         long   splitQtyL  = (long) Math.floor(splitQty);
-        if (splitQtyL >= orgQty) {
-            // 원본 전량을 이 차량이 가져가는 경우 → 분할 불필요(원본 행 그대로 사용)
-            return null;
-        }
+        // ★★[근본수정 v2] 원본 전량을 이 차량이 가져가는 경우(splitQty>=원본잔량)
+        //   과거엔 null 을 반환해 '원본행(원본 SHPOIT)을 그대로' STDLNR 대상으로 썼다.
+        //   그러나 같은 원본 SHPOKY 를 여러 차량이 나눠 실으면, 각 차량의 '마지막(전량) 조각'이
+        //   모두 같은 물리 원본행을 가리켜 STDLNR 을 서로 덮어써 소실된다(로그 검증: 7건 소실).
+        //   ⇒ 전량 조각도 '원본행을 새 고유 SHPOIT 로 이관(rename)'하여 차량별 고유행으로 만든다.
+        //     원본 SHPOIT 자체가 사라지므로 '미배차 원본잔량행' 문제도 동시에 해소된다.
+        //     (수량 차감/신규 INSERT 가 아니라 '기존 원본행의 SHPOIT 만 신규번호로 UPDATE'.)
+        boolean takeWholeRow = (splitQtyL >= orgQty);
 
         // 2) 신규 SHPOIT 채번: ★항상 같은 SHPOKY 내 MAX(SHPOIT) + 10 으로 채번한다.
         //   [버그수정] 과거엔 MAX 조회가 예외로 실패하면 maxItem=원본 SHPOIT(realShpoit)로
@@ -2048,6 +2022,33 @@ public class PsDispatchService {
             if (exists == 0L) break;    // 비어있는 번호 확보
             newItemNo += 10;            // 이미 존재 → 다음 후보
             newShpoit = String.format("%0" + width + "d", newItemNo);
+        }
+
+        // ★★[근본수정 v2] 전량 조각(takeWholeRow): 신규 INSERT/차감 대신 '원본행의 SHPOIT 를
+        //   방금 채번한 신규 고유번호로 UPDATE(이관)'한다. 수량은 그대로(원본 전량) 유지.
+        //   → 이 차량만의 고유 행이 되어 다른 차량과 STDLNR 을 공유/덮어쓰지 않고, 원본 SHPOIT
+        //     자체가 사라져 '미배차 원본잔량행'도 남지 않는다. SPOSNR(원본 품목순번)은 SAP 분할
+        //     기준이므로, 비어 있으면 원본 SHPOIT 로 보존해 둔다(신규 INSERT 경로와 동일 규칙).
+        if (takeWholeRow) {
+            int renamed = tmsEm.createNativeQuery(
+                    "UPDATE KNRAWMS.TMS_SHPDI " +
+                    " SET SHPOIT = ?, " +
+                    "     SPOSNR = COALESCE(NULLIF(TRIM(SPOSNR),''), ?), " +
+                    "     DESC02 = ?, " +
+                    "     LMODAT = TO_CHAR(SYSDATE,'YYYYMMDD'), LMOTIM = TO_CHAR(SYSDATE,'HH24MISS'), " +
+                    "     LMOUSR = 'WEB' " +
+                    " WHERE SHPOKY = ? AND SHPOIT = ?")
+                .setParameter(1, newShpoit)
+                .setParameter(2, realShpoit)   // SPOSNR 폴백값: 원본 품목순번
+                .setParameter(3, linkMark)     // DESC02: OFFLINE/ONLINE
+                .setParameter(4, realShpoky)
+                .setParameter(5, realShpoit)
+                .executeUpdate();
+            tmsEm.flush();   // 이후 같은 트랜잭션의 MAX(SHPOIT)/조회에 이관 결과가 반영되도록
+            log.info("[PsDispatch] 분할 선처리(전량이관) — 원본({}/{}, {}) → 신규SHPOIT({}/{}) UPDATE={}건, SVBELN={}",
+                     realShpoky, realShpoit, orgQty, realShpoky, newShpoit, renamed, realSvbeln);
+            if (renamed == 0) return null;   // 이관 실패 시 원본키 fallback(기존 동작)
+            return new String[]{realShpoky, newShpoit, realSvbeln};
         }
 
         // 3) 신규 분할 행 INSERT (원본 행 복제 + SHPOIT 신규 / 분할수량 / STDLNR 공백 / 마커)
