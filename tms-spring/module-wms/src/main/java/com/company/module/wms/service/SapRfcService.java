@@ -315,6 +315,11 @@ public class SapRfcService {
         // ════════════════════════════════════════════════════════════════
         // SVBELN -> 사전분할 결과(가선적별 신규 SVBELN) 보관 (results 요약용)
         List<Map<String, Object>> preSplitSummary = new ArrayList<>();
+        // [중복 분할 방지 가드] 이번 호출 안에서 '이미 사전분할을 시도한 (STDLNR|원본SVBELN)'
+        //   조합을 추적한다. 하나의 가선적(STDLNR)이 여러 공유그룹에 얽혀도 '같은 원본 SVBELN'
+        //   을 2번 분할 요청하면 두 번째는 원본 수량이 소진돼 'E: 분할수량이 실제 납품수량보다
+        //   많습니다' 를 유발한다. 동일 (STDLNR,SVBELN) 재분할을 스킵해 이중 분할을 막는다.
+        java.util.Set<String> preSplitDone = new java.util.HashSet<>();
         if (autoSplit && !svbelnToStdlnrs.isEmpty()) {
             for (Map.Entry<String, java.util.LinkedHashSet<String>> e : svbelnToStdlnrs.entrySet()) {
                 String sharedSv = e.getKey();
@@ -336,6 +341,13 @@ public class SapRfcService {
                 // 2번째 가선적부터 사전 분할
                 for (int i = 1; i < ownerStdlnrs.size(); i++) {
                     String splitStdlnr = ownerStdlnrs.get(i);
+                    // [가드] 동일 (STDLNR,원본SVBELN) 재분할 스킵 — 이중 분할로 인한 수량초과 방지
+                    String dedupKey = splitStdlnr + "|" + sharedSv;
+                    if (!preSplitDone.add(dedupKey)) {
+                        stdoutLog("[shipment-create][사전분할-스킵] 이미 분할 시도한 조합 "
+                                + "stdlnr=" + splitStdlnr + " SVBELN=" + sharedSv + " → 재분할 생략");
+                        continue;
+                    }
                     Map<String, Object> sp = splitSharedSvbelnForStdlnr(splitStdlnr, sharedSv);
                     Map<String, Object> summ = new LinkedHashMap<>();
                     summ.put("stdlnr", splitStdlnr);
@@ -1917,10 +1929,16 @@ public class SapRfcService {
     private Map<String, Object> splitSharedSvbelnForStdlnr(String stdlnr, String orgSvbeln) {
         Map<String, Object> ret = new LinkedHashMap<>();
         // 1) 이 가선적이 보유한, 해당 원본 SVBELN 의 품목 목록 조회
+        //  ★[방안 A] SPOSNR(원본 품목순번)을 함께 조회한다. 원지 롤 분할로 생성된 신규
+        //    분할행은 SHPOIT 이 MAX+10 으로 새로 채번(예:000110)되지만, SPOSNR 컬럼에는
+        //    splitTmsShpdiRow 가 '원본 품목순번'을 보존해 둔다. SAP 납품분할은 원본
+        //    품목순번 기준으로만 분할 가능하므로, SAP 입력에는 SHPOIT 대신 SPOSNR 을 쓴다.
+        //    (SPOSNR 이 비어있는 구데이터/비분할행은 SHPOIT 로 폴백 → 기존 동작 유지)
         List<Map<String, Object>> items;
         try {
             items = wmsJdbc.queryForList(
-                "SELECT SI.SHPOIT, SI.SKUKEY, SI.QTSHPO FROM KNRAWMS.TMS_SHPDI SI " +
+                "SELECT SI.SHPOIT, TRIM(COALESCE(SI.SPOSNR,'')) AS SPOSNR, " +
+                "       SI.SKUKEY, SI.QTSHPO FROM KNRAWMS.TMS_SHPDI SI " +
                 "WHERE SI.STDLNR=? AND SI.SVBELN=? ORDER BY SI.SHPOIT",
                 stdlnr, orgSvbeln);
         } catch (Exception ex) {
@@ -1935,13 +1953,23 @@ public class SapRfcService {
         }
 
         // 2) RFC 입력 파라미터 구성 [{SVBELN, SPOSNR, SKUKEY, SPLIT_QTY}]
+        //  ★[방안 A] SAP 로 보내는 품목순번(SPOSNR)은 '원본 품목순번'이어야 한다.
+        //    - SPOSNR_SAP(=it.SPOSNR) : SAP 분할 입력용 원본 품목순번. 신규 분할행이면
+        //      splitTmsShpdiRow 가 원본 SHPOIT 를 SPOSNR 에 보존해 둔 값. 비분할/구데이터는
+        //      SPOSNR 이 비어 SHPOIT 로 폴백한다.
+        //    - SHPOIT_TMS(=it.SHPOIT) : TMS_SHPDI 내부 고유키. 분할 성공 후 SVBELN 갱신 WHERE
+        //      매칭에 사용(신규 분할행은 SHPOIT 이 유일하므로 정확 매칭).
         List<Map<String, Object>> rfcParams = new ArrayList<>();
         for (Map<String, Object> it : items) {
+            String shpoitTms = str(it.get("SHPOIT"));
+            String sposnrSap = str(it.get("SPOSNR"));
+            if (sposnrSap.isBlank()) sposnrSap = shpoitTms;   // 폴백: 원본순번 미보존 데이터
             Map<String, Object> p = new LinkedHashMap<>();
-            p.put("SVBELN",    orgSvbeln);
-            p.put("SPOSNR",    str(it.get("SHPOIT")));
-            p.put("SKUKEY",    str(it.get("SKUKEY")));
-            p.put("SPLIT_QTY", toLongOr0(it.get("QTSHPO")));
+            p.put("SVBELN",     orgSvbeln);
+            p.put("SPOSNR",     sposnrSap);        // SAP 입력: 원본 품목순번
+            p.put("SHPOIT_TMS", shpoitTms);        // TMS 갱신 매칭용 내부 고유키
+            p.put("SKUKEY",     str(it.get("SKUKEY")));
+            p.put("SPLIT_QTY",  toLongOr0(it.get("QTSHPO")));
             rfcParams.add(p);
         }
         stdoutLog("[shipment-create][자동납품분할][REQ] stdlnr=" + stdlnr
@@ -1958,30 +1986,36 @@ public class SapRfcService {
         }
 
         // 4) 채번된 SVBELN_O 로 해당 가선적의 TMS_SHPDI 행 SVBELN 갱신
-        //    (품목순번 SHPOIT=SPOSNR + STDLNR + 원본 SVBELN 으로 정확 매칭)
+        //    ★[방안 A] 갱신 매칭 키는 'SPOSNR(원본순번)' 이 아니라 'SHPOIT_TMS(내부 고유키)' 다.
+        //      신규 분할행은 SHPOIT 이 유일(MAX+10 채번)하므로 SHPOIT 으로 정확히 1행만 매칭된다.
+        //      (SPOSNR 로 매칭하면 원본행과 분할행이 같은 SPOSNR 을 공유해 오매칭될 수 있다)
         int updated = 0;
         String repSvbelnO = "";
         List<Map<String, Object>> splitRows = new ArrayList<>();
         String today = LocalDate.now().format(YMDFORMAT);
         for (Map<String, Object> p : rfcParams) {
             String svbelnO = str(p.get("SVBELN_O"));
-            String posnr   = str(p.get("SPOSNR"));
+            String posnr   = str(p.get("SPOSNR"));         // SAP 원본 품목순번(로그/응답용)
+            String shpoit  = str(p.get("SHPOIT_TMS"));     // TMS 내부 고유키(갱신 매칭용)
+            if (shpoit.isBlank()) shpoit = posnr;          // 폴백(구데이터)
             if (svbelnO.isBlank() || !"S".equalsIgnoreCase(str(p.get("MSGTY")))) continue;
             if (repSvbelnO.isEmpty()) repSvbelnO = svbelnO;
             try {
                 int n = wmsJdbc.update(
                     "UPDATE KNRAWMS.TMS_SHPDI SET SVBELN=?, LMODAT=?, LMOUSR='WEB' " +
                     "WHERE STDLNR=? AND SVBELN=? AND SHPOIT=?",
-                    svbelnO, today, stdlnr, orgSvbeln, posnr);
+                    svbelnO, today, stdlnr, orgSvbeln, shpoit);
                 updated += n;
                 stdoutLog("[shipment-create][자동납품분할][TMS갱신] stdlnr=" + stdlnr
-                        + " SHPOIT=" + posnr + " SVBELN " + orgSvbeln + " → " + svbelnO + " (" + n + "건)");
+                        + " SHPOIT(TMS)=" + shpoit + " SPOSNR(SAP)=" + posnr
+                        + " SVBELN " + orgSvbeln + " → " + svbelnO + " (" + n + "건)");
             } catch (Exception ex) {
                 stdoutLog("[shipment-create][자동납품분할][TMS갱신-오류] stdlnr=" + stdlnr
-                        + " SHPOIT=" + posnr + " → " + ex.getMessage());
+                        + " SHPOIT(TMS)=" + shpoit + " → " + ex.getMessage());
             }
             Map<String, Object> sr = new LinkedHashMap<>();
             sr.put("sposnr", posnr);
+            sr.put("shpoit", shpoit);
             sr.put("org_svbeln", orgSvbeln);
             sr.put("new_svbeln", svbelnO);
             splitRows.add(sr);
