@@ -22105,6 +22105,15 @@ async function psopSaveAutoResult(vehicles, autoMeta) {
                        //   과거엔 누락돼, 저장→재조회 시 배차탭 '납품문서' 컬럼이 SHPOKY(출하문서)로
                        //   폴백 표시되고 SAP 분할 대상 SVBELN 도 복원되지 않았다.
                        SVBELN: it.SVBELN,
+                       // ★[버그수정] 원지 롤 분할 조각의 분할 메타(IS_SPLIT/ORG_SHPOKY/ORG_SHPOIT/SPOSNR)를
+                       //   TEMP(미리보기) 저장 payload 에도 포함한다. 과거엔 누락돼 서버 saveTempDispatch 가
+                       //   IS_SPLIT 를 null 로 받아, 같은 (SHPOKY,SHPOIT) 분할 조각들을 '중복'으로 오인해
+                       //   1건으로 병합 → 미리보기(예:59대)와 실제 저장 결과가 어긋나고 일부 납품문서가
+                       //   미배차로 조회되던 문제. 확정저장(save) payload 와 동일하게 분할 메타를 보존한다.
+                       IS_SPLIT:   it.IS_SPLIT ?? it.isSplit,
+                       ORG_SHPOKY: it.ORG_SHPOKY,
+                       ORG_SHPOIT: it.ORG_SHPOIT,
+                       SPOSNR:     it.SPOSNR,
                        SKUKEY: it.SKUKEY, DESC01: it.DESC01, QTSHPO: it.QTSHPO, UOMKEY: it.UOMKEY,
                        DPTNKY: it.DPTNKY, DPTNM: it.DPTNM, KG_WEIGHT: it.KG_WEIGHT })),
       })) })
