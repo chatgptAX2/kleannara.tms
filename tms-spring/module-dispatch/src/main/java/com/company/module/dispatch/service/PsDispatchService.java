@@ -1171,6 +1171,19 @@ public class PsDispatchService {
                 // 2차 폴백: 앞뒤 공백/좌측 0패딩 차이로 정확매칭 실패 시
                 //   TRIM 및 숫자비교(SHPOIT)로 재시도 (TMS_SHPDI.SHPOIT 이 '0010' vs '10' 등
                 //   포맷 차이가 있어도 동일 품목 순번을 안전하게 매칭)
+                // ★★[근본수정 — 7건 소실/53대 방지] 이미 '이번 dispatchNo'로 STDLNR 이 부여된
+                //   행은 다시 매칭하지 않는다(STDLNR <> ? 가드).
+                //   [배경] 원지 분할 저장은 같은 원본(예 2004731301/000010)에서 신규행
+                //     000030~000090 을 채번하고, PR #674 강등으로 마지막 조각은 원본행(000010)을
+                //     그대로 쓴다. 이때 숫자비교 폴백 TO_NUMBER(SHPOIT)=TO_NUMBER(?) 는 '같은
+                //     SHPOKY 안'에서 번호가 겹치는 다른 분할행/원본행을 '교차 매칭'할 수 있어,
+                //     한 물리행이 서로 다른 key 의 UPDATE 로 두 번 덮어써진다. 그 결과 자가검증
+                //     COUNT(커밋 전)=8 이지만 최종 고유행=7 로 '1건 소실'(배차된 품목이 다른
+                //     차량번호로 덮여 사라짐) → 로그상 59대 저장이지만 좌측 목록 미배차 + 체감 53대.
+                //     (로그 검증: 소실 7건 전부 강등 차량에서 각 1건, 정상 차량은 1차 정확매칭이라 무관.)
+                //   [해결] 폴백 UPDATE 가 '이미 이번 dispatchNo 가 찍힌 행'을 다시 잡지 못하게
+                //     STDLNR <> dispatchNo 조건을 추가 → 교차 덮어쓰기 차단. 1차(정확매칭)는
+                //     그대로라 정상 저장 경로 영향 없음.
                 if (n == 0) {
                     n = tmsEm.createNativeQuery("""
                         UPDATE KNRAWMS.TMS_SHPDI
@@ -1179,6 +1192,7 @@ public class PsDispatchService {
                             LMODAT  = TO_CHAR(SYSDATE, 'YYYYMMDD'),
                             LMOUSR  = 'WEB'
                         WHERE SHPOKY = ?
+                          AND (STDLNR IS NULL OR TRIM(STDLNR) = '' OR STDLNR <> ?)
                           AND (SHPOIT = ?
                                OR (REGEXP_LIKE(SHPOIT, '^[0-9]+$')
                                    AND REGEXP_LIKE(?, '^[0-9]+$')
@@ -1187,9 +1201,10 @@ public class PsDispatchService {
                       .setParameter(1, dispatchNo)
                       .setParameter(2, linkMark)
                       .setParameter(3, key[0] == null ? null : key[0].strip())
-                      .setParameter(4, key[1] == null ? null : key[1].strip())
+                      .setParameter(4, dispatchNo)                                  // STDLNR <> 이번 dispatchNo
                       .setParameter(5, key[1] == null ? null : key[1].strip())
                       .setParameter(6, key[1] == null ? null : key[1].strip())
+                      .setParameter(7, key[1] == null ? null : key[1].strip())
                       .executeUpdate();
                 }
 
@@ -1199,6 +1214,9 @@ public class PsDispatchService {
                 //   SVBELN + SHPOIT 는 동일하므로 이를 기준으로 STDLNR 을 부여한다.
                 //   → 분할문서 배차저장이 "갱신 0건"으로 전체 롤백되던 문제를 방지.
                 if (n == 0 && key.length > 2 && !isBlank(key[2])) {
+                    // ★[근본수정 동일 가드] SVBELN 기준 폴백도 '이미 이번 dispatchNo 가 찍힌 행'은
+                    //   제외(STDLNR <> ?). 같은 SVBELN(원본+분할신규행이 SVBELN 을 공유)에서
+                    //   숫자비교 폴백이 다른 분할행을 교차 매칭해 덮어쓰는 것을 차단.
                     n = tmsEm.createNativeQuery("""
                         UPDATE KNRAWMS.TMS_SHPDI
                         SET STDLNR  = ?,
@@ -1206,6 +1224,7 @@ public class PsDispatchService {
                             LMODAT  = TO_CHAR(SYSDATE, 'YYYYMMDD'),
                             LMOUSR  = 'WEB'
                         WHERE SVBELN = ?
+                          AND (STDLNR IS NULL OR TRIM(STDLNR) = '' OR STDLNR <> ?)
                           AND (SHPOIT = ?
                                OR (REGEXP_LIKE(SHPOIT, '^[0-9]+$')
                                    AND REGEXP_LIKE(?, '^[0-9]+$')
@@ -1214,9 +1233,10 @@ public class PsDispatchService {
                       .setParameter(1, dispatchNo)
                       .setParameter(2, linkMark)
                       .setParameter(3, key[2] == null ? null : key[2].strip())
-                      .setParameter(4, key[1] == null ? null : key[1].strip())
+                      .setParameter(4, dispatchNo)                                  // STDLNR <> 이번 dispatchNo
                       .setParameter(5, key[1] == null ? null : key[1].strip())
                       .setParameter(6, key[1] == null ? null : key[1].strip())
+                      .setParameter(7, key[1] == null ? null : key[1].strip())
                       .executeUpdate();
                     if (n > 0) {
                         log.info("[PsDispatch] saveDispatch STDLNR 3차 폴백(SVBELN) 매칭 성공 "
