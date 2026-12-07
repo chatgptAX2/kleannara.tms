@@ -334,12 +334,47 @@ public class SapRfcService {
                 }
                 if (ownerStdlnrs.size() <= 1) continue;   // 공유 아님 → 분할 불필요
 
-                stdoutLog("[shipment-create][사전분할] 공유 SVBELN=" + sharedSv
-                        + " 보유 가선적=" + ownerStdlnrs
-                        + " → 첫 가선적(" + ownerStdlnrs.get(0) + ") 원본유지, 나머지 사전분할");
+                // ★[핵심 수정] '첫 가선적 원본유지' 는 그 가선적이 이 SVBELN 의 '전 품목'을
+                //   단독 소유할 때만 성립한다. 원지 롤 분할이 '품목(SHPOIT) 단위'로 일어나면
+                //   하나의 납품문서가 여러 가선적에 품목별로 쪼개진다(예: 0824047952 →
+                //   000010=133T, 000030/000040=134T). 이때 첫 가선적(133T)을 원본유지로 두고
+                //   선적을 만들면 '납품문서 전체(000010/000030/000040)에 선적이 걸려' 뒤이은
+                //   134T 의 품목 분할이 'E:수량변경 실패' 로 거부된다.
+                //   → 이 SVBELN 의 '전체 품목 수' 와 '첫 가선적이 보유한 품목 수' 를 비교하여,
+                //     첫 가선적이 전 품목을 소유하지 않으면(= 품목 단위로 쪼개진 경우) 첫 가선적도
+                //     포함해 '모든 가선적이 자기 품목만' 분할한다. 그러면 원본 SVBELN 은 어느
+                //     선적에도 걸리지 않고 비워져, 각 가선적이 고유 신규 SVBELN 을 갖는다.
+                int splitFromIdx = 1;   // 기본: 첫 가선적 원본유지(2번째부터 분할)
+                try {
+                    Long totalItemCnt = wmsJdbc.queryForObject(
+                        "SELECT COUNT(*) FROM KNRAWMS.TMS_SHPDI WHERE SVBELN=?",
+                        Long.class, sharedSv);
+                    Long firstOwnerItemCnt = wmsJdbc.queryForObject(
+                        "SELECT COUNT(*) FROM KNRAWMS.TMS_SHPDI WHERE SVBELN=? AND STDLNR=?",
+                        Long.class, sharedSv, ownerStdlnrs.get(0));
+                    long total = totalItemCnt == null ? 0L : totalItemCnt;
+                    long firstCnt = firstOwnerItemCnt == null ? 0L : firstOwnerItemCnt;
+                    if (total > 0 && firstCnt < total) {
+                        // 첫 가선적이 전 품목을 단독 소유하지 않음(품목 단위 분할) → 첫 가선적도 분할
+                        splitFromIdx = 0;
+                        stdoutLog("[shipment-create][사전분할] 공유 SVBELN=" + sharedSv
+                                + " 는 품목 단위로 쪼개짐(전체품목=" + total + ", 첫가선적("
+                                + ownerStdlnrs.get(0) + ")보유=" + firstCnt
+                                + ") → 첫 가선적 포함 '모든 가선적' 자기 품목만 분할");
+                    }
+                } catch (Exception cntEx) {
+                    stdoutLog("[shipment-create][사전분할-SKIP] 품목 소유 판별 실패(기본=첫가선적유지): "
+                            + cntEx.getMessage());
+                }
 
-                // 2번째 가선적부터 사전 분할
-                for (int i = 1; i < ownerStdlnrs.size(); i++) {
+                if (splitFromIdx == 1) {
+                    stdoutLog("[shipment-create][사전분할] 공유 SVBELN=" + sharedSv
+                            + " 보유 가선적=" + ownerStdlnrs
+                            + " → 첫 가선적(" + ownerStdlnrs.get(0) + ") 원본유지, 나머지 사전분할");
+                }
+
+                // splitFromIdx 번째 가선적부터 사전 분할 (품목단위 분할이면 0=첫 가선적 포함)
+                for (int i = splitFromIdx; i < ownerStdlnrs.size(); i++) {
                     String splitStdlnr = ownerStdlnrs.get(i);
                     // [가드] 동일 (STDLNR,원본SVBELN) 재분할 스킵 — 이중 분할로 인한 수량초과 방지
                     String dedupKey = splitStdlnr + "|" + sharedSv;
