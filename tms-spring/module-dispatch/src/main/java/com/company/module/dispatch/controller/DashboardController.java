@@ -51,14 +51,20 @@ public class DashboardController {
 
     /**
      * 대시보드 요약 KPI (상단 카드용)
-     * - 오늘 배차 대기/완료/취소 건수
-     * - 이번주 총 운송 차량수
-     * - 전일 대비 증감률
+     * - 배차 대기/완료/취소 건수(선택 조회기간 기준)
+     * - 기간 총 운송 차량수
+     * - 직전 동일기간 대비 증감률
+     *
+     * [수정] 과거엔 서버 '오늘(LocalDate.now)' RQSHPD 만 집계해, 조회기간을 과거/미래로
+     *   바꿔도 상단 KPI 가 항상 0 이었다. dateFrom/dateTo 를 받아 '선택 조회기간' 기준으로
+     *   집계한다(미지정 시 최근 7일 기본 — 운송현황 transport 와 동일 범위).
      */
     @GetMapping("/summary")
     public ResponseEntity<ApiResponse<Map<String, Object>>> getSummary(
+            @RequestParam(required = false) String dateFrom,
+            @RequestParam(required = false) String dateTo,
             @RequestParam(required = false) String productGroup) {
         return ResponseEntity.ok(ApiResponse.success(
-                dashboardService.getSummary(productGroup)));
+                dashboardService.getSummary(dateFrom, dateTo, productGroup)));
     }
 }
