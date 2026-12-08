@@ -2229,98 +2229,61 @@ public class SapRfcService {
             if (!"S".equalsIgnoreCase(str(p.get("MSGTY")))) continue;
             try {
                 // ═══════════════════════════════════════════════════════════════════
-                // [문제 배경]
-                //   SAP 납품분할(Z_TMS_DELIVERY_SPLIT) 후 SAP 이 신규 납품문서(SVBELN_O)를
-                //   채번하면, WMS 가 그 신규문서를 TMS_SHPDI 에 '새 행'으로 역방향 I/F 한다.
-                //   그런데 이 신규행은 STDLNR(가선적번호)이 공백이라 납품문서 목록에서 '미배차'로
-                //   표시됐다. 한편 배차저장이 만든 기존 분할조각(STDLNR 보유, SVBELN=원본)은
-                //   그대로 남아 '중복'으로 보였다.
-                //   (과거 로직은 ORG_SHPOKY+SHPOIT(=SPOSNR) 로 TMS_PS_DISPATCH_D 를 찾았으나,
-                //    실제 저장된 분할행의 SHPOIT 는 splitTmsShpdiRow 가 MAX+10 으로 채번한
-                //    신규순번이라 매칭 0건 → 아무것도 반영되지 않았다.)
+                // [배경 / PR#685 롤백 사유 — 배차 소실(58→44) 근본수정]
+                //   PR#685 는 SAP 납품분할 후 "신규 I/F행에 STDLNR 부여(대체) + 기존 배차행을
+                //   STATIT='FCN' 으로 비노출" 하도록 했으나, 운영 로그(stdout_14) 분석 결과:
+                //     · (대체) 신규행 STDLNR 부여 = 0건 (79회 전부 '대상 0건')
+                //         → WMS 가 SAP 신규문서(SVBELN_O)를 TMS_SHPDI 에 역방향 I/F 하는 시점이
+                //           이 메서드 실행보다 '늦어서' 신규행이 아직 DB 에 없음(타이밍 불일치).
+                //     · (비노출) 기존 배차행 FCN 전환 = 94건 실행
+                //         → '대체'는 하나도 안 됐는데 '숨기기'만 실행되어, 정상 배차된 차량
+                //           15대(예: 260806456T 등)가 통째로 목록에서 사라짐(배차확정 58→선적목록 44).
+                //   ⇒ FCN 비노출과 신규행 STDLNR 부여는 '대체 신규행이 실제로 존재함'이 전제인데
+                //     WMS I/F 타이밍상 전제가 성립하지 않아 '멀쩡한 배차를 지우는' 역효과만 냈다.
+                //   ⇒ 두 UPDATE(신규행 부여 mNew / 기존행 비노출 mHide)를 '제거(롤백)'한다.
+                //     신규 분할문서의 가선적 승계/기존행 정리는 WMS I/F 완료 시점을 보장할 수 있는
+                //     별도 설계(예: WMS 역방향 I/F 후처리/배치, 또는 flush 이후 지연 재처리)로
+                //     분리해야 안전하다. 여기서는 '배차 소실을 멈추는 것'이 최우선이다.
                 //
-                // [해결 — 사용자 확정 (b) 안]
-                //   이 조각의 가선적번호(dispatchNo=STDLNR)를 1:1 로 들고 와(프론트 split 요청에
-                //   dispatch_no 보존), SVBELN_O 단위로 아래 3가지를 수행한다.
-                //     (b) TMS_PS_DISPATCH_D : 기존 배차 상세행(STDLNR=dispatchNo + 원본문서 매칭)의
-                //         SHPOKY/SVBELN 을 신규 SVBELN_O 로 갱신(배차 상세를 신규문서로 이관).
-                //     (대체) TMS_SHPDI 신규 I/F행(SVBELN=SVBELN_O, STDLNR 공백)의 STDLNR 에
-                //         dispatchNo 를 부여 → '가선적된 ITEM' 으로 표시(미배차 해소).
-                //     (비노출) TMS_SHPDI 기존 배차행(SVBELN=원본, STDLNR=dispatchNo)을
-                //         STATIT='FCN' 으로 전환 → getList 필터(STATIT NOT IN ('FCO','FCN'))로
-                //         목록에서 비노출(기존 배차 ITEM 을 삭제플래그/비노출 처리).
-                //
-                //   ※ dispatchNo(가선적번호)가 비어 있으면(구 프론트/직접 호출 등) 어느 가선적을
-                //     승계할지 알 수 없어, 신규행 STDLNR 부여/기존행 비노출은 '건너뛰고' 과거처럼
-                //     문서번호 갱신만 수행한다(안전 폴백 — 멀쩡한 데이터를 건드리지 않음).
+                //   유지: (b) TMS_PS_DISPATCH_D 의 분할 상세행 납품문서번호(SHPOKY/SVBELN)를
+                //         SAP 채번 신규번호(SVBELN_O)로 갱신하는 것만 수행한다. 이는 배차 상세의
+                //         '납품문서' 표기를 신규번호로 맞출 뿐, TMS_SHPDI.STDLNR(배차상태)이나
+                //         STATIT(노출여부)은 전혀 건드리지 않으므로 배차 소실 위험이 없다.
                 // ═══════════════════════════════════════════════════════════════════
 
                 // ── 1) [진단] 처리 대상 현황 로그 ──────────────────────────────────
                 stdoutLog("[배차진단-SVBELN매핑] ORG_SVBELN=" + orgSvbeln + ", SPOSNR=" + posnr
                         + ", SVBELN_O=" + svbelnO + ", DISPATCH_NO(STDLNR)=" + (dispatchNo.isBlank() ? "(없음)" : dispatchNo));
 
-                if (dispatchNo.isBlank()) {
-                    // ── [안전 폴백] 가선적번호 미전달: 과거 호환 — 신규 I/F행 SVBELN 만 skip, 손대지 않음 ──
-                    stdoutLog("[납품분할][TMS갱신] DISPATCH_NO(가선적) 미전달 → 신규행 STDLNR 부여/기존행 비노출 skip "
-                            + "(SVBELN_O=" + svbelnO + ")");
-                    continue;
+                // ── 2) (b) TMS_PS_DISPATCH_D : 분할 상세행 납품문서번호를 신규 SVBELN_O 로 갱신 ──
+                //   ※ dispatchNo(가선적번호)가 있으면 그 배차로 한정(정확), 없으면 과거 호환 매칭.
+                //   ※ TMS_SHPDI(STDLNR/STATIT)는 절대 건드리지 않는다 → 배차상태/노출 유지(소실 방지).
+                int nPd;
+                if (!dispatchNo.isBlank()) {
+                    nPd = tmsJdbc.update(
+                        "UPDATE KNRAWMS.TMS_PS_DISPATCH_D " +
+                        "   SET SHPOKY=?, SVBELN=? " +
+                        " WHERE DISPATCH_NO=? AND IS_SPLIT=1 " +
+                        "   AND ORG_SHPOIT=? " +
+                        "   AND (SVBELN IS NULL OR SVBELN=?) " +         // 아직 원본 SVBELN 인 분할행만
+                        "   AND (SHPOKY IS NULL OR SHPOKY <> ?)",        // 이미 신규번호면 재갱신 방지
+                        svbelnO, svbelnO, dispatchNo, posnr, orgSvbeln, svbelnO);
+                } else {
+                    // 가선적번호 미전달(구 프론트/직접 호출): 원본문서+원본순번 기준으로만 갱신
+                    nPd = tmsJdbc.update(
+                        "UPDATE KNRAWMS.TMS_PS_DISPATCH_D " +
+                        "   SET SHPOKY=?, SVBELN=? " +
+                        " WHERE ORG_SHPOKY=? AND IS_SPLIT=1 " +
+                        "   AND ORG_SHPOIT=? " +
+                        "   AND (SVBELN IS NULL OR SVBELN=?) " +
+                        "   AND (SHPOKY IS NULL OR SHPOKY <> ?)",
+                        svbelnO, svbelnO, orgSvbeln, posnr, orgSvbeln, svbelnO);
                 }
-
-                // ── 2) (b) TMS_PS_DISPATCH_D : 기존 배차 상세행을 신규 SVBELN_O 로 이관 ──
-                //   배차 상세는 가선적번호(DISPATCH_NO=STDLNR)로 정확히 1배차를 특정할 수 있다.
-                //   같은 배차 안에서 이 원본(ORG_SHPOKY/ORG_SHPOIT=posnr)으로부터 나온 분할행의
-                //   SHPOKY/SVBELN 을 신규 SVBELN_O 로 갱신한다. (SHPOIT 은 TMS 내부 고유키라 유지)
-                int nPd = tmsJdbc.update(
-                    "UPDATE KNRAWMS.TMS_PS_DISPATCH_D " +
-                    "   SET SHPOKY=?, SVBELN=? " +
-                    " WHERE DISPATCH_NO=? AND IS_SPLIT=1 " +
-                    "   AND ORG_SHPOIT=? " +
-                    "   AND (SVBELN IS NULL OR SVBELN=?) " +         // 아직 원본 SVBELN 인 분할행만
-                    "   AND (SHPOKY IS NULL OR SHPOKY <> ?)",        // 이미 신규번호면 재갱신 방지
-                    svbelnO, svbelnO, dispatchNo, posnr, orgSvbeln, svbelnO);
                 total += nPd;
                 if (nPd > 0) {
-                    stdoutLog("[납품분할][TMS갱신][PS_DISPATCH_D] DISPATCH_NO=" + dispatchNo
-                            + ", ORG_SHPOIT=" + posnr + " SVBELN " + orgSvbeln + "→" + svbelnO + " (" + nPd + "건)");
-                }
-
-                // ── 3) (대체) TMS_SHPDI 신규 I/F행에 STDLNR(가선적번호) 부여 ──────────
-                //   WMS 가 SAP 신규문서(SVBELN_O)를 TMS_SHPDI 에 새 행으로 밀어넣되 STDLNR 이
-                //   공백이라 '미배차'로 보이던 행 → dispatchNo 를 부여해 '가선적된 ITEM' 으로 대체.
-                //   매칭: SVBELN=SVBELN_O, SPOSNR=posnr, STDLNR 이 아직 공백인 행만.
-                int mNew = tmsJdbc.update(
-                    "UPDATE KNRAWMS.TMS_SHPDI " +
-                    "   SET STDLNR=?, " +
-                    "       LMODAT=TO_CHAR(SYSDATE,'YYYYMMDD'), " +
-                    "       LMOTIM=TO_CHAR(SYSDATE,'HH24MISS'), LMOUSR='WEB' " +
-                    " WHERE SVBELN=? AND SPOSNR=? " +
-                    "   AND (STDLNR IS NULL OR TRIM(STDLNR)='')",    // 미배차(가선적 공백) 신규행만
-                    dispatchNo, svbelnO, posnr);
-                if (mNew > 0) {
-                    stdoutLog("[납품분할][TMS_SHPDI][신규행 가선적부여] SVBELN=" + svbelnO
-                            + ", SPOSNR=" + posnr + " → STDLNR=" + dispatchNo + " (" + mNew + "건, 미배차→가선적ITEM 대체)");
-                } else {
-                    stdoutLog("[납품분할][TMS_SHPDI][신규행 가선적부여] 대상 0건 "
-                            + "(SVBELN=" + svbelnO + ", SPOSNR=" + posnr + " — WMS I/F 신규행 미도착 또는 이미 부여됨)");
-                }
-
-                // ── 4) (비노출) TMS_SHPDI 기존 배차행 STATIT='FCN' 전환 ──────────────
-                //   기존 배차 조각(SVBELN=원본, STDLNR=dispatchNo)은 신규 I/F행으로 '대체'됐으므로
-                //   목록에서 비노출 처리한다. getList 가 'STATIT NOT IN (''FCO'',''FCN'')' 로
-                //   이미 제외하므로 FCN 전환만으로 안전하게 비노출된다.
-                //   매칭을 '가선적번호(STDLNR=dispatchNo) + 원본 SVBELN + 원본순번(SPOSNR)' 으로
-                //   좁혀, 다른 가선적/다른 품목의 멀쩡한 배차행은 절대 건드리지 않는다.
-                int mHide = tmsJdbc.update(
-                    "UPDATE KNRAWMS.TMS_SHPDI " +
-                    "   SET STATIT='FCN', " +
-                    "       LMODAT=TO_CHAR(SYSDATE,'YYYYMMDD'), " +
-                    "       LMOTIM=TO_CHAR(SYSDATE,'HH24MISS'), LMOUSR='WEB' " +
-                    " WHERE STDLNR=? AND SVBELN=? AND SPOSNR=? " +
-                    "   AND STATIT NOT IN ('FCO','FCN')",            // 이미 취소/비노출 행 재전환 방지
-                    dispatchNo, orgSvbeln, posnr);
-                if (mHide > 0) {
-                    stdoutLog("[납품분할][TMS_SHPDI][기존행 비노출] STDLNR=" + dispatchNo
-                            + ", SVBELN=" + orgSvbeln + ", SPOSNR=" + posnr + " → STATIT='FCN' (" + mHide + "건)");
+                    stdoutLog("[납품분할][TMS갱신][PS_DISPATCH_D] DISPATCH_NO=" + (dispatchNo.isBlank() ? "(없음)" : dispatchNo)
+                            + ", ORG_SHPOIT=" + posnr + " SVBELN " + orgSvbeln + "→" + svbelnO + " (" + nPd + "건)"
+                            + " ※TMS_SHPDI(STDLNR/STATIT) 미변경 — 배차상태/노출 유지");
                 }
             } catch (Exception ex) {
                 // 갱신 실패는 흐름을 막지 않되 로그 남김
