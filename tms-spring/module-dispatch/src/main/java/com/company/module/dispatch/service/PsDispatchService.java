@@ -275,6 +275,58 @@ public class PsDispatchService {
         List<String> shpmtyList = req.getShpmty();
         String dispStat  = req.getStatus() == null ? "all" : req.getStatus();
 
+        // ── [PR-1 지연 승계 진단 — SELECT 만, UPDATE 없음] ───────────────────────────
+        //   [배경] SAP 납품분할 후 WMS 가 신규 분할문서(SVBELN_O)를 TMS_SHPDI 에 '비동기' INSERT
+        //     하는데, 그 신규행은 STDLNR(가선적번호)이 공백이라 납품문서목록에서 '미배차'로 뜬다.
+        //     분할 응답 시점(updateTmsSplitDocNo)엔 신규행이 아직 없어 거기서 STDLNR 을 못 준다.
+        //     → 분할 응답 시 TMS_PS_DISPATCH_SPLIT 에 매핑(NEW_SVBELN/NEW_SPOSNR→STDLNR, PENDING)을
+        //       저장해 두고, 납품문서목록 조회(여기) 시점에 'WMS 가 이미 넣은 신규행'을 찾아
+        //       STDLNR 을 지연 승계한다.
+        //   [PR-1] 이번엔 '실제 승계(UPDATE)'는 하지 않고, 매핑과 WMS 신규행이 정확히 1:1 로
+        //     잡히는지 '진단 SELECT 로그'만 남긴다. 운영 로그로 매칭 정확성 검증 후 PR-2 에서
+        //     실제 STDLNR 부여 UPDATE 를 추가한다. (지난 PR#685 의 성급한 UPDATE 로 인한 배차
+        //     소실 재발 방지 — 조회만 하므로 데이터 변경/위험 0)
+        try {
+            // PENDING 매핑 × TMS_SHPDI 신규행(SVBELN=NEW_SVBELN, SPOSNR=NEW_SPOSNR, STDLNR 공백) 조인.
+            //   → 승계 대상이 되는 (매핑, 실제행) 쌍을 몇 건 찾는지, 어떤 가선적으로 줄지 로그.
+            @SuppressWarnings("unchecked")
+            List<Object[]> diagRows = tmsEm.createNativeQuery(
+                "SELECT s.NEW_SVBELN, s.NEW_SPOSNR, s.STDLNR, " +
+                "       COUNT(i.SHPOKY) AS MATCH_CNT " +
+                "  FROM KNRAWMS.TMS_PS_DISPATCH_SPLIT s " +
+                "  LEFT JOIN KNRAWMS.TMS_SHPDI i " +
+                "    ON i.SVBELN = s.NEW_SVBELN " +
+                "   AND i.SPOSNR = s.NEW_SPOSNR " +
+                "   AND (i.STDLNR IS NULL OR TRIM(i.STDLNR) = '') " +
+                "   AND i.STATIT NOT IN ('FCO','FCN') " +
+                " WHERE s.STATUS = 'PENDING' " +
+                "   AND TRIM(COALESCE(s.STDLNR,'')) <> '' " +
+                " GROUP BY s.NEW_SVBELN, s.NEW_SPOSNR, s.STDLNR " +
+                " ORDER BY s.NEW_SVBELN")
+                .getResultList();
+            int pendingCnt = diagRows.size();
+            int matched = 0, unmatched = 0;
+            StringBuilder sb = new StringBuilder();
+            for (Object[] r : diagRows) {
+                String newSvbeln = str(r[0]);
+                String newSposnr = str(r[1]);
+                String stdlnr    = str(r[2]);
+                long   cnt       = r[3] == null ? 0L : ((Number) r[3]).longValue();
+                if (cnt > 0) matched++; else unmatched++;
+                if (sb.length() < 2000) {
+                    sb.append("{NEW_SVBELN=").append(newSvbeln)
+                      .append(",SPOSNR=").append(newSposnr)
+                      .append(",STDLNR=").append(stdlnr)
+                      .append(",WMS신규행=").append(cnt).append("} ");
+                }
+            }
+            log.info("[배차진단-지연승계] PENDING 매핑 {}건 中 WMS신규행 매칭 {}건 / 미도착 {}건 "
+                    + "(PR-1 진단전용, UPDATE 미실행). 상세: {}",
+                    pendingCnt, matched, unmatched, sb.toString().trim());
+        } catch (Exception dex) {
+            log.warn("[배차진단-지연승계] 진단 SELECT 실패(무시, 조회 흐름 유지): {}", dex.getMessage());
+        }
+
         // ── 동적 WHERE 절 구성 (소프트파싱용 '? IS NULL OR ...' 고정조건 제거) ──
         //   값이 존재하는 필터만 WHERE 에 추가하여 불필요한 조건 평가를 없애고
         //   실행계획이 실제 조건에 맞게 최적화되도록 한다.
