@@ -147,13 +147,45 @@ public class DashboardService {
     // ─────────────────────────────────────────────────────────
     public Map<String, Object> getEfficiency(String dateFrom, String dateTo, String productGroup) {
         String[] range = resolveRange(dateFrom, dateTo, 30);
-        // [제품군 필터] 별칭 없는 쿼리용("") 과 h 별칭 쿼리용("h.") 두 가지.
-        String pgf  = productGroupFilter(productGroup, "");
-        String pgfH = productGroupFilter(productGroup, "h.");
 
-        // 2-1. 차량 적재율 구간 분포
+        // [전면 재작성 — 배차확정(SAP선적) 탭 / getTransportStatus 와 '동일 기준'으로 통일]
+        //   과거엔 TMS_PS_DISPATCH_H(배차헤더)를 주테이블로 h.RQSHPD 로 필터했으나,
+        //   분할 신규행은 배차헤더와 연결이 끊겨(STDLNR 지연승계 전) 조인이 안 돼
+        //   적재율구간/권역별 집계가 0건('데이터 없음')으로 나왔다.
+        //   → 배차확정 탭(sapList)과 '완전히 동일한' 주테이블로 배차단위를 뽑고,
+        //     그 배차단위(SI.STDLNR)에 매칭되는 배차헤더(PH)의 적재/권역 정보를 LEFT JOIN 으로 붙인다.
+        //   공통 서브쿼리(base): STDLNR 1건당 1행
+        //     · 주테이블 : TMS_SHPDI SI JOIN TMS_SHPDH SH ON SI.SHPOKY=SH.SHPOKY
+        //     · 날짜기준 : SH.RQSHPD(출하헤더 납품요청일)
+        //     · 배차단위 : SI.STDLNR(가선적번호) — 채번된 것만(공백/NULL 제외)
+        //     · KG       : COALESCE(MAX(PH.TOTAL_KG), 출고수량×단중 합)  — 실제 적재중량
+        //     · LOAD_KG  : MAX(PH.LOAD_KG)                               — 차량 최대적재
+        //     · CARTYPE  : MAX(PH.CARTYPE)                               — 차량 톤수
+        //     · DPTNKY   : MAX(SH.DPTNKY)                                — 납품처(권역 조인용)
+        //   [제품군 필터] 출고라인 TMS_SHPDI.SKUG05 직접 조건(SI 별칭). ALL/미지정이면 "".
+        String skug05Eff = resolveSkug05(productGroup);
+        String pgfShpdi  = (skug05Eff == null) ? ""
+                         : " AND TRIM(COALESCE(SI.SKUG05,''))='" + skug05Eff + "' ";
+        String baseSub =
+            "    SELECT SI.STDLNR AS STDLNR,\n" +
+            "           MAX(SH.DPTNKY) AS DPTNKY,\n" +
+            "           CASE WHEN MAX(PH.CARTYPE) IS NULL OR TRIM(MAX(PH.CARTYPE)) = '' THEN '기타'\n" +
+            "                ELSE MAX(PH.CARTYPE) END AS CARTYPE,\n" +
+            "           COALESCE(MAX(PH.TOTAL_KG), ROUND(SUM(SI.QTSHPO * COALESCE(M.NETWGT,0)),1)) AS TOTAL_KG,\n" +
+            "           MAX(PH.LOAD_KG) AS LOAD_KG\n" +
+            "    FROM KNRAWMS.TMS_SHPDI SI\n" +
+            "    JOIN KNRAWMS.TMS_SHPDH SH ON SI.SHPOKY = SH.SHPOKY\n" +
+            "    LEFT JOIN KNRAWMS.SKUMA M ON M.SKUKEY = SI.SKUKEY\n" +
+            "    LEFT JOIN KNRAWMS.TMS_PS_DISPATCH_H PH ON PH.DISPATCH_NO = SI.STDLNR\n" +
+            "    WHERE SH.RQSHPD >= ? AND SH.RQSHPD <= ?\n" +
+            "      AND SI.STDLNR IS NOT NULL AND SI.STDLNR <> ' '" + pgfShpdi + "\n" +
+            "    GROUP BY SI.STDLNR\n";
+
+        // 2-1. 차량 적재율 구간 분포 (base 서브쿼리 바깥에서 밴드 집계)
         String loadRateSql =
-            "SELECT\n" +
+            "SELECT RATE_BAND, COUNT(*) AS CAR_CNT\n" +
+            "FROM (\n" +
+            "  SELECT\n" +
             "    CASE\n" +
             "        WHEN LOAD_KG IS NULL OR LOAD_KG = 0 THEN '데이터없음'\n" +
             "        WHEN TOTAL_KG / LOAD_KG < 0.2  THEN '0~20%'\n" +
@@ -162,77 +194,59 @@ public class DashboardService {
             "        WHEN TOTAL_KG / LOAD_KG < 0.8  THEN '60~80%'\n" +
             "        ELSE '80~100%'\n" +
             "    END AS RATE_BAND,\n" +
-            "    COUNT(*) AS CAR_CNT\n" +
-            "FROM KNRAWMS.TMS_PS_DISPATCH_H\n" +
-            "WHERE RQSHPD >= ? AND RQSHPD <= ?\n" +
-            "  AND NVL(STATUS, 'DRAFT') <> 'CANCELLED'" + pgf + "\n" +
-            "GROUP BY\n" +
             "    CASE\n" +
-            "        WHEN LOAD_KG IS NULL OR LOAD_KG = 0 THEN '데이터없음'\n" +
-            "        WHEN TOTAL_KG / LOAD_KG < 0.2  THEN '0~20%'\n" +
-            "        WHEN TOTAL_KG / LOAD_KG < 0.4  THEN '20~40%'\n" +
-            "        WHEN TOTAL_KG / LOAD_KG < 0.6  THEN '40~60%'\n" +
-            "        WHEN TOTAL_KG / LOAD_KG < 0.8  THEN '60~80%'\n" +
-            "        ELSE '80~100%'\n" +
-            "    END\n" +
-            "ORDER BY MIN(CASE\n" +
             "        WHEN LOAD_KG IS NULL OR LOAD_KG = 0 THEN 99\n" +
             "        WHEN TOTAL_KG / LOAD_KG < 0.2  THEN 1\n" +
             "        WHEN TOTAL_KG / LOAD_KG < 0.4  THEN 2\n" +
             "        WHEN TOTAL_KG / LOAD_KG < 0.6  THEN 3\n" +
             "        WHEN TOTAL_KG / LOAD_KG < 0.8  THEN 4\n" +
-            "        ELSE 5 END)";
+            "        ELSE 5\n" +
+            "    END AS BAND_ORD\n" +
+            "  FROM (\n" + baseSub + "  )\n" +
+            ") g\n" +
+            "GROUP BY RATE_BAND\n" +
+            "ORDER BY MIN(BAND_ORD)";
         List<Map<String, Object>> loadRateRows = jdbcTemplate.queryForList(loadRateSql, range[0], range[1]);
 
-        // 2-2. [권역별 물량] 사용자 확인: 납품처(BZPTN_DETAIL)에 등록된 권역(AREA_CD) 기준.
-        //   (기존엔 납품처코드 앞2자리라 'P2','10' 같은 코드조각이 권역으로 표시됨 → AREA_CD 조인)
-        //   배차헤더 DPTNKY(납품처코드) = BZPTN_DETAIL.PTNRKY 로 조인해 AREA_CD 취득.
+        // 2-2. [권역별 물량] 납품처(BZPTN_DETAIL)에 등록된 권역(AREA_CD) 기준.
+        //   base 의 DPTNKY(납품처코드) = BZPTN_DETAIL.PTNRKY 로 조인해 AREA_CD 취득.
         //   납품처당 여러 창고(WAREKY)로 복합키가 나뉠 수 있으므로, 서브쿼리로 PTNRKY별
         //   대표 AREA_CD(MIN) 1건만 뽑아 조인(중복 증식 방지). AREA_CD 미등록은 '미지정'.
         String regionSql =
-            "SELECT\n" +
-            "    NVL(ba.AREA_CD, '미지정') AS REGION,\n" +
-            "    COUNT(*) AS CAR_CNT,\n" +
-            "    ROUND(SUM(h.TOTAL_KG) / 1000, 2) AS TOTAL_TON\n" +
-            "FROM KNRAWMS.TMS_PS_DISPATCH_H h\n" +
+            "SELECT NVL(ba.AREA_CD, '미지정') AS REGION,\n" +
+            "       COUNT(*) AS CAR_CNT,\n" +
+            "       ROUND(SUM(b.TOTAL_KG) / 1000, 2) AS TOTAL_TON\n" +
+            "FROM (\n" + baseSub + ") b\n" +
             "LEFT JOIN (\n" +
             "    SELECT PTNRKY, MIN(AREA_CD) AS AREA_CD\n" +
             "    FROM KNRAWMS.BZPTN_DETAIL\n" +
             "    WHERE AREA_CD IS NOT NULL AND TRIM(AREA_CD) <> ''\n" +
             "    GROUP BY PTNRKY\n" +
-            ") ba ON ba.PTNRKY = h.DPTNKY\n" +
-            "WHERE h.RQSHPD >= ? AND h.RQSHPD <= ?\n" +
-            "  AND NVL(h.STATUS, 'DRAFT') <> 'CANCELLED'" + pgfH + "\n" +
+            ") ba ON ba.PTNRKY = b.DPTNKY\n" +
             "GROUP BY NVL(ba.AREA_CD, '미지정')\n" +
             "ORDER BY TOTAL_TON DESC\n" +
             "FETCH FIRST 10 ROWS ONLY";
         List<Map<String, Object>> regionRows = jdbcTemplate.queryForList(regionSql, range[0], range[1]);
 
-        // 2-3. 평균 적재효율 (전체/ROLL/BOARD)
+        // 2-3. 평균 적재효율 (전체 ROLLUP — 차량 톤수 CARTYPE 기준)
         String avgSql =
-            "SELECT\n" +
-            "    NVL(MATERIAL_TYPE, 'ALL') AS MAT_TYPE,\n" +
-            "    COUNT(*) AS CAR_CNT,\n" +
-            "    ROUND(AVG(CASE WHEN LOAD_KG > 0 THEN TOTAL_KG / LOAD_KG * 100 ELSE NULL END), 1) AS AVG_RATE,\n" +
-            "    ROUND(MAX(CASE WHEN LOAD_KG > 0 THEN TOTAL_KG / LOAD_KG * 100 ELSE NULL END), 1) AS MAX_RATE,\n" +
-            "    ROUND(MIN(CASE WHEN LOAD_KG > 0 THEN TOTAL_KG / LOAD_KG * 100 ELSE NULL END), 1) AS MIN_RATE\n" +
-            "FROM KNRAWMS.TMS_PS_DISPATCH_H\n" +
-            "WHERE RQSHPD >= ? AND RQSHPD <= ?\n" +
-            "  AND NVL(STATUS, 'DRAFT') <> 'CANCELLED'" + pgf + "\n" +
-            "GROUP BY ROLLUP(MATERIAL_TYPE)\n" +
+            "SELECT NVL(CARTYPE, 'ALL') AS MAT_TYPE,\n" +
+            "       COUNT(*) AS CAR_CNT,\n" +
+            "       ROUND(AVG(CASE WHEN LOAD_KG > 0 THEN TOTAL_KG / LOAD_KG * 100 ELSE NULL END), 1) AS AVG_RATE,\n" +
+            "       ROUND(MAX(CASE WHEN LOAD_KG > 0 THEN TOTAL_KG / LOAD_KG * 100 ELSE NULL END), 1) AS MAX_RATE,\n" +
+            "       ROUND(MIN(CASE WHEN LOAD_KG > 0 THEN TOTAL_KG / LOAD_KG * 100 ELSE NULL END), 1) AS MIN_RATE\n" +
+            "FROM (\n" + baseSub + ") b\n" +
+            "GROUP BY ROLLUP(CARTYPE)\n" +
             "ORDER BY AVG_RATE DESC NULLS LAST";
         List<Map<String, Object>> avgRows = jdbcTemplate.queryForList(avgSql, range[0], range[1]);
 
-        // 2-4. 차종별 평균 적재율
+        // 2-4. 차종별 평균 적재율 (CARTYPE 별)
         String cartypeSql =
-            "SELECT\n" +
-            "    CARTYPE,\n" +
-            "    COUNT(*) AS CAR_CNT,\n" +
-            "    ROUND(AVG(CASE WHEN LOAD_KG > 0 THEN TOTAL_KG / LOAD_KG * 100 ELSE NULL END), 1) AS AVG_RATE\n" +
-            "FROM KNRAWMS.TMS_PS_DISPATCH_H\n" +
-            "WHERE RQSHPD >= ? AND RQSHPD <= ?\n" +
-            "  AND NVL(STATUS, 'DRAFT') <> 'CANCELLED'\n" +
-            "  AND CARTYPE IS NOT NULL" + pgf + "\n" +
+            "SELECT CARTYPE,\n" +
+            "       COUNT(*) AS CAR_CNT,\n" +
+            "       ROUND(AVG(CASE WHEN LOAD_KG > 0 THEN TOTAL_KG / LOAD_KG * 100 ELSE NULL END), 1) AS AVG_RATE\n" +
+            "FROM (\n" + baseSub + ") b\n" +
+            "WHERE CARTYPE IS NOT NULL AND CARTYPE <> '기타'\n" +
             "GROUP BY CARTYPE\n" +
             "ORDER BY CAR_CNT DESC\n" +
             "FETCH FIRST 8 ROWS ONLY";
