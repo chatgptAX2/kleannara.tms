@@ -136,11 +136,18 @@ public class DashboardService {
             Long shpdiStkWithStdlnr = jdbcTemplate.queryForObject(
                 "SELECT COUNT(*) FROM KNRAWMS.TMS_SHPDI WHERE STKNUM IS NOT NULL AND TRIM(STKNUM) <> '' "
               + "AND STDLNR IS NOT NULL AND TRIM(STDLNR) <> ''", Long.class);
+            // [추가진단] STDLNR(배차저장/가선적번호) 채번 행 — 선적목록 '배차완료'는 STDLNR OR STKNUM 기준
+            Long shpdiStdlnrAll = jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM KNRAWMS.TMS_SHPDI WHERE STDLNR IS NOT NULL AND TRIM(STDLNR) <> ''",
+                Long.class);
+            Long shpdiAll = jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM KNRAWMS.TMS_SHPDI", Long.class);
             log.info("[대시보드진단] 범위={}~{} | DISPATCH_H 전체={}건, 취소제외={}건, CARTYPE有={}건 "
-                   + "| TMS_SHPDI STKNUM채번(전체)={}건, 그중 STDLNR有={}건 "
+                   + "| TMS_SHPDI 전체={}건, STDLNR채번={}건, STKNUM채번(전체)={}건, STKNUM+STDLNR={}건 "
                    + "| dailyRows={}건, typeRows={}건",
                    range[0], range[1], hAll, hNotCancel, cartypeFilled,
-                   shpdiStkAll, shpdiStkWithStdlnr, dailyRows.size(), typeRows.size());
+                   shpdiAll, shpdiStdlnrAll, shpdiStkAll, shpdiStkWithStdlnr,
+                   dailyRows.size(), typeRows.size());
             // dailyRows 완료 합계 샘플
             long sumConfirmed = 0, sumPending = 0;
             for (Map<String,Object> r : dailyRows) {
