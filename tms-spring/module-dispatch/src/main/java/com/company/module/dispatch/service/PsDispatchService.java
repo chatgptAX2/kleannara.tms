@@ -1690,6 +1690,32 @@ public class PsDispatchService {
                 .items(items)
                 .build());
         }
+        // ★[배차진단-선적목록] 배차목록(getList) 반환 차량 수 + 적용 필터 로그.
+        //   화면 '선적목록' 차량 수(예:54)가 저장 차량 수(예:59)와 다를 때,
+        //   어떤 조건으로 몇 대가 반환되는지 핀포인트하기 위한 진단.
+        log.info("[배차진단-선적목록] getList 반환 차량수={} (dateFrom={}, dateTo={}, status={}, dptnky={}, dispatchNo={}) — status 미지정 시 STATUS<>'TEMP' 자동적용",
+                result.size(), dateFrom, dateTo,
+                (status == null || status.isEmpty() ? "(미지정)" : status),
+                (dptnky == null || dptnky.isEmpty() ? "(없음)" : dptnky),
+                (dispatchNo == null || dispatchNo.isEmpty() ? "(없음)" : dispatchNo));
+        // ★[배차진단-선적목록] 같은 날짜범위의 STATUS별 차량 수 분포 — '빠진 N대'가 어느 STATUS인지 즉시 확인.
+        try {
+            if (dateFrom != null && !dateFrom.isEmpty() && dateTo != null && !dateTo.isEmpty()) {
+                @SuppressWarnings("unchecked")
+                List<Object[]> dist = tmsEm.createNativeQuery(
+                        "SELECT NVL(STATUS,'(NULL)') AS ST, COUNT(*) AS CNT " +
+                        "FROM KNRAWMS.TMS_PS_DISPATCH_H WHERE RQSHPD >= ? AND RQSHPD <= ? " +
+                        "GROUP BY NVL(STATUS,'(NULL)') ORDER BY ST")
+                    .setParameter(1, dateFrom).setParameter(2, dateTo)
+                    .getResultList();
+                StringBuilder sb = new StringBuilder();
+                for (Object[] d : dist) sb.append(str(d[0])).append("=").append(str(d[1])).append(" ");
+                log.info("[배차진단-선적목록] 날짜범위({}~{}) STATUS별 차량수 분포: {} (선적목록은 TEMP 제외 → DRAFT+CONFIRMED+기타 합계가 화면 수치)",
+                        dateFrom, dateTo, sb.toString().trim());
+            }
+        } catch (Exception e) {
+            log.warn("[배차진단-선적목록] STATUS 분포 조회 실패: {}", e.getMessage());
+        }
         return result;
     }
 
