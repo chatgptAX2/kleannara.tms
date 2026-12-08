@@ -118,6 +118,42 @@ public class DashboardService {
             "ORDER BY TOTAL_TON DESC";
         List<Map<String, Object>> typeRows = jdbcTemplate.queryForList(typeSql, range[0], range[1]);
 
+        // ── [대시보드진단] 운영 로그로 데이터 실체 직접 확인 (임시) ──────────────────
+        //   각 지표가 0/빈값으로 나오는 원인(데이터 없음 vs 쿼리/조인 문제)을 가린다.
+        try {
+            Long hAll = jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM KNRAWMS.TMS_PS_DISPATCH_H WHERE RQSHPD >= ? AND RQSHPD <= ?",
+                Long.class, range[0], range[1]);
+            Long hNotCancel = jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM KNRAWMS.TMS_PS_DISPATCH_H WHERE RQSHPD >= ? AND RQSHPD <= ? "
+              + "AND NVL(STATUS,'DRAFT') <> 'CANCELLED'", Long.class, range[0], range[1]);
+            Long cartypeFilled = jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM KNRAWMS.TMS_PS_DISPATCH_H WHERE RQSHPD >= ? AND RQSHPD <= ? "
+              + "AND CARTYPE IS NOT NULL AND TRIM(CARTYPE) <> ''", Long.class, range[0], range[1]);
+            Long shpdiStkAll = jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM KNRAWMS.TMS_SHPDI WHERE STKNUM IS NOT NULL AND TRIM(STKNUM) <> ''",
+                Long.class);
+            Long shpdiStkWithStdlnr = jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM KNRAWMS.TMS_SHPDI WHERE STKNUM IS NOT NULL AND TRIM(STKNUM) <> '' "
+              + "AND STDLNR IS NOT NULL AND TRIM(STDLNR) <> ''", Long.class);
+            log.info("[대시보드진단] 범위={}~{} | DISPATCH_H 전체={}건, 취소제외={}건, CARTYPE有={}건 "
+                   + "| TMS_SHPDI STKNUM채번(전체)={}건, 그중 STDLNR有={}건 "
+                   + "| dailyRows={}건, typeRows={}건",
+                   range[0], range[1], hAll, hNotCancel, cartypeFilled,
+                   shpdiStkAll, shpdiStkWithStdlnr, dailyRows.size(), typeRows.size());
+            // dailyRows 완료 합계 샘플
+            long sumConfirmed = 0, sumPending = 0;
+            for (Map<String,Object> r : dailyRows) {
+                sumConfirmed += toLong(r.get("CONFIRMED_CNT"));
+                sumPending   += toLong(r.get("PENDING_CNT"));
+            }
+            log.info("[대시보드진단] 일자별 집계합: 완료(STKNUM)={}건, 대기={}건 | typeRows 샘플={}",
+                   sumConfirmed, sumPending,
+                   typeRows.isEmpty() ? "(없음)" : typeRows.get(0).toString());
+        } catch (Exception dex) {
+            log.warn("[대시보드진단] 진단 쿼리 실패(무시): {}", dex.getMessage());
+        }
+
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("dateFrom",  range[0]);
         result.put("dateTo",    range[1]);
