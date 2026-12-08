@@ -2304,22 +2304,28 @@ public class SapRfcService {
                         long   splitQty = toLongOr0(p.get("SPLIT_QTY"));
                         String splitKey = dispatchNo + "|" + svbelnO + "|" + posnr;   // PK(멱등)
                         // MERGE: 같은 (가선적|신규문서|순번) 재요청 시 중복 INSERT 방지(멱등)
+                        // ★[버그수정] 바인드 파라미터 개수 일치 — SQL 의 '?' 는 총 11개
+                        //   (USING절 SPLIT_KEY 1개 + INSERT VALUES 10개). 과거엔 INSERT VALUES
+                        //   첫 자리(SPLIT_KEY)의 splitKey 를 빠뜨려 10개만 넘겨 ORA-17041
+                        //   ('누락된 IN/OUT 매개변수: 11')로 매핑 INSERT 가 전부 실패했다.
+                        //   → USING절(1) + INSERT SPLIT_KEY(2) 로 splitKey 를 '두 번' 바인딩한다.
                         int mMap = tmsJdbc.update(
                             "MERGE INTO KNRAWMS.TMS_PS_DISPATCH_SPLIT t " +
-                            " USING (SELECT ? AS SPLIT_KEY FROM DUAL) s " +
+                            " USING (SELECT ? AS SPLIT_KEY FROM DUAL) s " +   // #1 USING SPLIT_KEY
                             "   ON (t.SPLIT_KEY = s.SPLIT_KEY) " +
                             " WHEN NOT MATCHED THEN INSERT " +
                             "   (SPLIT_KEY, ORG_SHPOKY, ORG_SHPOIT, " +
                             "    ORG_SVBELN, ORG_SPOSNR, NEW_SVBELN, NEW_SPOSNR, STDLNR, " +
                             "    SKUKEY, SPLIT_QTY, STATUS, CREDAT, CREUSR) " +
-                            "   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'PENDING', " +
+                            "   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'PENDING', " +   // #2~#11
                             "           TO_CHAR(SYSDATE,'YYYYMMDD'), 'WEB')",
-                            splitKey,
-                            orgSvbeln, posnr,              // ORG_SHPOKY/ORG_SHPOIT (원본 문서/순번)
-                            orgSvbeln, posnr,              // ORG_SVBELN/ORG_SPOSNR (SAP 원본 문서/순번)
-                            svbelnO, posnr,                // NEW_SVBELN(=SVBELN_O)/NEW_SPOSNR — 지연승계 매칭키
-                            dispatchNo,                    // STDLNR (부여할 가선적번호)
-                            skukey, splitQty);
+                            splitKey,                      // #1  USING SPLIT_KEY
+                            splitKey,                      // #2  INSERT SPLIT_KEY (★추가: 누락됐던 값)
+                            orgSvbeln, posnr,              // #3,#4  ORG_SHPOKY/ORG_SHPOIT (원본 문서/순번)
+                            orgSvbeln, posnr,              // #5,#6  ORG_SVBELN/ORG_SPOSNR (SAP 원본 문서/순번)
+                            svbelnO, posnr,                // #7,#8  NEW_SVBELN(=SVBELN_O)/NEW_SPOSNR — 지연승계 매칭키
+                            dispatchNo,                    // #9  STDLNR (부여할 가선적번호)
+                            skukey, splitQty);             // #10,#11 SKUKEY/SPLIT_QTY
                         stdoutLog("[납품분할][매핑저장][TMS_PS_DISPATCH_SPLIT] KEY=" + splitKey
                                 + " NEW_SVBELN=" + svbelnO + ", NEW_SPOSNR=" + posnr
                                 + " → STDLNR(가선적)=" + dispatchNo + " STATUS=PENDING (" + mMap + "건 INSERT)");
