@@ -249,23 +249,33 @@ public class DashboardService {
         String prevTo    = pf.minusDays(1).format(FMT);
         String prevFrom  = pf.minusDays(spanDays).format(FMT);
         // [제품군 필터] PS/HL 지정 시 SKUG05 조인 EXISTS 조건. ALL/미지정이면 "".
-        String pgf = productGroupFilter(productGroup, "");
+        //   pgf  : 별칭 없는 쿼리용, pgfH : h 별칭(TMS_PS_DISPATCH_H h) 쿼리용(STKNUM 조인 집계).
+        String pgf  = productGroupFilter(productGroup, "");
+        String pgfH = productGroupFilter(productGroup, "h.");
 
-        // 선택기간 현황 (배차대기=DRAFT / 배차완료=CONFIRMED)
-        //  ※ 상태 컬럼은 STATUS(DRAFT/CONFIRMED). 삭제는 물리삭제이므로 COUNT/SUM 에서
-        //    자동 제외되어 배차 삭제 시 기간 총 물량/배차대기 건수가 즉시 감산된다.
-        //  ※ 적용 일자 기준 = RQSHPD(요청 출하일). '배차대기'는 RQSHPD 가 선택기간에 속하고
-        //    STATUS='DRAFT'(선적생성 전) 인 배차.
+        // 선택기간 현황 (배차대기 / 배차완료)
+        //  [A안 — 사용자 확정] 배차완료 집계 기준을 'SAP 선적생성(STKNUM 채번)'으로 통일한다.
+        //    과거엔 STATUS='CONFIRMED' 로 집계했으나, 배차저장은 항상 STATUS='DRAFT' 로만
+        //    INSERT 되고 STATUS 를 'CONFIRMED' 로 올리는 흐름이 거의 없어 KPI 배차완료가 상시 0
+        //    이었다. 또한 같은 대시보드의 '운송현황(일자별)' 완료는 이미 STKNUM 기준이라 두 지표가
+        //    서로 달랐다. → 운송현황 dailySql 과 '동일한' STKNUM 채번 기준으로 맞춰 일관성 확보.
+        //    · 배차완료(CONFIRMED) = 해당 배차(DISPATCH_NO)의 TMS_SHPDI 에 STKNUM 이 채번된 건
+        //    · 배차대기(PENDING)   = STKNUM 미채번(선적생성 전) 건
+        //  ※ 적용 일자 기준 = RQSHPD(요청 출하일). 삭제(CANCELLED)는 집계 제외.
         String todaySql =
             "SELECT\n" +
-            "    SUM(CASE WHEN STATUS = 'DRAFT'     THEN 1 ELSE 0 END) AS PENDING,\n" +
-            "    SUM(CASE WHEN STATUS = 'CONFIRMED' THEN 1 ELSE 0 END) AS CONFIRMED,\n" +
-            "    SUM(CASE WHEN STATUS = 'CANCELLED' THEN 1 ELSE 0 END) AS CANCELLED,\n" +
+            "    SUM(CASE WHEN sc.HAS_STKNUM = 1 THEN 0 ELSE 1 END) AS PENDING,\n" +
+            "    SUM(CASE WHEN sc.HAS_STKNUM = 1 THEN 1 ELSE 0 END) AS CONFIRMED,\n" +
+            "    0 AS CANCELLED,\n" +
             "    COUNT(*) AS TOTAL,\n" +
-            "    ROUND(SUM(TOTAL_KG)/1000, 2) AS TOTAL_TON\n" +
-            "FROM KNRAWMS.TMS_PS_DISPATCH_H\n" +
-            "WHERE RQSHPD >= ? AND RQSHPD <= ?\n" +
-            "  AND NVL(STATUS, 'DRAFT') <> 'CANCELLED'" + pgf;
+            "    ROUND(SUM(h.TOTAL_KG)/1000, 2) AS TOTAL_TON\n" +
+            "FROM KNRAWMS.TMS_PS_DISPATCH_H h\n" +
+            "LEFT JOIN (\n" +
+            "    SELECT STDLNR, MAX(CASE WHEN STKNUM IS NOT NULL AND TRIM(STKNUM) <> '' THEN 1 ELSE 0 END) AS HAS_STKNUM\n" +
+            "    FROM KNRAWMS.TMS_SHPDI GROUP BY STDLNR\n" +
+            ") sc ON sc.STDLNR = h.DISPATCH_NO\n" +
+            "WHERE h.RQSHPD >= ? AND h.RQSHPD <= ?\n" +
+            "  AND NVL(h.STATUS, 'DRAFT') <> 'CANCELLED'" + pgfH;
         Map<String, Object> todayRow = safeQueryForMap(todaySql, periodFrom, periodTo);
 
         // 직전 동일기간 건수 (증감 비교)
