@@ -14538,6 +14538,36 @@ async function psdRemoveItemFromVehicle(dispatch_no, uid) {
 }
 
 /* ═══════════════════════════════════════════════════
+   [요청] 전역 처리중 로딩바 — 자동배차/배차저장 등 장시간 작업 중
+   사용자가 '처리 중'임을 명확히 인지하도록 전역 오버레이(#gloading)를 띄운다.
+   ─ 기존 전역 로딩 인프라(#gloading + _evalLoading, .loading 감지)를 재사용.
+     장시간 비동기 작업은 .loading 요소가 없으므로, 전용 숨김 트리거 요소를
+     DOM 에 넣어(=오버레이 ON) 작업 종료 시 제거(=오버레이 OFF)한다.
+   ─ 반드시 try/finally 로 감싸 예외가 나도 오버레이가 사라지도록 한다.
+═══════════════════════════════════════════════════ */
+function psdShowBusy(msg){
+  try{
+    let el = document.getElementById('psd-busy-trigger');
+    if(!el){
+      el = document.createElement('div');
+      el.id = 'psd-busy-trigger';
+      el.className = 'loading';             // _evalLoading 가 감지 → #gloading 표시
+      el.style.cssText = 'position:fixed;left:-9999px;top:0;width:1px;height:1px;';
+      document.body.appendChild(el);
+    }
+    el.textContent = msg || '처리 중...';    // 오버레이 메시지로 복사됨
+    el.style.left = '0';                     // offsetParent 가 생겨 '보이는 loading' 으로 감지
+  }catch(_){}
+}
+function psdHideBusy(){
+  try{
+    const el = document.getElementById('psd-busy-trigger');
+    if(el) el.remove();                      // .loading 제거 → _evalLoading 가 오버레이 OFF
+    if(window._resetLoadingProgress) window._resetLoadingProgress();
+  }catch(_){}
+}
+
+/* ═══════════════════════════════════════════════════
    자동배차
    ─ PS제약조건관리에서 "배차 적용" 된 활성 목적식+프로파일을 읽어
      /api/dispatch-constraint/auto 로 실행한다.
@@ -14549,6 +14579,7 @@ async function psdAutoDispatch() {
 
   const statusEl = document.getElementById('psd-status-text');
   if (statusEl) statusEl.textContent = '⏳ 자동배차 실행 중...';
+  psdShowBusy('🚚 자동배차 실행 중입니다...');   // [요청] 처리중 로딩바 ON
 
   try {
     /* ① 활성 목적식 + 연결 프로파일 조회 */
@@ -14609,6 +14640,8 @@ async function psdAutoDispatch() {
   } catch(e) {
     if (statusEl) statusEl.textContent = '';
     showToast(`❌ 자동배차 실패: ${e.message}`);
+  } finally {
+    psdHideBusy();   // [요청] 처리중 로딩바 OFF (성공/실패/예외 모두)
   }
 }
 
@@ -15022,6 +15055,7 @@ async function psdShowAutoLoadImage(idx) {
 
 async function psdSaveAutoResult(vehicles) {
   document.getElementById('psd-auto-modal')?.remove();
+  psdShowBusy('💾 배차 저장 중입니다... (납품분할·SAP 반영 포함)');   // [요청] 처리중 로딩바 ON
   try {
     // [저장 전 수동 드래그 안전] _uid 는 클라이언트 전용 식별자 → 서버 전송 payload 에서 제외.
     //   (서버는 모르는 필드라 무시되지만, 계약을 깨끗하게 유지하기 위해 명시적으로 제거)
@@ -15060,6 +15094,8 @@ async function psdSaveAutoResult(vehicles) {
     await psdSearch();
   } catch(e) {
     showToast(`❌ 저장 실패: ${e.message}`);
+  } finally {
+    psdHideBusy();   // [요청] 처리중 로딩바 OFF (성공/실패/예외 모두)
   }
 }
 
