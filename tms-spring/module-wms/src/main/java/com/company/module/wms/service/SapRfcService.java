@@ -2232,6 +2232,30 @@ public class SapRfcService {
                     "   AND (SHPOKY IS NULL OR SHPOKY <> ?)",
                     orgSvbeln, posnr, svbelnO);
 
+                // ★[배차진단-SVBELN매핑] SAP 분할 후 SVBELN_O 재매핑 대상 추적.
+                //   원본 1품목(SPOSNR)이 N조각으로 분할됐는데 SAP 분할은 N-1건(전량이관 제외)이라,
+                //   여기 UPDATE 가 ORG_SHPOKY+SHPOIT(=SPOSNR) 뭉뚱그림 조건으로 여러 조각을 한꺼번에
+                //   잡아 '전량이관(WHOLE) 조각까지 SVBELN_O 로 덮어써 STDLNR 행이 유실'되는지 확인.
+                //   조회된 매칭 조각의 STDLNR 분포를 함께 찍어 어느 가선적이 영향받는지 핀포인트.
+                try {
+                    List<Map<String, Object>> diag = tmsJdbc.queryForList(
+                        "SELECT SHPOKY, SHPOIT, STDLNR FROM KNRAWMS.TMS_PS_DISPATCH_D " +
+                        " WHERE ORG_SHPOKY=? AND SHPOIT=? AND IS_SPLIT=1 " +
+                        "   AND (SHPOKY IS NULL OR SHPOKY <> ?)",
+                        orgSvbeln, posnr, svbelnO);
+                    StringBuilder sb = new StringBuilder();
+                    for (Map<String, Object> d : diag) {
+                        sb.append("{SHPOKY=").append(str(d.get("SHPOKY")))
+                          .append(",SHPOIT=").append(str(d.get("SHPOIT")))
+                          .append(",STDLNR=").append(str(d.get("STDLNR"))).append("} ");
+                    }
+                    stdoutLog("[배차진단-SVBELN매핑] ORG_SHPOKY=" + orgSvbeln + ", SPOSNR=" + posnr
+                            + ", SVBELN_O=" + svbelnO + " → 매칭대상 " + diag.size() + "건: " + sb.toString().trim()
+                            + " (SAP분할 N-1 vs 로컬 N조각 불일치 시 1건이 여러 SVBELN_O 로 덮어써질 수 있음)");
+                } catch (Exception dex) {
+                    stdoutLog("[배차진단-SVBELN매핑] 진단조회 실패 ORG_SHPOKY=" + orgSvbeln + ", SPOSNR=" + posnr + " → " + dex.getMessage());
+                }
+
                 // ── 2) TMS_PS_DISPATCH_D 의 분할행 납품문서번호를 SAP 채번(SVBELN_O)으로 갱신 ──
                 int n = tmsJdbc.update(
                     "UPDATE KNRAWMS.TMS_PS_DISPATCH_D " +
@@ -2242,7 +2266,8 @@ public class SapRfcService {
                 total += n;
                 if (n > 0) {
                     stdoutLog("[납품분할][TMS갱신] ORG_SHPOKY=" + orgSvbeln
-                            + ", SHPOIT=" + posnr + " → SHPOKY=" + svbelnO + " (" + n + "건)");
+                            + ", SHPOIT=" + posnr + " → SHPOKY=" + svbelnO + " (" + n + "건)"
+                            + (n > 1 ? " ★주의: 1 SVBELN_O 가 " + n + "개 조각을 덮어씀(전량이관 조각 유실 의심)" : ""));
                 }
 
                 // ── 3) ★[요청] TMS_SHPDI 납품문서번호/배차상태 반영 ────────────────────
