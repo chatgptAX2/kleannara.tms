@@ -74,47 +74,63 @@ public class DashboardService {
         String pgfH = productGroupFilter(productGroup, "h.");
 
         // 1-1. 일자별 배차대기/배차완료 차량대수
-        //  [배차완료 정의] 사용자 확인: (B) SAP 선적생성 완료 = STKNUM 채번 기준.
-        //    SAP 선적번호는 TMS_SHPDI.STKNUM 에 기록되므로, 해당 배차(DISPATCH_NO=STDLNR)의
-        //    TMS_SHPDI 에 STKNUM 이 채워졌는지로 '선적생성 완료' 를 판정한다.
-        //    (기존엔 STATUS='CONFIRMED' 로만 판정 → 선적생성해도 완료율 0% 였음)
-        //  · 배차완료(CONFIRMED_CNT) = STKNUM 채번된 배차
-        //  · 배차대기(PENDING_CNT)   = STKNUM 미채번 배차
-        //  · 삭제는 물리삭제 + STATUS<>'CANCELLED' 로 제외.
+        //  [전면 재작성 — 배차확정(SAP선적) 탭과 '동일 기준'으로 통일]
+        //    과거엔 TMS_PS_DISPATCH_H(배차헤더)를 주테이블로 h.RQSHPD(배차헤더 납품요청일)로
+        //    필터했는데, 실제 선적완료(STKNUM)는 TMS_SHPDI 에 있고 분할 신규행은 배차헤더와
+        //    연결이 끊겨(STDLNR 지연승계 전) 조인이 안 돼 완료가 0 으로 집계됐다.
+        //    → 배차확정 탭(sapList)과 '완전히 동일한' 기준으로 집계한다:
+        //      · 주테이블 : TMS_SHPDI SI JOIN TMS_SHPDH SH ON SI.SHPOKY=SH.SHPOKY
+        //      · 배차단위 : SI.STDLNR(가선적번호) — 채번된 것만(공백/NULL 제외)
+        //      · 날짜기준 : SH.RQSHPD(출하헤더 납품요청일)
+        //      · 배차완료 : 그 STDLNR 에 STKNUM(SAP선적번호) 이 하나라도 채번된 경우
+        //      · 배차대기 : STKNUM 미채번
+        //    즉 '배차 = STDLNR 채번' 단위로 세고, 그 중 STKNUM 채번된 것을 완료로 본다.
+        // [제품군 필터] 출고라인 TMS_SHPDI.SKUG05 직접 조건(SI 별칭). ALL/미지정이면 "".
+        String skug05Daily = resolveSkug05(productGroup);
+        String pgfShpdi = (skug05Daily == null) ? ""
+                        : " AND TRIM(COALESCE(SI.SKUG05,''))='" + skug05Daily + "' ";
         String dailySql =
-            "SELECT h.RQSHPD AS RQSHPD,\n" +
-            "       SUM(CASE WHEN sc.HAS_STKNUM = 1 THEN 0 ELSE 1 END) AS PENDING_CNT,\n" +
-            "       SUM(CASE WHEN sc.HAS_STKNUM = 1 THEN 1 ELSE 0 END) AS CONFIRMED_CNT,\n" +
+            "SELECT RQSHPD,\n" +
+            "       SUM(CASE WHEN HAS_STKNUM = 1 THEN 0 ELSE 1 END) AS PENDING_CNT,\n" +
+            "       SUM(CASE WHEN HAS_STKNUM = 1 THEN 1 ELSE 0 END) AS CONFIRMED_CNT,\n" +
             "       COUNT(*) AS TOTAL_CNT\n" +
-            "FROM KNRAWMS.TMS_PS_DISPATCH_H h\n" +
-            "LEFT JOIN (\n" +
-            "    SELECT STDLNR, MAX(CASE WHEN STKNUM IS NOT NULL AND TRIM(STKNUM) <> '' THEN 1 ELSE 0 END) AS HAS_STKNUM\n" +
-            "    FROM KNRAWMS.TMS_SHPDI WHERE STDLNR IS NOT NULL AND TRIM(STDLNR) <> '' GROUP BY STDLNR\n" +
-            ") sc ON sc.STDLNR = h.DISPATCH_NO\n" +
-            "WHERE h.RQSHPD >= ? AND h.RQSHPD <= ?\n" +
-            "  AND NVL(h.STATUS, 'DRAFT') <> 'CANCELLED'" + pgfH + "\n" +
-            "GROUP BY h.RQSHPD\n" +
-            "ORDER BY h.RQSHPD";
+            "FROM (\n" +
+            "    SELECT SI.STDLNR AS STDLNR,\n" +
+            "           MIN(SH.RQSHPD) AS RQSHPD,\n" +
+            "           MAX(CASE WHEN SI.STKNUM IS NOT NULL AND TRIM(SI.STKNUM) <> '' THEN 1 ELSE 0 END) AS HAS_STKNUM\n" +
+            "    FROM KNRAWMS.TMS_SHPDI SI\n" +
+            "    JOIN KNRAWMS.TMS_SHPDH SH ON SI.SHPOKY = SH.SHPOKY\n" +
+            "    WHERE SH.RQSHPD >= ? AND SH.RQSHPD <= ?\n" +
+            "      AND SI.STDLNR IS NOT NULL AND SI.STDLNR <> ' '" + pgfShpdi + "\n" +
+            "    GROUP BY SI.STDLNR\n" +
+            ") d\n" +
+            "GROUP BY RQSHPD\n" +
+            "ORDER BY RQSHPD";
         List<Map<String, Object>> dailyRows = jdbcTemplate.queryForList(dailySql, range[0], range[1]);
 
-        // 1-2. [출하유형별 차량/물량] 사용자 확정: '출하유형'은 '차량 톤수(CARTYPE)'를 의미한다.
-        //   [정정] 직전 변경에서 MATERIAL_TYPE(ROLL/BOARD/OTHER) 기준으로 바꿨으나, 사용자 확인 결과
-        //     이 차트의 '출하유형'은 차량 톤수(CARTYPE, 예 '11톤'/'15톤')를 뜻하므로 CARTYPE 기준으로
-        //     되돌린다. 프론트 도넛/바차트의 TYPE_LABEL 은 ROLL/BOARD/OTHER 만 매핑하지만, 매핑에
-        //     없는 값은 '값 그대로' 표시(라벨 폴백 `?? r.MAT_TYPE`)하므로 톤수가 그대로 노출된다.
+        // 1-2. [출하유형별 차량/물량] 사용자 확정: '출하유형'은 '차량 톤수(CARTYPE)'를 의미.
+        //   [동일 기준 재작성] 배차단위(SI.STDLNR)로 묶고, 차량톤수(CARTYPE)는 배차헤더
+        //     TMS_PS_DISPATCH_H(PH.DISPATCH_NO=SI.STDLNR)에서 가져온다(sapList 와 동일 조인).
+        //     총물량은 PH.TOTAL_KG 우선, 없으면 출고수량×단중(NETWGT) 합으로 산출.
         //   CARTYPE 미상(NULL/공백)만 '기타'.
         String typeSql =
-            "SELECT\n" +
-            "    CASE WHEN CARTYPE IS NULL OR TRIM(CARTYPE) = '' THEN '기타'\n" +
-            "         ELSE CARTYPE END AS MAT_TYPE,\n" +
-            "    COUNT(*) AS CAR_CNT,\n" +
-            "    ROUND(SUM(TOTAL_KG) / 1000, 2) AS TOTAL_TON\n" +
-            "FROM KNRAWMS.TMS_PS_DISPATCH_H\n" +
-            "WHERE RQSHPD >= ? AND RQSHPD <= ?\n" +
-            "  AND NVL(STATUS, 'DRAFT') <> 'CANCELLED'" + pgf + "\n" +
-            "GROUP BY\n" +
-            "    CASE WHEN CARTYPE IS NULL OR TRIM(CARTYPE) = '' THEN '기타'\n" +
-            "         ELSE CARTYPE END\n" +
+            "SELECT MAT_TYPE,\n" +
+            "       COUNT(*) AS CAR_CNT,\n" +
+            "       ROUND(SUM(KG) / 1000, 2) AS TOTAL_TON\n" +
+            "FROM (\n" +
+            "    SELECT SI.STDLNR AS STDLNR,\n" +
+            "           CASE WHEN MAX(PH.CARTYPE) IS NULL OR TRIM(MAX(PH.CARTYPE)) = '' THEN '기타'\n" +
+            "                ELSE MAX(PH.CARTYPE) END AS MAT_TYPE,\n" +
+            "           COALESCE(MAX(PH.TOTAL_KG), ROUND(SUM(SI.QTSHPO * COALESCE(M.NETWGT,0)),1)) AS KG\n" +
+            "    FROM KNRAWMS.TMS_SHPDI SI\n" +
+            "    JOIN KNRAWMS.TMS_SHPDH SH ON SI.SHPOKY = SH.SHPOKY\n" +
+            "    LEFT JOIN KNRAWMS.SKUMA M ON M.SKUKEY = SI.SKUKEY\n" +
+            "    LEFT JOIN KNRAWMS.TMS_PS_DISPATCH_H PH ON PH.DISPATCH_NO = SI.STDLNR\n" +
+            "    WHERE SH.RQSHPD >= ? AND SH.RQSHPD <= ?\n" +
+            "      AND SI.STDLNR IS NOT NULL AND SI.STDLNR <> ' '" + pgfShpdi + "\n" +
+            "    GROUP BY SI.STDLNR\n" +
+            ") t\n" +
+            "GROUP BY MAT_TYPE\n" +
             "ORDER BY TOTAL_TON DESC";
         List<Map<String, Object>> typeRows = jdbcTemplate.queryForList(typeSql, range[0], range[1]);
 
@@ -248,49 +264,69 @@ public class DashboardService {
         long spanDays = java.time.temporal.ChronoUnit.DAYS.between(pf, pt) + 1;  // 포함 일수
         String prevTo    = pf.minusDays(1).format(FMT);
         String prevFrom  = pf.minusDays(spanDays).format(FMT);
-        // [제품군 필터] PS/HL 지정 시 SKUG05 조인 EXISTS 조건. ALL/미지정이면 "".
-        //   pgf  : 별칭 없는 쿼리용, pgfH : h 별칭(TMS_PS_DISPATCH_H h) 쿼리용(STKNUM 조인 집계).
-        String pgf  = productGroupFilter(productGroup, "");
-        String pgfH = productGroupFilter(productGroup, "h.");
+        // [제품군 필터] 출고라인 TMS_SHPDI.SKUG05 직접 조건(SI 별칭). ALL/미지정이면 "".
+        //   [전면 재작성] KPI 도 배차확정(SAP선적) 탭과 '동일 기준'으로 통일:
+        //     배차단위=SI.STDLNR(채번된 것만), 날짜=SH.RQSHPD, 완료=STKNUM 채번.
+        String skug05Sum = resolveSkug05(productGroup);
+        String pgfShpdi = (skug05Sum == null) ? ""
+                        : " AND TRIM(COALESCE(SI.SKUG05,''))='" + skug05Sum + "' ";
 
-        // 선택기간 현황 (배차대기 / 배차완료)
-        //  [A안 — 사용자 확정] 배차완료 집계 기준을 'SAP 선적생성(STKNUM 채번)'으로 통일한다.
-        //    과거엔 STATUS='CONFIRMED' 로 집계했으나, 배차저장은 항상 STATUS='DRAFT' 로만
-        //    INSERT 되고 STATUS 를 'CONFIRMED' 로 올리는 흐름이 거의 없어 KPI 배차완료가 상시 0
-        //    이었다. 또한 같은 대시보드의 '운송현황(일자별)' 완료는 이미 STKNUM 기준이라 두 지표가
-        //    서로 달랐다. → 운송현황 dailySql 과 '동일한' STKNUM 채번 기준으로 맞춰 일관성 확보.
-        //    · 배차완료(CONFIRMED) = 해당 배차(DISPATCH_NO)의 TMS_SHPDI 에 STKNUM 이 채번된 건
-        //    · 배차대기(PENDING)   = STKNUM 미채번(선적생성 전) 건
-        //  ※ 적용 일자 기준 = RQSHPD(요청 출하일). 삭제(CANCELLED)는 집계 제외.
+        // 선택기간 현황 (배차대기 / 배차완료) — 배차확정 탭과 동일 기준
+        //  · 배차단위  = SI.STDLNR(가선적번호) 채번된 것만
+        //  · 배차완료  = 그 STDLNR 에 STKNUM(SAP선적번호) 채번됨
+        //  · 배차대기  = STKNUM 미채번
+        //  · 날짜      = SH.RQSHPD(출하헤더 납품요청일)
+        //  · 총물량    = 배차헤더 PH.TOTAL_KG 우선, 없으면 출고수량×단중 합
         String todaySql =
             "SELECT\n" +
-            "    SUM(CASE WHEN sc.HAS_STKNUM = 1 THEN 0 ELSE 1 END) AS PENDING,\n" +
-            "    SUM(CASE WHEN sc.HAS_STKNUM = 1 THEN 1 ELSE 0 END) AS CONFIRMED,\n" +
+            "    SUM(CASE WHEN HAS_STKNUM = 1 THEN 0 ELSE 1 END) AS PENDING,\n" +
+            "    SUM(CASE WHEN HAS_STKNUM = 1 THEN 1 ELSE 0 END) AS CONFIRMED,\n" +
             "    0 AS CANCELLED,\n" +
             "    COUNT(*) AS TOTAL,\n" +
-            "    ROUND(SUM(h.TOTAL_KG)/1000, 2) AS TOTAL_TON\n" +
-            "FROM KNRAWMS.TMS_PS_DISPATCH_H h\n" +
-            "LEFT JOIN (\n" +
-            "    SELECT STDLNR, MAX(CASE WHEN STKNUM IS NOT NULL AND TRIM(STKNUM) <> '' THEN 1 ELSE 0 END) AS HAS_STKNUM\n" +
-            "    FROM KNRAWMS.TMS_SHPDI WHERE STDLNR IS NOT NULL AND TRIM(STDLNR) <> '' GROUP BY STDLNR\n" +
-            ") sc ON sc.STDLNR = h.DISPATCH_NO\n" +
-            "WHERE h.RQSHPD >= ? AND h.RQSHPD <= ?\n" +
-            "  AND NVL(h.STATUS, 'DRAFT') <> 'CANCELLED'" + pgfH;
+            "    ROUND(SUM(KG)/1000, 2) AS TOTAL_TON\n" +
+            "FROM (\n" +
+            "    SELECT SI.STDLNR AS STDLNR,\n" +
+            "           MAX(CASE WHEN SI.STKNUM IS NOT NULL AND TRIM(SI.STKNUM) <> '' THEN 1 ELSE 0 END) AS HAS_STKNUM,\n" +
+            "           COALESCE(MAX(PH.TOTAL_KG), ROUND(SUM(SI.QTSHPO * COALESCE(M.NETWGT,0)),1)) AS KG\n" +
+            "    FROM KNRAWMS.TMS_SHPDI SI\n" +
+            "    JOIN KNRAWMS.TMS_SHPDH SH ON SI.SHPOKY = SH.SHPOKY\n" +
+            "    LEFT JOIN KNRAWMS.SKUMA M ON M.SKUKEY = SI.SKUKEY\n" +
+            "    LEFT JOIN KNRAWMS.TMS_PS_DISPATCH_H PH ON PH.DISPATCH_NO = SI.STDLNR\n" +
+            "    WHERE SH.RQSHPD >= ? AND SH.RQSHPD <= ?\n" +
+            "      AND SI.STDLNR IS NOT NULL AND SI.STDLNR <> ' '" + pgfShpdi + "\n" +
+            "    GROUP BY SI.STDLNR\n" +
+            ") s";
         Map<String, Object> todayRow = safeQueryForMap(todaySql, periodFrom, periodTo);
 
-        // 직전 동일기간 건수 (증감 비교)
-        String yestSql = "SELECT COUNT(*) AS TOTAL FROM KNRAWMS.TMS_PS_DISPATCH_H "
-                       + "WHERE RQSHPD >= ? AND RQSHPD <= ? AND NVL(STATUS, 'DRAFT') <> 'CANCELLED'" + pgf;
+        // 직전 동일기간 배차건수 (증감 비교) — 동일 기준(STDLNR 채번 단위)
+        String yestSql =
+            "SELECT COUNT(*) AS TOTAL FROM (\n" +
+            "    SELECT SI.STDLNR\n" +
+            "    FROM KNRAWMS.TMS_SHPDI SI JOIN KNRAWMS.TMS_SHPDH SH ON SI.SHPOKY = SH.SHPOKY\n" +
+            "    WHERE SH.RQSHPD >= ? AND SH.RQSHPD <= ?\n" +
+            "      AND SI.STDLNR IS NOT NULL AND SI.STDLNR <> ' '" + pgfShpdi + "\n" +
+            "    GROUP BY SI.STDLNR\n" +
+            ") s";
         Map<String, Object> yestRow = safeQueryForMap(yestSql, prevFrom, prevTo);
 
-        // 기간 합계 (총 차량/톤/평균적재율)
+        // 기간 합계 (총 차량/톤/평균적재율) — 동일 기준(STDLNR 채번 단위)
+        //   적재율 = PH.TOTAL_KG / PH.LOAD_KG (배차헤더에 저장된 값). PH 없으면 적재율 제외.
         String weekSql =
             "SELECT COUNT(*) AS TOTAL_CAR,\n" +
-            "       ROUND(SUM(TOTAL_KG)/1000, 2) AS TOTAL_TON,\n" +
-            "       ROUND(AVG(CASE WHEN LOAD_KG > 0 THEN TOTAL_KG/LOAD_KG*100 ELSE NULL END), 1) AS AVG_LOAD_RATE\n" +
-            "FROM KNRAWMS.TMS_PS_DISPATCH_H\n" +
-            "WHERE RQSHPD >= ? AND RQSHPD <= ?\n" +
-            "  AND NVL(STATUS, 'DRAFT') <> 'CANCELLED'" + pgf;
+            "       ROUND(SUM(KG)/1000, 2) AS TOTAL_TON,\n" +
+            "       ROUND(AVG(CASE WHEN LOAD_KG > 0 THEN KG/LOAD_KG*100 ELSE NULL END), 1) AS AVG_LOAD_RATE\n" +
+            "FROM (\n" +
+            "    SELECT SI.STDLNR AS STDLNR,\n" +
+            "           COALESCE(MAX(PH.TOTAL_KG), ROUND(SUM(SI.QTSHPO * COALESCE(M.NETWGT,0)),1)) AS KG,\n" +
+            "           MAX(PH.LOAD_KG) AS LOAD_KG\n" +
+            "    FROM KNRAWMS.TMS_SHPDI SI\n" +
+            "    JOIN KNRAWMS.TMS_SHPDH SH ON SI.SHPOKY = SH.SHPOKY\n" +
+            "    LEFT JOIN KNRAWMS.SKUMA M ON M.SKUKEY = SI.SKUKEY\n" +
+            "    LEFT JOIN KNRAWMS.TMS_PS_DISPATCH_H PH ON PH.DISPATCH_NO = SI.STDLNR\n" +
+            "    WHERE SH.RQSHPD >= ? AND SH.RQSHPD <= ?\n" +
+            "      AND SI.STDLNR IS NOT NULL AND SI.STDLNR <> ' '" + pgfShpdi + "\n" +
+            "    GROUP BY SI.STDLNR\n" +
+            ") s";
         Map<String, Object> weekRow = safeQueryForMap(weekSql, periodFrom, periodTo);
 
         long todayTotal = toLong(todayRow.get("TOTAL"));
@@ -318,18 +354,19 @@ public class DashboardService {
         long splitDlv = toLong(splitRow.get("SPLIT_DLV"));
         Double splitRatePct = totalDlv > 0 ? Math.round((double) splitDlv / totalDlv * 1000.0) / 10.0 : null;
 
-        // ── [D] 미출고 건수 — 배차저장됐으나 SAP 선적(STKNUM) 미채번 = '선적 대기' 배차 ──
-        //   [수정 — 사용자 확정] 과거엔 STATUS='CONFIRMED' 전제였으나, 배차저장은 항상
-        //     STATUS='DRAFT' 로만 INSERT 되고 CONFIRMED 로 올리는 흐름이 거의 없어 미출고가
-        //     상시 0 이었다(배차완료를 STKNUM 기준으로 통일한 것과도 기준이 어긋남).
-        //   → 'STKNUM 채번' 기준으로 통일: 배차(CANCELLED 제외) 중 해당 DISPATCH_NO 의
-        //     TMS_SHPDI 에 STKNUM 이 하나도 없는(=선적생성 안 된) 건을 미출고로 집계한다.
-        //     이로써 '배차완료(STKNUM 채번) + 미출고(STKNUM 미채번) = 전체 배차' 로 정합.
+        // ── [D] 미출고 건수 — 배차(STDLNR 채번)됐으나 SAP 선적(STKNUM) 미채번 = '선적 대기' ──
+        //   [동일 기준 재작성] 다른 지표와 같이 'SI.STDLNR 채번 단위 + SH.RQSHPD 날짜' 기준으로
+        //     통일. 그 STDLNR 에 STKNUM 이 하나도 없는(선적생성 전) 배차를 미출고로 집계.
+        //     → '배차완료(STKNUM 채번) + 미출고(STKNUM 미채번) = 전체 배차' 정합.
         String notShippedSql =
-            "SELECT COUNT(*) AS NOT_SHIPPED FROM KNRAWMS.TMS_PS_DISPATCH_H PH " +
-            "WHERE PH.RQSHPD>=? AND PH.RQSHPD<=? AND NVL(PH.STATUS,'DRAFT')<>'CANCELLED' " +
-            "  AND NOT EXISTS (SELECT 1 FROM KNRAWMS.TMS_SHPDI SI " +
-            "      WHERE SI.STDLNR=PH.DISPATCH_NO AND SI.STKNUM IS NOT NULL AND TRIM(SI.STKNUM)<>'')" + pgf;
+            "SELECT SUM(CASE WHEN HAS_STKNUM = 0 THEN 1 ELSE 0 END) AS NOT_SHIPPED FROM (\n" +
+            "    SELECT SI.STDLNR AS STDLNR,\n" +
+            "           MAX(CASE WHEN SI.STKNUM IS NOT NULL AND TRIM(SI.STKNUM) <> '' THEN 1 ELSE 0 END) AS HAS_STKNUM\n" +
+            "    FROM KNRAWMS.TMS_SHPDI SI JOIN KNRAWMS.TMS_SHPDH SH ON SI.SHPOKY = SH.SHPOKY\n" +
+            "    WHERE SH.RQSHPD >= ? AND SH.RQSHPD <= ?\n" +
+            "      AND SI.STDLNR IS NOT NULL AND SI.STDLNR <> ' '" + pgfShpdi + "\n" +
+            "    GROUP BY SI.STDLNR\n" +
+            ") s";
         Map<String, Object> nsRow = safeQueryForMap(notShippedSql, periodFrom, periodTo);
         long notShipped = toLong(nsRow.get("NOT_SHIPPED"));
 
