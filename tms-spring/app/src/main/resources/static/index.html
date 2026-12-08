@@ -33335,7 +33335,7 @@ async function _dbLoadAll() {
   const p = `dateFrom=${_dbState.dateFrom}&dateTo=${_dbState.dateTo}&productGroup=${pg}`;
   try {
     const [sumRes, trnRes, effRes] = await Promise.all([
-      fetch(`/api/dashboard/summary?productGroup=${pg}`).then(r=>r.json()),
+      fetch(`/api/dashboard/summary?${p}`).then(r=>r.json()),
       fetch(`/api/dashboard/transport?${p}`).then(r=>r.json()),
       fetch(`/api/dashboard/efficiency?${p}`).then(r=>r.json()),
     ]);
@@ -33384,28 +33384,28 @@ function _dbRenderKPI(d) {
   row.innerHTML = `
     <div class="db-kpi">
       <div class="db-kpi-icon" style="background:rgba(14,165,233,.12);font-size:18px">🚛</div>
-      <div class="db-kpi-label">오늘 배차대기</div>
+      <div class="db-kpi-label">조회기간 배차대기</div>
       <div class="db-kpi-value" style="color:#0ea5e9">${fmtNum(d.todayPending ?? 0)}</div>
       <div class="db-kpi-sub">총 <b>${fmtNum(d.todayTotal ?? 0)}</b>건 중</div>
     </div>
     <div class="db-kpi">
       <div class="db-kpi-icon" style="background:rgba(16,185,129,.12);font-size:18px">✅</div>
-      <div class="db-kpi-label">오늘 배차완료</div>
+      <div class="db-kpi-label">조회기간 배차완료</div>
       <div class="db-kpi-value" style="color:#10b981">${fmtNum(d.todayConfirmed ?? 0)}</div>
       <div class="db-kpi-sub">
         <span class="db-kpi-badge ${growthCls}">${growthTxt}</span>
-        <span>전일 대비</span>
+        <span>직전 동일기간 대비</span>
       </div>
     </div>
     <div class="db-kpi">
       <div class="db-kpi-icon" style="background:rgba(99,102,241,.12);font-size:18px">📦</div>
-      <div class="db-kpi-label">오늘 총 물량</div>
+      <div class="db-kpi-label">조회기간 총 물량</div>
       <div class="db-kpi-value" style="color:#6366f1">${fmtNum(d.todayTon ?? 0)}<span style="font-size:12px;font-weight:500"> 톤</span></div>
       <div class="db-kpi-sub">출하 적재 중량</div>
     </div>
     <div class="db-kpi">
       <div class="db-kpi-icon" style="background:rgba(245,158,11,.12);font-size:18px">📅</div>
-      <div class="db-kpi-label">이번주 총 차량</div>
+      <div class="db-kpi-label">조회기간 총 차량</div>
       <div class="db-kpi-value" style="color:#f59e0b">${fmtNum(d.weekTotalCar ?? 0)}<span style="font-size:12px;font-weight:500"> 대</span></div>
       <div class="db-kpi-sub">${fmtNum(d.weekTotalTon ?? 0)} 톤 운송</div>
     </div>

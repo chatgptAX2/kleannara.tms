@@ -97,22 +97,24 @@ public class DashboardService {
             "ORDER BY h.RQSHPD";
         List<Map<String, Object>> dailyRows = jdbcTemplate.queryForList(dailySql, range[0], range[1]);
 
-        // 1-2. [출하유형별 총물량] 사용자 확인: '차량 톤수(CARTYPE)' 별 총 물량(톤) 집계.
-        //   (기존엔 MATERIAL_TYPE 기준이라 미저장 시 전부 '기타' 로만 표시됨 → CARTYPE 기준 변경)
-        //   MAT_TYPE 키에 CARTYPE 값(예: '11톤','15톤')을 담아 반환 → 프론트가 톤수 라벨로 표시.
-        //   CARTYPE 미상(NULL/공백)만 '기타'.
+        // 1-2. [출하유형별 차량/물량] 배차저장 시 기록되는 MATERIAL_TYPE(ROLL/BOARD/OTHER) 기준 집계.
+        //   [수정 — 요청 2] 과거엔 CARTYPE(차량 톤수) 기준으로 MAT_TYPE 을 반환했는데, 프론트
+        //     출하유형 도넛/바차트는 {ROLL:'롤(원지)', BOARD:'판지', OTHER:'기타'} 라벨을 기대하므로
+        //     CARTYPE(예 '11톤')을 넘기면 매핑이 어긋나 라벨/비율이 제대로 표시되지 않았다.
+        //     → 배차저장이 실제로 채우는 TMS_PS_DISPATCH_H.MATERIAL_TYPE 로 집계해 라벨과 일치시킨다.
+        //   MATERIAL_TYPE 미상(NULL/공백)은 'OTHER'(기타)로 합산.
         String typeSql =
             "SELECT\n" +
-            "    CASE WHEN CARTYPE IS NULL OR TRIM(CARTYPE) = '' THEN '기타'\n" +
-            "         ELSE CARTYPE END AS MAT_TYPE,\n" +
+            "    CASE WHEN MATERIAL_TYPE IS NULL OR TRIM(MATERIAL_TYPE) = '' THEN 'OTHER'\n" +
+            "         ELSE MATERIAL_TYPE END AS MAT_TYPE,\n" +
             "    COUNT(*) AS CAR_CNT,\n" +
             "    ROUND(SUM(TOTAL_KG) / 1000, 2) AS TOTAL_TON\n" +
             "FROM KNRAWMS.TMS_PS_DISPATCH_H\n" +
             "WHERE RQSHPD >= ? AND RQSHPD <= ?\n" +
             "  AND NVL(STATUS, 'DRAFT') <> 'CANCELLED'" + pgf + "\n" +
             "GROUP BY\n" +
-            "    CASE WHEN CARTYPE IS NULL OR TRIM(CARTYPE) = '' THEN '기타'\n" +
-            "         ELSE CARTYPE END\n" +
+            "    CASE WHEN MATERIAL_TYPE IS NULL OR TRIM(MATERIAL_TYPE) = '' THEN 'OTHER'\n" +
+            "         ELSE MATERIAL_TYPE END\n" +
             "ORDER BY TOTAL_TON DESC";
         List<Map<String, Object>> typeRows = jdbcTemplate.queryForList(typeSql, range[0], range[1]);
 
@@ -233,17 +235,27 @@ public class DashboardService {
     // ─────────────────────────────────────────────────────────
     // 3. 대시보드 KPI 요약
     // ─────────────────────────────────────────────────────────
-    public Map<String, Object> getSummary(String productGroup) {
-        String today     = LocalDate.now().format(FMT);
-        String yesterday = LocalDate.now().minusDays(1).format(FMT);
-        String weekStart = LocalDate.now().minusDays(6).format(FMT);
+    public Map<String, Object> getSummary(String dateFrom, String dateTo, String productGroup) {
+        // [수정] 조회기간(dateFrom~dateTo) 기준 집계. 미지정 시 최근 7일(운송현황과 동일).
+        //   과거엔 서버 '오늘(LocalDate.now)' RQSHPD 만 봐서, 조회기간을 과거로 바꾸면
+        //   상단 KPI 가 항상 0 이었다(= 요청 1 증상). 이제 선택기간 전체를 집계한다.
+        String[] range   = resolveRange(dateFrom, dateTo, 7);
+        String periodFrom = range[0];
+        String periodTo   = range[1];
+        // [증감 비교용] 직전 '동일 길이' 기간(선택기간 바로 앞 구간).
+        LocalDate pf = LocalDate.parse(periodFrom, FMT);
+        LocalDate pt = LocalDate.parse(periodTo,   FMT);
+        long spanDays = java.time.temporal.ChronoUnit.DAYS.between(pf, pt) + 1;  // 포함 일수
+        String prevTo    = pf.minusDays(1).format(FMT);
+        String prevFrom  = pf.minusDays(spanDays).format(FMT);
         // [제품군 필터] PS/HL 지정 시 SKUG05 조인 EXISTS 조건. ALL/미지정이면 "".
         String pgf = productGroupFilter(productGroup, "");
 
-        // 오늘 현황
-        //  ※ 상태 컬럼은 STATUS(DRAFT/CONFIRMED). 배차대기=DRAFT, 배차완료=CONFIRMED.
-        //    삭제는 물리삭제이므로 COUNT/SUM 에서 자동 제외되어
-        //    배차 삭제 시 오늘 총 물량/배차대기 건수가 즉시 감산된다.
+        // 선택기간 현황 (배차대기=DRAFT / 배차완료=CONFIRMED)
+        //  ※ 상태 컬럼은 STATUS(DRAFT/CONFIRMED). 삭제는 물리삭제이므로 COUNT/SUM 에서
+        //    자동 제외되어 배차 삭제 시 기간 총 물량/배차대기 건수가 즉시 감산된다.
+        //  ※ 적용 일자 기준 = RQSHPD(요청 출하일). '배차대기'는 RQSHPD 가 선택기간에 속하고
+        //    STATUS='DRAFT'(선적생성 전) 인 배차.
         String todaySql =
             "SELECT\n" +
             "    SUM(CASE WHEN STATUS = 'DRAFT'     THEN 1 ELSE 0 END) AS PENDING,\n" +
@@ -252,16 +264,16 @@ public class DashboardService {
             "    COUNT(*) AS TOTAL,\n" +
             "    ROUND(SUM(TOTAL_KG)/1000, 2) AS TOTAL_TON\n" +
             "FROM KNRAWMS.TMS_PS_DISPATCH_H\n" +
-            "WHERE RQSHPD = ?\n" +
+            "WHERE RQSHPD >= ? AND RQSHPD <= ?\n" +
             "  AND NVL(STATUS, 'DRAFT') <> 'CANCELLED'" + pgf;
-        Map<String, Object> todayRow = safeQueryForMap(todaySql, today);
+        Map<String, Object> todayRow = safeQueryForMap(todaySql, periodFrom, periodTo);
 
-        // 전일 건수 (증감 비교)
+        // 직전 동일기간 건수 (증감 비교)
         String yestSql = "SELECT COUNT(*) AS TOTAL FROM KNRAWMS.TMS_PS_DISPATCH_H "
-                       + "WHERE RQSHPD = ? AND NVL(STATUS, 'DRAFT') <> 'CANCELLED'" + pgf;
-        Map<String, Object> yestRow = safeQueryForMap(yestSql, yesterday);
+                       + "WHERE RQSHPD >= ? AND RQSHPD <= ? AND NVL(STATUS, 'DRAFT') <> 'CANCELLED'" + pgf;
+        Map<String, Object> yestRow = safeQueryForMap(yestSql, prevFrom, prevTo);
 
-        // 이번주 합계
+        // 기간 합계 (총 차량/톤/평균적재율)
         String weekSql =
             "SELECT COUNT(*) AS TOTAL_CAR,\n" +
             "       ROUND(SUM(TOTAL_KG)/1000, 2) AS TOTAL_TON,\n" +
@@ -269,7 +281,7 @@ public class DashboardService {
             "FROM KNRAWMS.TMS_PS_DISPATCH_H\n" +
             "WHERE RQSHPD >= ? AND RQSHPD <= ?\n" +
             "  AND NVL(STATUS, 'DRAFT') <> 'CANCELLED'" + pgf;
-        Map<String, Object> weekRow = safeQueryForMap(weekSql, weekStart, today);
+        Map<String, Object> weekRow = safeQueryForMap(weekSql, periodFrom, periodTo);
 
         long todayTotal = toLong(todayRow.get("TOTAL"));
         long yestTotal  = toLong(yestRow.get("TOTAL"));
@@ -291,7 +303,7 @@ public class DashboardService {
             "    AND SH.RQSHPD>=? AND SH.RQSHPD<=? " +
             "    AND SI.SVBELN IS NOT NULL AND TRIM(SI.SVBELN)<>'' " + pgfShpdiCond +
             "  GROUP BY SI.SVBELN )";
-        Map<String, Object> splitRow = safeQueryForMap(splitSql, weekStart, today);
+        Map<String, Object> splitRow = safeQueryForMap(splitSql, periodFrom, periodTo);
         long totalDlv = toLong(splitRow.get("TOTAL_DLV"));
         long splitDlv = toLong(splitRow.get("SPLIT_DLV"));
         Double splitRatePct = totalDlv > 0 ? Math.round((double) splitDlv / totalDlv * 1000.0) / 10.0 : null;
@@ -303,11 +315,13 @@ public class DashboardService {
             "WHERE PH.RQSHPD>=? AND PH.RQSHPD<=? AND NVL(PH.STATUS,'DRAFT')='CONFIRMED' " +
             "  AND NOT EXISTS (SELECT 1 FROM KNRAWMS.TMS_SHPDI SI " +
             "      WHERE SI.STDLNR=PH.DISPATCH_NO AND SI.STKNUM IS NOT NULL AND TRIM(SI.STKNUM)<>'')" + pgf;
-        Map<String, Object> nsRow = safeQueryForMap(notShippedSql, weekStart, today);
+        Map<String, Object> nsRow = safeQueryForMap(notShippedSql, periodFrom, periodTo);
         long notShipped = toLong(nsRow.get("NOT_SHIPPED"));
 
         Map<String, Object> result = new LinkedHashMap<>();
-        result.put("today",       today);
+        result.put("today",       periodTo);
+        result.put("periodFrom",  periodFrom);   // [수정] 집계 기준 조회기간(시작)
+        result.put("periodTo",    periodTo);     // [수정] 집계 기준 조회기간(끝)
         result.put("todayPending",   toLong(todayRow.get("PENDING")));
         result.put("todayConfirmed", toLong(todayRow.get("CONFIRMED")));
         result.put("todayCancelled", toLong(todayRow.get("CANCELLED")));
