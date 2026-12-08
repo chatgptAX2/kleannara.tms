@@ -2285,6 +2285,49 @@ public class SapRfcService {
                             + ", ORG_SHPOIT=" + posnr + " SVBELN " + orgSvbeln + "→" + svbelnO + " (" + nPd + "건)"
                             + " ※TMS_SHPDI(STDLNR/STATIT) 미변경 — 배차상태/노출 유지");
                 }
+
+                // ── 3) [PR-1 매핑 저장] 분할 요청↔SAP 응답 매핑을 TMS_PS_DISPATCH_SPLIT 에 영속 기록 ──
+                //   [목적] WMS 가 SAP 신규 분할문서(SVBELN_O)를 TMS_SHPDI 에 '비동기'로 INSERT 하므로
+                //     (사용자 확인), 이 메서드 실행 시점엔 신규행이 아직 DB 에 없다. 따라서 여기서
+                //     STDLNR 을 직접 부여할 수 없다(과거 PR#685 가 이걸 시도해 '대상 0건'으로 실패+
+                //     FCN 비노출 부작용으로 배차 소실). → 대신 '매핑만' 저장해 두고, 나중에 WMS 가
+                //     신규행을 넣은 뒤 searchDocs(납품문서목록 조회) 시점에 이 매핑으로 STDLNR 을
+                //     '지연 승계'한다.
+                //   [키 설계 — 사용자 확정] WMS 가 채번하는 SHPOKY/SHPOIT 는 값이 바뀌므로 매칭키로
+                //     못 쓴다. SAP 가 채번한 NEW_SVBELN(=SVBELN_O) + NEW_SPOSNR(=원본 SPOSNR) 을
+                //     매칭키로 저장한다(WMS 신규행의 SVBELN/SPOSNR 과 일치).
+                //   [PR-1 범위] 저장(INSERT)만 한다. 지연 승계 UPDATE 는 PR-2 에서(먼저 진단로그로 검증).
+                //   ※ dispatchNo(가선적번호)가 없으면 승계할 가선적을 알 수 없어 매핑 저장도 skip.
+                if (!dispatchNo.isBlank()) {
+                    try {
+                        String skukey   = str(p.get("SKUKEY"));
+                        long   splitQty = toLongOr0(p.get("SPLIT_QTY"));
+                        String splitKey = dispatchNo + "|" + svbelnO + "|" + posnr;   // PK(멱등)
+                        // MERGE: 같은 (가선적|신규문서|순번) 재요청 시 중복 INSERT 방지(멱등)
+                        int mMap = tmsJdbc.update(
+                            "MERGE INTO KNRAWMS.TMS_PS_DISPATCH_SPLIT t " +
+                            " USING (SELECT ? AS SPLIT_KEY FROM DUAL) s " +
+                            "   ON (t.SPLIT_KEY = s.SPLIT_KEY) " +
+                            " WHEN NOT MATCHED THEN INSERT " +
+                            "   (SPLIT_KEY, ORG_SHPOKY, ORG_SHPOIT, " +
+                            "    ORG_SVBELN, ORG_SPOSNR, NEW_SVBELN, NEW_SPOSNR, STDLNR, " +
+                            "    SKUKEY, SPLIT_QTY, STATUS, CREDAT, CREUSR) " +
+                            "   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'PENDING', " +
+                            "           TO_CHAR(SYSDATE,'YYYYMMDD'), 'WEB')",
+                            splitKey,
+                            orgSvbeln, posnr,              // ORG_SHPOKY/ORG_SHPOIT (원본 문서/순번)
+                            orgSvbeln, posnr,              // ORG_SVBELN/ORG_SPOSNR (SAP 원본 문서/순번)
+                            svbelnO, posnr,                // NEW_SVBELN(=SVBELN_O)/NEW_SPOSNR — 지연승계 매칭키
+                            dispatchNo,                    // STDLNR (부여할 가선적번호)
+                            skukey, splitQty);
+                        stdoutLog("[납품분할][매핑저장][TMS_PS_DISPATCH_SPLIT] KEY=" + splitKey
+                                + " NEW_SVBELN=" + svbelnO + ", NEW_SPOSNR=" + posnr
+                                + " → STDLNR(가선적)=" + dispatchNo + " STATUS=PENDING (" + mMap + "건 INSERT)");
+                    } catch (Exception mex) {
+                        stdoutLog("[납품분할][매핑저장-오류] SVBELN_O=" + svbelnO + ", SPOSNR=" + posnr
+                                + ", STDLNR=" + dispatchNo + " → " + mex.getMessage());
+                    }
+                }
             } catch (Exception ex) {
                 // 갱신 실패는 흐름을 막지 않되 로그 남김
                 stdoutLog("[납품분할][TMS갱신-오류] ORG_SVBELN=" + orgSvbeln
