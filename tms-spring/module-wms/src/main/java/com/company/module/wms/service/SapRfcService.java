@@ -1835,38 +1835,37 @@ public class SapRfcService {
             return out;
         }
 
-        // 원본 납품문서(SVBELN) 단위 그룹핑 — 그룹당 WMS I/F 1회.
-        //   ORG_SHPOKY(원본 SVBELN) 가 있으면 그것으로, 없으면 SVBELN 으로 묶는다.
-        java.util.LinkedHashMap<String, List<Map<String, Object>>> byDoc = new java.util.LinkedHashMap<>();
-        for (Map<String, Object> p : allSplits) {
-            if (p == null) continue;
-            String grpKey = firstNonEmpty(str(p.get("ORG_SHPOKY")), str(p.get("SVBELN")));
-            if (grpKey == null || grpKey.isBlank()) continue;
-            byDoc.computeIfAbsent(grpKey.strip(), k -> new ArrayList<>()).add(p);
+        // ★★[요구사항 — WMS I/F 전체 1회 호출] 2026-12-08
+        //   WMS(TMS_IFC3012)는 '납품분할이 모두 끝났다'는 신호만 받으면 되는 구조이므로,
+        //   납품문서(SVBELN) 단위로 나눠 호출하지 않고 '반복문이 모두 끝난 뒤 BODY 파라미터 없이
+        //   단 1회만' 호출한다. (과거엔 SVBELN 그룹당 1회 = 예:18회 호출되어 요구와 불일치했음)
+        //   → SVBELN 별 그룹핑/루프 제거. 분할 대상이 1건 이상이면 파라미터 없는 호출 1회로 종료.
+        String env = detectEnv();
+        int svbelnCnt = 0;   // 참고용: 분할에 관여한 고유 납품문서 수(로그 표기용, 호출수와 무관)
+        {
+            java.util.HashSet<String> uniq = new java.util.HashSet<>();
+            for (Map<String, Object> p : allSplits) {
+                if (p == null) continue;
+                String grpKey = firstNonEmpty(str(p.get("ORG_SHPOKY")), str(p.get("SVBELN")));
+                if (grpKey != null && !grpKey.isBlank()) uniq.add(grpKey.strip());
+            }
+            svbelnCnt = uniq.size();
         }
 
-        String env = detectEnv();
+        Map<String, Object> wms = callWmsIfc301Once(env);   // ★ BODY 파라미터 없이 1회만 호출
+        boolean ok = Boolean.TRUE.equals(wms.get("ok"));
+
         List<Map<String, Object>> groups = new ArrayList<>();
-        boolean allOk = true;
-        int called = 0;
-        for (Map.Entry<String, List<Map<String, Object>>> e : byDoc.entrySet()) {
-            String svbeln = e.getKey();
-            List<Map<String, Object>> params = e.getValue();
-            Map<String, Object> wms = callWmsIfc301Split(svbeln, params, env);
-            called++;
-            boolean ok = Boolean.TRUE.equals(wms.get("ok"));
-            allOk = allOk && ok;
-            Map<String, Object> g = new LinkedHashMap<>();
-            g.put("svbeln", svbeln);
-            g.put("ok", ok);
-            g.put("wms", wms);
-            groups.add(g);
-        }
-        out.put("ok", allOk);
-        out.put("called", called);
+        Map<String, Object> g = new LinkedHashMap<>();
+        g.put("ok", ok);
+        g.put("wms", wms);
+        groups.add(g);
+
+        out.put("ok", ok);
+        out.put("called", 1);           // 항상 1회
         out.put("groups", groups);
-        stdoutLog("WMS I/F flush 완료 — 납품문서 " + called + "건에 대해 TMS_IFC3012 를 각 1회 호출(총 "
-                + called + "회), 전체성공=" + allOk);
+        stdoutLog("WMS I/F flush 완료 — 분할 관여 납품문서 " + svbelnCnt + "건(총 분할행 " + allSplits.size()
+                + "건)에 대해 TMS_IFC3012 를 '파라미터 없이 1회' 호출, 성공=" + ok);
         return out;
     }
 
@@ -2453,6 +2452,76 @@ public class SapRfcService {
      *   URL   : WMS_SPLIT_IFC_URL (http://10.2.14.190:8182/common/tmsApi/json/TMS_IFC3012.data)
      *   ※ 선적생성/삭제(WMS_IFC301)와 다른 인터페이스이므로 전용 URL 사용.
      */
+    /**
+     * ★[요구사항 2026-12-08] WMS 공통처리 API(TMS_IFC3012)를 <b>BODY 파라미터 없이 단 1회</b> 호출.
+     *
+     * <p>납품분할(여러 SVBELN)이 모두 끝난 뒤, WMS 에 '분할 완료' 신호만 1회 전달하면 되는
+     * 요구에 맞춰, SVBELN/SPLITS 등 파라미터를 싣지 않고 빈 JSON({})을 POST 한다.
+     * (flushWmsIfcSplit 가 반복문 종료 후 1회만 호출)</p>
+     */
+    private Map<String, Object> callWmsIfc301Once(String env) {
+        String url = WMS_SPLIT_IFC_URL;
+        String payload = "{}";   // ★ BODY 파라미터 없이(빈 JSON) 1회 호출
+
+        StringBuilder reqLog = new StringBuilder();
+        reqLog.append(System.lineSeparator());
+        reqLog.append("┌──────────────── WMS API 요청 (TMS_IFC3012 / 납품분할 — 전체 1회) ────────────────").append(System.lineSeparator());
+        reqLog.append("│ ENV     : ").append(env).append(System.lineSeparator());
+        reqLog.append("│ METHOD  : POST").append(System.lineSeparator());
+        reqLog.append("│ URL     : ").append(url).append(System.lineSeparator());
+        reqLog.append("│ [BODY]  : (파라미터 없음 / 빈 JSON {})").append(System.lineSeparator());
+        reqLog.append("└────────────────────────────────────────────────────────────");
+        stdoutLog(reqLog.toString());
+        try {
+            HttpRequest req = HttpRequest.newBuilder()
+                .uri(URI.create(url))
+                .timeout(WMS_API_READ_TIMEOUT)
+                .header("Content-Type", "application/json")
+                .header("Accept", "application/json")
+                .method("POST", HttpRequest.BodyPublishers.ofString(payload, StandardCharsets.UTF_8))
+                .build();
+            HttpResponse<String> resp = HTTP.send(req, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+            int sc = resp.statusCode();
+            String bodyText = resp.body() == null ? "" : resp.body();
+            String snippet = bodyText.length() > 500 ? bodyText.substring(0, 500) : bodyText;
+            boolean ok = sc >= 200 && sc < 300;
+
+            StringBuilder resLog = new StringBuilder();
+            resLog.append(System.lineSeparator());
+            resLog.append("┌──────────────── WMS API 응답 (TMS_IFC3012 / 납품분할 — 전체 1회) ────────────────").append(System.lineSeparator());
+            resLog.append("│ URL     : ").append(url).append(System.lineSeparator());
+            resLog.append("│ 성공여부 : ").append(ok ? "성공" : "실패").append(System.lineSeparator());
+            resLog.append("│ STATUS  : ").append(sc).append(System.lineSeparator());
+            resLog.append("│ BODY    : ").append(snippet.isEmpty() ? "(없음)" : snippet).append(System.lineSeparator());
+            resLog.append("└────────────────────────────────────────────────────────────");
+            stdoutLog(resLog.toString());
+            log.info("TMS_IFC3012(납품분할, 전체 1회) 호출: ok={}, status={} (파라미터 없음)", ok, sc);
+            Map<String, Object> r = new LinkedHashMap<>();
+            r.put("ok", ok);
+            r.put("status_code", sc);
+            r.put("body", snippet);
+            return r;
+        } catch (IOException | InterruptedException ex) {
+            if (ex instanceof InterruptedException) Thread.currentThread().interrupt();
+            String diag = diagnoseWmsNetworkError(url, ex);
+            StringBuilder errLog = new StringBuilder();
+            errLog.append(System.lineSeparator());
+            errLog.append("┌──────────────── WMS API 오류 (TMS_IFC3012 / 납품분할 — 전체 1회) ────────────────").append(System.lineSeparator());
+            errLog.append("│ URL     : ").append(url).append(System.lineSeparator());
+            errLog.append("│ 예외유형 : ").append(ex.getClass().getName()).append(System.lineSeparator());
+            errLog.append("│ ERROR   : ").append(ex.getMessage()).append(System.lineSeparator());
+            errLog.append("│ ▶ 진단  : ").append(diag).append(System.lineSeparator());
+            errLog.append("└────────────────────────────────────────────────────────────");
+            stdoutLog(errLog.toString());
+            log.error("TMS_IFC3012(납품분할, 전체 1회) 호출 실패: msg={}", ex.getMessage(), ex);
+            Map<String, Object> r = new LinkedHashMap<>();
+            r.put("ok", false);
+            r.put("error", ex.getMessage());
+            r.put("diagnosis", diag);
+            return r;
+        }
+    }
+
     private Map<String, Object> callWmsIfc301Split(String svbeln, List<Map<String, Object>> rfcParams, String env) {
         String url = WMS_SPLIT_IFC_URL;
 
