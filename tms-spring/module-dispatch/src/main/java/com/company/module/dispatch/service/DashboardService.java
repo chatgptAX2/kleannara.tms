@@ -318,11 +318,16 @@ public class DashboardService {
         long splitDlv = toLong(splitRow.get("SPLIT_DLV"));
         Double splitRatePct = totalDlv > 0 ? Math.round((double) splitDlv / totalDlv * 1000.0) / 10.0 : null;
 
-        // ── [D] 미출고 건수 (이번주) — 배차확정(CONFIRMED)됐으나 SAP 선적(STKNUM) 미채번 ──
-        //   실집계: 확정배차(STDLNR 채번)인데 해당 STDLNR 의 TMS_SHPDI 에 STKNUM 이 하나도 없는 건수.
+        // ── [D] 미출고 건수 — 배차저장됐으나 SAP 선적(STKNUM) 미채번 = '선적 대기' 배차 ──
+        //   [수정 — 사용자 확정] 과거엔 STATUS='CONFIRMED' 전제였으나, 배차저장은 항상
+        //     STATUS='DRAFT' 로만 INSERT 되고 CONFIRMED 로 올리는 흐름이 거의 없어 미출고가
+        //     상시 0 이었다(배차완료를 STKNUM 기준으로 통일한 것과도 기준이 어긋남).
+        //   → 'STKNUM 채번' 기준으로 통일: 배차(CANCELLED 제외) 중 해당 DISPATCH_NO 의
+        //     TMS_SHPDI 에 STKNUM 이 하나도 없는(=선적생성 안 된) 건을 미출고로 집계한다.
+        //     이로써 '배차완료(STKNUM 채번) + 미출고(STKNUM 미채번) = 전체 배차' 로 정합.
         String notShippedSql =
             "SELECT COUNT(*) AS NOT_SHIPPED FROM KNRAWMS.TMS_PS_DISPATCH_H PH " +
-            "WHERE PH.RQSHPD>=? AND PH.RQSHPD<=? AND NVL(PH.STATUS,'DRAFT')='CONFIRMED' " +
+            "WHERE PH.RQSHPD>=? AND PH.RQSHPD<=? AND NVL(PH.STATUS,'DRAFT')<>'CANCELLED' " +
             "  AND NOT EXISTS (SELECT 1 FROM KNRAWMS.TMS_SHPDI SI " +
             "      WHERE SI.STDLNR=PH.DISPATCH_NO AND SI.STKNUM IS NOT NULL AND TRIM(SI.STKNUM)<>'')" + pgf;
         Map<String, Object> nsRow = safeQueryForMap(notShippedSql, periodFrom, periodTo);
