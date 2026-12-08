@@ -89,7 +89,7 @@ public class DashboardService {
             "FROM KNRAWMS.TMS_PS_DISPATCH_H h\n" +
             "LEFT JOIN (\n" +
             "    SELECT STDLNR, MAX(CASE WHEN STKNUM IS NOT NULL AND TRIM(STKNUM) <> '' THEN 1 ELSE 0 END) AS HAS_STKNUM\n" +
-            "    FROM KNRAWMS.TMS_SHPDI GROUP BY STDLNR\n" +
+            "    FROM KNRAWMS.TMS_SHPDI WHERE STDLNR IS NOT NULL AND TRIM(STDLNR) <> '' GROUP BY STDLNR\n" +
             ") sc ON sc.STDLNR = h.DISPATCH_NO\n" +
             "WHERE h.RQSHPD >= ? AND h.RQSHPD <= ?\n" +
             "  AND NVL(h.STATUS, 'DRAFT') <> 'CANCELLED'" + pgfH + "\n" +
@@ -97,24 +97,24 @@ public class DashboardService {
             "ORDER BY h.RQSHPD";
         List<Map<String, Object>> dailyRows = jdbcTemplate.queryForList(dailySql, range[0], range[1]);
 
-        // 1-2. [출하유형별 차량/물량] 배차저장 시 기록되는 MATERIAL_TYPE(ROLL/BOARD/OTHER) 기준 집계.
-        //   [수정 — 요청 2] 과거엔 CARTYPE(차량 톤수) 기준으로 MAT_TYPE 을 반환했는데, 프론트
-        //     출하유형 도넛/바차트는 {ROLL:'롤(원지)', BOARD:'판지', OTHER:'기타'} 라벨을 기대하므로
-        //     CARTYPE(예 '11톤')을 넘기면 매핑이 어긋나 라벨/비율이 제대로 표시되지 않았다.
-        //     → 배차저장이 실제로 채우는 TMS_PS_DISPATCH_H.MATERIAL_TYPE 로 집계해 라벨과 일치시킨다.
-        //   MATERIAL_TYPE 미상(NULL/공백)은 'OTHER'(기타)로 합산.
+        // 1-2. [출하유형별 차량/물량] 사용자 확정: '출하유형'은 '차량 톤수(CARTYPE)'를 의미한다.
+        //   [정정] 직전 변경에서 MATERIAL_TYPE(ROLL/BOARD/OTHER) 기준으로 바꿨으나, 사용자 확인 결과
+        //     이 차트의 '출하유형'은 차량 톤수(CARTYPE, 예 '11톤'/'15톤')를 뜻하므로 CARTYPE 기준으로
+        //     되돌린다. 프론트 도넛/바차트의 TYPE_LABEL 은 ROLL/BOARD/OTHER 만 매핑하지만, 매핑에
+        //     없는 값은 '값 그대로' 표시(라벨 폴백 `?? r.MAT_TYPE`)하므로 톤수가 그대로 노출된다.
+        //   CARTYPE 미상(NULL/공백)만 '기타'.
         String typeSql =
             "SELECT\n" +
-            "    CASE WHEN MATERIAL_TYPE IS NULL OR TRIM(MATERIAL_TYPE) = '' THEN 'OTHER'\n" +
-            "         ELSE MATERIAL_TYPE END AS MAT_TYPE,\n" +
+            "    CASE WHEN CARTYPE IS NULL OR TRIM(CARTYPE) = '' THEN '기타'\n" +
+            "         ELSE CARTYPE END AS MAT_TYPE,\n" +
             "    COUNT(*) AS CAR_CNT,\n" +
             "    ROUND(SUM(TOTAL_KG) / 1000, 2) AS TOTAL_TON\n" +
             "FROM KNRAWMS.TMS_PS_DISPATCH_H\n" +
             "WHERE RQSHPD >= ? AND RQSHPD <= ?\n" +
             "  AND NVL(STATUS, 'DRAFT') <> 'CANCELLED'" + pgf + "\n" +
             "GROUP BY\n" +
-            "    CASE WHEN MATERIAL_TYPE IS NULL OR TRIM(MATERIAL_TYPE) = '' THEN 'OTHER'\n" +
-            "         ELSE MATERIAL_TYPE END\n" +
+            "    CASE WHEN CARTYPE IS NULL OR TRIM(CARTYPE) = '' THEN '기타'\n" +
+            "         ELSE CARTYPE END\n" +
             "ORDER BY TOTAL_TON DESC";
         List<Map<String, Object>> typeRows = jdbcTemplate.queryForList(typeSql, range[0], range[1]);
 
@@ -272,7 +272,7 @@ public class DashboardService {
             "FROM KNRAWMS.TMS_PS_DISPATCH_H h\n" +
             "LEFT JOIN (\n" +
             "    SELECT STDLNR, MAX(CASE WHEN STKNUM IS NOT NULL AND TRIM(STKNUM) <> '' THEN 1 ELSE 0 END) AS HAS_STKNUM\n" +
-            "    FROM KNRAWMS.TMS_SHPDI GROUP BY STDLNR\n" +
+            "    FROM KNRAWMS.TMS_SHPDI WHERE STDLNR IS NOT NULL AND TRIM(STDLNR) <> '' GROUP BY STDLNR\n" +
             ") sc ON sc.STDLNR = h.DISPATCH_NO\n" +
             "WHERE h.RQSHPD >= ? AND h.RQSHPD <= ?\n" +
             "  AND NVL(h.STATUS, 'DRAFT') <> 'CANCELLED'" + pgfH;
