@@ -15121,6 +15121,12 @@ async function psdApplyAutoSplitRfc() {
       SPOSNR:    t.SPOSNR,
       skukey:    t.SKUKEY,
       split_qty: t.split_qty,
+      // ★[SAP 분할 신규행 가선적 승계] 이 조각이 배차된 가선적번호(dispatch_no=STDLNR)를
+      //   SAP 분할 요청에 함께 보낸다. 서버(updateTmsSplitDocNo)는 SAP 채번 신규 SVBELN_O
+      //   행(TMS_SHPDI)의 STDLNR 에 이 값을 부여해 '미배차'로 보이던 신규 I/F 행을 '가선적된
+      //   ITEM'으로 대체하고, 기존 배차행은 비노출(STATIT='FCN') 처리한다.
+      //   (과거엔 이 필드를 누락해 신규 SVBELN_O 행에 STDLNR 매핑이 불가능했음)
+      dispatch_no: t.dispatch_no,
     });
   }
   const svbelnList = [...bySvbeln.keys()];
@@ -15231,6 +15237,12 @@ async function psopApplySaveSapSplit(targets) {
       SPOSNR:    t.SPOSNR,
       skukey:    t.SKUKEY,
       split_qty: t.split_qty,
+      // ★[SAP 분할 신규행 가선적 승계] 이 조각이 배차된 가선적번호(dispatch_no=STDLNR)를
+      //   SAP 분할 요청에 함께 보낸다. 서버(updateTmsSplitDocNo)는 SAP 채번 신규 SVBELN_O
+      //   행(TMS_SHPDI)의 STDLNR 에 이 값을 부여해 '미배차'로 보이던 신규 I/F 행을 '가선적된
+      //   ITEM'으로 대체하고, 기존 배차행은 비노출(STATIT='FCN') 처리한다.
+      //   (과거엔 이 필드를 누락해 신규 SVBELN_O 행에 STDLNR 매핑이 불가능했음)
+      dispatch_no: t.dispatch_no,
     });
   }
   const svbelnList = [...bySvbeln.keys()];
