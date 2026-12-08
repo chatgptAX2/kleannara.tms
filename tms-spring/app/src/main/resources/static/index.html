@@ -33386,11 +33386,11 @@ function _dbRenderKPI(d) {
       <div class="db-kpi-icon" style="background:rgba(14,165,233,.12);font-size:18px">🚛</div>
       <div class="db-kpi-label">조회기간 배차대기</div>
       <div class="db-kpi-value" style="color:#0ea5e9">${fmtNum(d.todayPending ?? 0)}</div>
-      <div class="db-kpi-sub">총 <b>${fmtNum(d.todayTotal ?? 0)}</b>건 중</div>
+      <div class="db-kpi-sub">총 <b>${fmtNum(d.todayTotal ?? 0)}</b>건 중 · 선적생성 전</div>
     </div>
     <div class="db-kpi">
       <div class="db-kpi-icon" style="background:rgba(16,185,129,.12);font-size:18px">✅</div>
-      <div class="db-kpi-label">조회기간 배차완료</div>
+      <div class="db-kpi-label">조회기간 배차완료<span style="font-size:10px;font-weight:400;color:var(--text3)"> (SAP선적생성 기준)</span></div>
       <div class="db-kpi-value" style="color:#10b981">${fmtNum(d.todayConfirmed ?? 0)}</div>
       <div class="db-kpi-sub">
         <span class="db-kpi-badge ${growthCls}">${growthTxt}</span>
