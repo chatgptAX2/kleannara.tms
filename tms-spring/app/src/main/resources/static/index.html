@@ -33429,14 +33429,45 @@ function _dbRenderKPI(d) {
     </div>`;
 }
 
-/* ── 캔버스에 "데이터 없음" 안내 ── */
+/* ── 캔버스에 "데이터 없음" 안내 ──
+   [버그수정] 과거엔 parent.innerHTML 을 통째로 교체해 <canvas> 요소 자체를
+     DOM 에서 영구 제거했다. 그 결과 '데이터 없는 기간'을 한 번이라도 조회하면
+     canvas 가 사라져, 이후 '데이터 있는 기간'으로 재조회해도
+     document.getElementById(canvasId) 가 null → 차트가 영영 안 그려졌다
+     (출하유형별/적재율구간/권역별 '데이터 없음' 고착 현상).
+   → canvas 는 보존(숨김)하고, 형제 오버레이 div 로 메시지만 표시한다.
+     데이터가 생기면 _dbClearNoData() 가 오버레이를 제거하고 canvas 를 복구한다. */
 function _dbNoDataChart(canvasId, msg) {
   const canvas = document.getElementById(canvasId);
   if (!canvas) return;
+  // 기존 차트 인스턴스 정리(키는 canvasId 와 무관하므로 안전하게 캔버스 비움)
+  try {
+    const existing = (typeof Chart !== 'undefined' && Chart.getChart) ? Chart.getChart(canvas) : null;
+    if (existing) existing.destroy();
+  } catch(_e){}
   const parent = canvas.parentElement;
-  if (parent) {
-    parent.innerHTML = `<div style="display:flex;align-items:center;justify-content:center;height:100%;color:var(--text3);font-size:11px">${msg||'데이터 없음'}</div>`;
+  if (!parent) return;
+  // 부모를 오버레이 기준점으로
+  if (getComputedStyle(parent).position === 'static') parent.style.position = 'relative';
+  canvas.style.visibility = 'hidden';   // canvas 는 남기고 숨기기만
+  let ov = parent.querySelector('.db-nodata-ov');
+  if (!ov) {
+    ov = document.createElement('div');
+    ov.className = 'db-nodata-ov';
+    ov.style.cssText = 'position:absolute;inset:0;display:flex;align-items:center;justify-content:center;color:var(--text3);font-size:11px;pointer-events:none';
+    parent.appendChild(ov);
   }
+  ov.textContent = msg || '데이터 없음';
+}
+
+/* ── 데이터가 생겼을 때 "데이터 없음" 오버레이 제거 + canvas 복구 ── */
+function _dbClearNoData(canvasId) {
+  const canvas = document.getElementById(canvasId);
+  if (!canvas) return;
+  canvas.style.visibility = '';
+  const parent = canvas.parentElement;
+  const ov = parent && parent.querySelector('.db-nodata-ov');
+  if (ov) ov.remove();
 }
 
 /* ── 일자별 배차 현황 (Stacked Bar) ── */
@@ -33447,6 +33478,7 @@ function _dbRenderDailyChart(d) {
   if (!canvas) return;
 
   if (rows.length === 0) { _dbNoDataChart('chart-daily','조회 기간 내 배차 데이터 없음'); if(badge) badge.textContent='0대'; return; }
+  _dbClearNoData('chart-daily');
 
   const labels    = rows.map(r => {
     const s = String(r.RQSHPD ?? '');
@@ -33513,6 +33545,7 @@ function _dbRenderTypeDonut(d) {
   if (!canvas) return;
 
   if (rows.length === 0) { _dbNoDataChart('chart-type-donut','데이터 없음'); if(badge) badge.textContent='0대'; return; }
+  _dbClearNoData('chart-type-donut');
 
   const TYPE_LABEL = { ROLL:'롤(원지)', BOARD:'판지', OTHER:'기타' };
   const COLORS = ['#0ea5e9','#6366f1','#f59e0b','#10b981','#ef4444','#8b5cf6'];
@@ -33565,6 +33598,7 @@ function _dbRenderLoadRate(d) {
   if (!canvas) return;
 
   if (rows.length === 0) { _dbNoDataChart('chart-loadrate','데이터 없음'); if(badge) badge.textContent='0대'; return; }
+  _dbClearNoData('chart-loadrate');
 
   const BAND_COLORS = {
     '0~20%':   '#ef4444',
@@ -33615,6 +33649,7 @@ function _dbRenderRegionChart(d) {
   if (!canvas) return;
 
   if (rows.length === 0) { _dbNoDataChart('chart-region','데이터 없음'); return; }
+  _dbClearNoData('chart-region');
 
   const labels = rows.map(r => String(r.REGION ?? '기타'));
   const values = rows.map(r => Number(r.TOTAL_TON ?? 0));
@@ -33687,6 +33722,7 @@ function _dbRenderTypeTon(d) {
   if (!canvas) return;
 
   if (rows.length === 0) { _dbNoDataChart('chart-type-ton','데이터 없음'); return; }
+  _dbClearNoData('chart-type-ton');
 
   const TYPE_LABEL = { ROLL:'롤(원지)', BOARD:'판지', OTHER:'기타' };
   const COLORS = ['rgba(14,165,233,.7)','rgba(99,102,241,.7)','rgba(245,158,11,.7)'];
@@ -33724,6 +33760,7 @@ function _dbRenderConfirmRate(d) {
   if (!canvas) return;
 
   if (rows.length === 0) { _dbNoDataChart('chart-confirm-rate','데이터 없음'); return; }
+  _dbClearNoData('chart-confirm-rate');
 
   const labels = rows.map(r => {
     const s = String(r.RQSHPD ?? '');
