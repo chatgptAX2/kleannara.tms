@@ -208,22 +208,36 @@ public class DashboardService {
             "ORDER BY MIN(BAND_ORD)";
         List<Map<String, Object>> loadRateRows = jdbcTemplate.queryForList(loadRateSql, range[0], range[1]);
 
-        // 2-2. [권역별 물량] 납품처(BZPTN_DETAIL)에 등록된 권역(AREA_CD) 기준.
-        //   base 의 DPTNKY(납품처코드) = BZPTN_DETAIL.PTNRKY 로 조인해 AREA_CD 취득.
-        //   납품처당 여러 창고(WAREKY)로 복합키가 나뉠 수 있으므로, 서브쿼리로 PTNRKY별
-        //   대표 AREA_CD(MIN) 1건만 뽑아 조인(중복 증식 방지). AREA_CD 미등록은 '미지정'.
+        // 2-2. [권역별 물량] 납품처 우편번호(POSTCD) 기준 권역 분류.
+        //   [전면 재작성 — 사용자 확정] BZPTN_DETAIL.AREA_CD 는 운영에서 전혀 쓰지 않는
+        //     컬럼이라(전체 4242건 중 0건 등록) 조인하면 전부 '미지정'이 됐다.
+        //     진짜 권역은 '납품처 우편번호'로 공통코드(CMCDV, CMCDKY='TMS_REGION')에
+        //     우편번호 '범위(USARG3~USARG4)'로 매핑돼 있다(샘플: 46719 → '부산').
+        //   조인 체계:
+        //     base.DPTNKY(납품처코드)
+        //       → BZPTN.PTNRKY (PTNRTY='CT') 로 납품처 우편번호 POSTCD 취득
+        //       → CMCDV(TMS_REGION) 의 USARG3 <= POSTCD <= USARG4 범위에 드는 CDESC2(권역명)
+        //   · 납품처당 BZPTN(CT) 1행 → POSTCD 1개 가정. 혹시 복수면 MIN 으로 1건 고정.
+        //   · POSTCD 미등록/범위 밖은 '미지정'.
+        //   · USARG3/USARG4, POSTCD 는 문자열 우편번호라 문자열 비교로 범위 판정
+        //     (우편번호는 고정 자릿수라 문자열 사전순 = 숫자순과 동일).
         String regionSql =
-            "SELECT NVL(ba.AREA_CD, '미지정') AS REGION,\n" +
+            "SELECT NVL(rg.REGION, '미지정') AS REGION,\n" +
             "       COUNT(*) AS CAR_CNT,\n" +
             "       ROUND(SUM(b.TOTAL_KG) / 1000, 2) AS TOTAL_TON\n" +
             "FROM (\n" + baseSub + ") b\n" +
             "LEFT JOIN (\n" +
-            "    SELECT PTNRKY, MIN(AREA_CD) AS AREA_CD\n" +
-            "    FROM KNRAWMS.BZPTN_DETAIL\n" +
-            "    WHERE AREA_CD IS NOT NULL AND TRIM(AREA_CD) <> ''\n" +
-            "    GROUP BY PTNRKY\n" +
-            ") ba ON ba.PTNRKY = b.DPTNKY\n" +
-            "GROUP BY NVL(ba.AREA_CD, '미지정')\n" +
+            "    SELECT bp.PTNRKY AS PTNRKY,\n" +
+            "           (SELECT MIN(c.CDESC2)\n" +
+            "              FROM KNRAWMS.CMCDV c\n" +
+            "             WHERE c.CMCDKY = 'TMS_REGION'\n" +
+            "               AND c.USARG3 <= bp.POSTCD\n" +
+            "               AND bp.POSTCD <= c.USARG4) AS REGION\n" +
+            "    FROM KNRAWMS.BZPTN bp\n" +
+            "    WHERE bp.PTNRTY = 'CT'\n" +
+            "      AND bp.POSTCD IS NOT NULL AND TRIM(bp.POSTCD) <> ' '\n" +
+            ") rg ON rg.PTNRKY = b.DPTNKY\n" +
+            "GROUP BY NVL(rg.REGION, '미지정')\n" +
             "ORDER BY TOTAL_TON DESC\n" +
             "FETCH FIRST 10 ROWS ONLY";
         List<Map<String, Object>> regionRows = jdbcTemplate.queryForList(regionSql, range[0], range[1]);
