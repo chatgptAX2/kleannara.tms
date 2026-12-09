@@ -13514,7 +13514,7 @@ function _lvRender3D(containerId, placement, opts) {
       let dimLines;
       if (b.cyl) {
         // 원지(세워 적재): 지름(가로=세로) × 높이(폭)
-        dimLines = [`Ø ${(b.diamMm/10).toFixed(0)}cm`, `높이 ${(b.h/10).toFixed(0)}cm`];
+        dimLines = [`지름 ${(b.diamMm/10).toFixed(0)}cm`, `높이 ${(b.h/10).toFixed(0)}cm`];
       } else {
         // 판지/기타: 가로(W) × 세로(L) × 높이(H)
         dimLines = [`가로 ${(b.w/10).toFixed(0)} · 세로 ${(b.l/10).toFixed(0)}cm`, `높이 ${(b.h/10).toFixed(0)}cm`];
@@ -13949,7 +13949,7 @@ function _lvRenderLoadCanvas2D(canvas, wrap, items, veh, view, rollLayout, loadC
     if (_legSeen.has(b.idx)) return; _legSeen.add(b.idx);
     const vz = vizItems[b.idx] || {};
     if (vz.type === 'roll')
-      legendItems.push({ color:vz.color, label:`${vz.label} (롤×${vz.rollCount}, Ø${(vz.diamMm/10).toFixed(0)}cm, 폭${(vz.widMm/10).toFixed(0)}cm, ${b.totalTiers||1}단)` });
+      legendItems.push({ color:vz.color, label:`${vz.label} (롤×${vz.rollCount}, 지름 ${(vz.diamMm/10).toFixed(0)}cm, 폭${(vz.widMm/10).toFixed(0)}cm, ${b.totalTiers||1}단)` });
     else if (vz.type === 'board') {
       const bu = _boardUnit[b.idx] || { dan:1, sok:0 };
       legendItems.push({ color:vz.color, label:`${vz.label} (판지 ${psdFmtNum(vz.reams)}연, ${_fmtBoardUnit(bu)}, H${((vz.fullStackHgtM||vz.stackHgtM)*100).toFixed(0)}cm)` });
@@ -14084,7 +14084,7 @@ function _psdRenderLoadCanvas(v, veh) {
               : `<span style="color:#cbd5e1">기타</span>`;
           const cntTxt = it.type==='roll' ? `${it.rollCount}롤`
                        : it.type==='board' ? `${psdFmtNum(it.reams)}연` : '-';
-          const dimTxt = it.type==='roll' ? `Ø${(it.diamMm/10).toFixed(0)}cm`
+          const dimTxt = it.type==='roll' ? `지름 ${(it.diamMm/10).toFixed(0)}cm`
                        : it.type==='board' ? `H${((it.fullStackHgtM||it.stackHgtM)*100).toFixed(0)}cm` : '-';
           // 품목 색상 점 — 3D 블록 색과 동일(어느 색이 어느 품목인지 즉시 매칭)
           const dot = `<span style="display:inline-block;width:10px;height:10px;border-radius:2px;background:${it.color||'#888'};margin-right:4px;vertical-align:middle"></span>`;
@@ -16746,7 +16746,7 @@ function _sapRenderLoadCanvas() {
               ? `<span style="color:#86efac">판지</span>`
               : `<span style="color:#cbd5e1">기타</span>`;
           const cntTxt = it.type==='roll'?`${it.rollCount}롤`:it.type==='board'?`${_sapFmtNum(it.reams)}연`:'-';
-          const dimTxt = it.type==='roll'?`Ø${(it.diamMm/10).toFixed(0)}cm`:it.type==='board'?`H${((it.fullStackHgtM||it.stackHgtM)*100).toFixed(0)}cm`:'-';
+          const dimTxt = it.type==='roll'?`지름 ${(it.diamMm/10).toFixed(0)}cm`:it.type==='board'?`H${((it.fullStackHgtM||it.stackHgtM)*100).toFixed(0)}cm`:'-';
           const dot = `<span style="display:inline-block;width:10px;height:10px;border-radius:2px;background:${it.color||'#888'};margin-right:4px;vertical-align:middle"></span>`;
           const dptnm = raw.DPTNM || raw.DPTNKY || '';
           return `<tr onclick="_lvHighlightItem('sap-load-3d',${i},this)" title="클릭 시 위 3D에서 이 품목만 강조 표시">
@@ -20698,7 +20698,7 @@ function _psopRenderLoadCanvas(v, veh) {
           layerMaxH = Math.max(layerMaxH, rectH);
         }
       }
-      if (it.rollCount > 0) legendItems.push({ color:it.color, label:`${it.label} (롤×${it.rollCount}, Ø${(it.diamMm/10).toFixed(0)}cm)` });
+      if (it.rollCount > 0) legendItems.push({ color:it.color, label:`${it.label} (롤×${it.rollCount}, 지름 ${(it.diamMm/10).toFixed(0)}cm)` });
     } else if (it.type === 'board') {
       /* 판지: 직사각형 스택 */
       const rectW = isFront ? (it.widMm/1000)*SCALE : (it.lenMm/1000)*SCALE;
@@ -20839,7 +20839,7 @@ function _psopRenderLoadCanvas(v, veh) {
               : `<span style="color:#cbd5e1">기타</span>`;
           const cntTxt = it.type==='roll' ? `${it.rollCount}롤`
                        : it.type==='board' ? `${psopFmtNum(it.reams)}연` : '-';
-          const dimTxt = it.type==='roll' ? `Ø${(it.diamMm/10).toFixed(0)}cm`
+          const dimTxt = it.type==='roll' ? `지름 ${(it.diamMm/10).toFixed(0)}cm`
                        : it.type==='board' ? `H${((it.fullStackHgtM||it.stackHgtM)*100).toFixed(0)}cm` : '-';
           const dot = `<span style="display:inline-block;width:10px;height:10px;border-radius:2px;background:${it.color||'#888'};margin-right:4px;vertical-align:middle"></span>`;
           return `<tr onclick="_lvHighlightItem('psd-load-3d',${i},this)" title="클릭 시 위 3D에서 이 품목만 강조 표시">
