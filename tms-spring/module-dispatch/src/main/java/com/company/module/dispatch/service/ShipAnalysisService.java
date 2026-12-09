@@ -414,24 +414,56 @@ public class ShipAnalysisService {
             }
         }
 
-        // ── 5) 향후 days 일 예측 ──
+        // ── 4-1) 예측 밴드용 변동성(표준편차 σ) ──
+        //   [신뢰구간] 과거 '출고일 실적'이 그 요일 기대값(base×요일계수) 대비 얼마나
+        //     흩어졌는지(잔차)로 σ 를 구한다. 요일 패턴을 반영한 잔차라 밴드가 과대하지 않다.
+        //     계절성 미사용(폴백) 시에는 출고일 톤의 단순 표준편차를 사용.
+        //   80% 신뢰구간 → z=1.2816. 예측이 멀어질수록 불확실성이 커지므로 √(단계) 로 소폭 확대.
+        double sigma = 0.0;
+        if (n >= 2) {
+            double ss = 0.0;
+            for (int i = 0; i < n; i++) {
+                double expected;
+                if (useSeasonality) {
+                    int dw = 0;
+                    try { dw = LocalDate.parse(String.valueOf(daily.get(shipIdx.get(i)).get("RQSHPD")), FMT)
+                                   .getDayOfWeek().getValue(); } catch (Exception ignore) {}
+                    expected = (dw >= 1 && dw <= 7) ? base * dowFactor[dw] : allAvg;
+                } else {
+                    expected = allAvg;
+                }
+                double resid = shipTons.get(i) - expected;
+                ss += resid * resid;
+            }
+            sigma = Math.sqrt(ss / (n - 1));              // 표본 표준편차
+        }
+        final double Z80 = 1.2816;                        // 80% 양측 신뢰구간 z 값
+
+        // ── 5) 향후 days 일 예측 (+ 80% 신뢰구간 밴드) ──
         LocalDate cur = lastD;
         for (int i = 1; i <= days; i++) {
             cur = cur.plusDays(1);
             // 추세 보정은 과열 방지 위해 0.5 계수(기존 정책 유지)
             double trended = base + slope * i * 0.5;
-            double pred;
+            double factor = 1.0;
             if (useSeasonality) {
                 int dow = cur.getDayOfWeek().getValue();  // 1=월 … 7=일
-                pred = trended * dowFactor[dow];          // 요일 패턴 반영
-            } else {
-                pred = trended;                           // 폴백(요일 무시)
+                factor = dowFactor[dow];
             }
+            double pred = trended * factor;               // 요일 패턴 반영(폴백 시 factor=1)
             if (pred < 0) pred = 0;
+
+            // 밴드폭: σ × z × 요일계수 × √단계(멀수록 소폭 확대). 출고 없는 요일(factor=0)은 밴드도 0.
+            double half = sigma * Z80 * factor * Math.sqrt(i);
+            double lower = pred - half; if (lower < 0) lower = 0;
+            double upper = pred + half;
+
             Map<String, Object> m = new LinkedHashMap<>();
-            m.put("RQSHPD",   cur.format(FMT));
-            m.put("TON",      Math.round(pred * 10.0) / 10.0);
-            m.put("FORECAST", true);
+            m.put("RQSHPD",    cur.format(FMT));
+            m.put("TON",       Math.round(pred  * 10.0) / 10.0);
+            m.put("TON_LOWER", Math.round(lower * 10.0) / 10.0);   // 80% 신뢰 하한
+            m.put("TON_UPPER", Math.round(upper * 10.0) / 10.0);   // 80% 신뢰 상한
+            m.put("FORECAST",  true);
             fc.add(m);
         }
         return fc;
