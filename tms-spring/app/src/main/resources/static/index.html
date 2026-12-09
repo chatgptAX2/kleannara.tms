@@ -2903,10 +2903,12 @@ textarea.sql-input{width:100%;min-height:110px;padding:14px;background:var(--bg)
 .psd-load-modal-expand{width:28px;height:28px;border:none;background:transparent;color:var(--text3);font-size:16px;cursor:pointer;border-radius:6px;display:flex;align-items:center;justify-content:center;flex-shrink:0}
 .psd-load-modal-expand:hover{background:var(--surface2);color:var(--text)}
 /* 확대(최대화) 상태: 모달을 거의 전체화면으로 — 내부 3D/캔버스 높이도 함께 키움 */
+/*  [요청] 3D 검정영역 세로폭을 더 크게 — 헤더/탭/범례 여백만 최소로 빼고 나머지 전부 3D 에 할당.
+    (기존 96vh-180px → 96vh-120px 로 세로폭 ↑. resize 핸들로 추가 수동 조절 가능) */
 .psd-load-modal.lv-maximized{width:98vw !important;max-width:98vw !important;height:96vh;max-height:96vh}
-.psd-load-modal.lv-maximized .psd-load-3d-wrap>div[id$="-load-3d"]{height:calc(96vh - 180px) !important;min-height:calc(96vh - 180px) !important}
-.psd-load-modal.lv-maximized .psd-load-canvas-wrap{min-height:calc(96vh - 220px)}
-.psd-load-modal.lv-maximized .psd-load-canvas-wrap canvas{max-height:calc(96vh - 220px)}
+.psd-load-modal.lv-maximized .psd-load-3d-wrap>div[id$="-load-3d"]{height:calc(96vh - 120px) !important;min-height:calc(96vh - 120px) !important}
+.psd-load-modal.lv-maximized .psd-load-canvas-wrap{min-height:calc(96vh - 150px)}
+.psd-load-modal.lv-maximized .psd-load-canvas-wrap canvas{max-height:calc(96vh - 150px)}
 .psd-load-modal-body{flex:1;overflow:auto;padding:16px;display:flex;flex-direction:column;gap:14px}
 /* 뷰 탭 */
 .psd-load-tabs{display:flex;gap:6px;flex-shrink:0}
@@ -2917,7 +2919,9 @@ textarea.sql-input{width:100%;min-height:110px;padding:14px;background:var(--bg)
 .psd-load-canvas-wrap canvas{display:block;max-width:100%;height:auto}
 /* 3D 시뮬레이션 */
 .psd-load-3d-wrap{width:100%}
-.psd-load-3d-wrap #psd-load-3d,.psd-load-3d-wrap>div[id$="-load-3d"]{width:100%;height:min(72vh,680px);min-height:520px;border-radius:8px;overflow:hidden;background:#0f172a}
+/* [요청] 기본 세로폭을 더 크게(72vh→80vh, 680→760px) + 마우스로 세로 크기 조절 가능
+   (resize:vertical 핸들 — 우하단 모서리 드래그. ResizeObserver 로 3D 렌더러가 따라옴) */
+.psd-load-3d-wrap #psd-load-3d,.psd-load-3d-wrap>div[id$="-load-3d"]{width:100%;height:min(80vh,760px);min-height:520px;border-radius:8px;overflow:hidden;background:#0f172a;resize:vertical}
 .lv-3d-hint{margin-top:6px;font-size:11px;color:#94a3b8;text-align:center}
 /* 범례 */
 .psd-load-legend{display:flex;flex-wrap:wrap;gap:6px 14px;font-size:10px}
@@ -13194,6 +13198,7 @@ function _lvDispose3D(key) {
   if (!s) return;
   try { cancelAnimationFrame(s.animId); } catch(e){}
   try { window.removeEventListener('resize', s.onResize); } catch(e){}
+  try { if (s.ro) s.ro.disconnect(); } catch(e){}   // [요청] 3D 리사이즈 옵저버 정리
   try { if (s.controls) s.controls.dispose(); } catch(e){}
   try {
     if (s.renderer) {
@@ -13583,8 +13588,18 @@ function _lvRender3D(containerId, placement, opts) {
   }
   window.addEventListener('resize', onResize);
 
+  // [요청] 마우스로 3D 영역(resize:vertical 핸들) 크기 조절 시, 컨테이너 크기 변화를
+  //   감지해 렌더러/카메라를 즉시 재계산한다. (window resize 로는 핸들 드래그가 안 잡힘)
+  let _ro = null;
+  try {
+    if (typeof ResizeObserver !== 'undefined') {
+      _ro = new ResizeObserver(() => { try { onResize(); } catch(_) {} });
+      _ro.observe(container);
+    }
+  } catch(_) { _ro = null; }
+
   // 씬 스토어 먼저 등록 → tick 에서 animId 갱신
-  const store = { renderer, animId: 0, controls, onResize, grp, THREE };
+  const store = { renderer, animId: 0, controls, onResize, grp, THREE, ro: _ro };
   _lv3dScenes[containerId] = store;
 
   // [요청2] 하단 테이블 ↔ 3D 하이라이트 API 등록.
