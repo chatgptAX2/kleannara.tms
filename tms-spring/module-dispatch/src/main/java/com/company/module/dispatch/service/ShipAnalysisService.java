@@ -40,6 +40,20 @@ public class ShipAnalysisService {
 
     private static final DateTimeFormatter FMT = DateTimeFormatter.ofPattern("yyyyMMdd");
 
+    // ══════════════════════════════════════════════════════════════
+    //  [근본대책] '채번됨(값이 비어있지 않음)' 판정 표준 헬퍼
+    //    ─ 적용 범위: 본 서비스(ShipAnalysisService) 내부로 한정. 다른 화면/모듈에는
+    //      영향을 주지 않는다(요청사항: 출고실적 분석 외 변동 없도록).
+    //    ─ 배경: Oracle 은 '' = NULL 이라 `TRIM(col) <> ''` 는 `col <> NULL` → 항상
+    //      UNKNOWN → 모든 행 탈락이라는 함정이 있다. STKNUM/SVBELN 등은 NOT NULL
+    //      DEFAULT ' '(공백1칸)으로 저장되므로 '값 있음'은 공백1칸과 다른지로 판정해야 한다.
+    //    ─ 이 헬퍼로 판정식을 한 곳에 모아 같은 버그가 재발하지 않도록 한다. 헬퍼가
+    //      만들어내는 SQL 문자열은 기존(수정 후) 조건과 '완전히 동일'하다(동작 불변).
+    /** {col} 값이 채번(비어있지 않음)되었는지 판정하는 SQL 조각. 예: notEmpty("SI.STKNUM"). */
+    private static String notEmpty(String col) {
+        return col + " IS NOT NULL AND TRIM(" + col + ") <> ' '";
+    }
+
     /** SAP 전송완료 출고 공통 조인/필터(FROM + WHERE 앞부분). 기간 바인딩 2개(start,end) 사용. */
     private static final String BASE_FROM =
         "FROM KNRAWMS.TMS_SHPDI SI " +
@@ -53,7 +67,7 @@ public class ShipAnalysisService {
      *    모든 행 탈락(출고실적 전체 0/데이터없음 증상). STKNUM 은 NOT NULL DEFAULT ' '(공백1칸)
      *    이므로 '채번됨'은 공백1칸과 다른지로 판정한다: <> ' '. (주석과 코드가 반대였던 것을 교정) */
     private static final String SAP_DONE_WHERE =
-        "WHERE SI.STKNUM IS NOT NULL AND TRIM(SI.STKNUM) <> ' ' " +
+        "WHERE " + notEmpty("SI.STKNUM") + " " +
         "  AND SH.RQSHPD >= ? AND SH.RQSHPD <= ? ";
 
     /**
@@ -203,7 +217,7 @@ public class ShipAnalysisService {
             "WHERE PH.RQSHPD >= ? AND PH.RQSHPD <= ? " +
             "  AND NVL(PH.STATUS,'DRAFT') <> 'CANCELLED' " +
             "  AND PH.DISPATCH_NO IN (SELECT DISTINCT STDLNR FROM KNRAWMS.TMS_SHPDI " +
-            "        WHERE STKNUM IS NOT NULL AND TRIM(STKNUM) <> ' ' AND STDLNR IS NOT NULL) " +
+            "        WHERE " + notEmpty("STKNUM") + " AND STDLNR IS NOT NULL) " +
             "  AND PH.CARTYPE IS NOT NULL " +
             "GROUP BY NVL(PH.CARTYPE,'미지정') ORDER BY CAR_CNT DESC";
         List<Map<String, Object>> loadRateRows = safeQueryList(loadRateSql, r[0], r[1]);
@@ -251,7 +265,7 @@ public class ShipAnalysisService {
             "FROM ( " +
             "  SELECT SI.SVBELN, COUNT(DISTINCT SI.STKNUM) AS STK_CNT " +
             BASE_FROM + SAP_DONE_WHERE + scopeF +
-            "    AND SI.SVBELN IS NOT NULL AND TRIM(SI.SVBELN) <> ' ' " +
+            "    AND " + notEmpty("SI.SVBELN") + " " +
             "  GROUP BY SI.SVBELN " +
             ")";
         Map<String, Object> splitRow = safeQueryForMap(splitSql, r[0], r[1]);
