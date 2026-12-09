@@ -13100,23 +13100,44 @@ function _lvComputePlacement(items, veh, ROLL_MAX_STACK, ROLL_MAX_HEIGHT_M, BOAR
       _compactBoardShelves(startY);
     }
 
-    // 기존 판지 셸프 압착(Y오름차순, 빈 Y구간 제거) — 납품처 그룹핑을 쓰지 않을 때 사용.
+    // 판지 셸프 압착 — [1단계 개선] Y압착 + 셸프 내 X축 best-fit 재충전(빈틈 채움).
+    //  ─ 목적: 서로 다른 규격 판지가 각자 다른 Y줄을 차지해 X(차폭) 잔여공간과 뒤쪽이
+    //    크게 비던 문제(단일 납품처 다규격)를 해소. 같은 Y줄 잔여폭에 '아직 안 놓인
+    //    다음 스택셀'이 들어가면 같은 줄에 나란히 배치하고, 안 들어가면 새 Y줄로 전진.
+    //  ─ 옵션A(안정성 중시): 블록 '원래 Y 오름차순'(=앞쪽/중량 앞쪽 적재 순서) 순회로
+    //    중량 앞쪽 우선 순서를 보존한다. 순서를 흔들지 않고 '빈틈만' 채운다.
+    //  ─ 스택셀((x,y) 바닥셀 단위) 통째 이동으로 z적층·합짐(BOARD_SOK/INNER) 보존.
+    //  ─ 배차 판정/결과 데이터와 무관한 '미리보기 시각화' 전용(2단계에서 백엔드 반영 예정).
     function _compactBoardShelves(startY) {
       const boardBlocks = blocks.filter(b => b.type === 'board');
       if (!boardBlocks.length) return;
-      const shelfMap = new Map();   // yKey → { y, blocks:[] }
+      // (1) 같은 바닥셀((x,y)) 끼리 스택셀로 묶음 — z적층/합짐 보존(_repackByPtnr 와 동일 취지).
+      const cellMap = new Map();   // key → { x0,y0, w, l, blocks:[] }
       boardBlocks.forEach(b => {
-        const yKey = Math.round(b.y);
-        if (!shelfMap.has(yKey)) shelfMap.set(yKey, { y: b.y, blocks: [] });
-        shelfMap.get(yKey).blocks.push(b);
+        const cellKey = `${Math.round(b.x)}|${Math.round(b.y)}`;
+        if (!cellMap.has(cellKey)) cellMap.set(cellKey, { x0: b.x, y0: b.y, w: 0, l: 0, blocks: [] });
+        const cell = cellMap.get(cellKey);
+        cell.w = Math.max(cell.w, b.w || 0);
+        cell.l = Math.max(cell.l, b.l || 0);
+        cell.blocks.push(b);
       });
-      const shelves = Array.from(shelfMap.values()).sort((a, c) => a.y - c.y);
-      let packY = startY;
-      shelves.forEach(sh => {
-        const shelfL = Math.max(...sh.blocks.map(b => b.l || 0));
-        const deltaY = packY - sh.y;
-        if (Math.abs(deltaY) > 1e-6) sh.blocks.forEach(b => { b.y = b.y + deltaY; });
-        packY += shelfL + GAP;
+      // (2) 셀을 '원래 Y 오름차순(앞→뒤), 동률이면 원래 X 오름차순'으로 정렬 → 중량 앞쪽 순서 보존.
+      const cells = Array.from(cellMap.values())
+        .sort((a, c) => (a.y0 - c.y0) || (a.x0 - c.x0));
+      // (3) 앞줄부터 X를 채우고, 현재 줄 잔여폭에 안 들어가면 새 Y줄로 전진(빈틈 best-fit).
+      let packY = startY, gx = 0, rowL = 0, started = false;
+      cells.forEach(cell => {
+        const cw = cell.w || 0;
+        // 현재 줄에 이 셀을 더 놓을 수 없으면(폭 초과) 다음 Y줄로.
+        if (started && gx + cw > carWmm + 0.5) { packY += rowL + GAP; gx = 0; rowL = 0; }
+        started = true;
+        const dx = gx - cell.x0;       // 스택셀 평행이동량
+        const dy = packY - cell.y0;
+        if (Math.abs(dx) > 1e-6 || Math.abs(dy) > 1e-6) {
+          cell.blocks.forEach(b => { b.x = b.x + dx; b.y = b.y + dy; });
+        }
+        rowL = Math.max(rowL, cell.l || 0);
+        gx += cw + GAP;
       });
     }
   }
