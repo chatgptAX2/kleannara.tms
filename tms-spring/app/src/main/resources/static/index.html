@@ -32121,6 +32121,17 @@ function _saDestroy(id){ if(_saCharts[id]){ try{_saCharts[id].destroy();}catch(e
 function _saTick(){ return _saCssVar('--text2','#9fb0c7'); }
 function _saGrid(){ return _saCssVar('--border','#2a3852'); }
 
+/* 출하유형(SHPMTY) 코드→한글명 맵. 출고실적 분석 차트 전용(타 화면 영향 없음).
+   배차화면(PSD_SHPMTY_LABELS)과 동일 체계. 미정의 코드는 원본 코드값 그대로 표시. */
+const _SA_SHPMTY_LABELS = {
+  '201':'판매출고','205':'자재불출','206':'무상출고',
+  '208':'수출출고','221':'이송출고','231':'반품출고'
+};
+function _saShpmtyName(code){
+  const k = (code == null ? '' : String(code)).trim();
+  return _SA_SHPMTY_LABELS[k] || (k === '' ? '기타' : k);
+}
+
 function _saRenderAgg(d){
   const region=d.region||[], cartype=d.cartype||[], shpmty=d.shpmty||[];
   const rSub=document.getElementById('sa-region-sub'); if(rSub) rSub.textContent=`${region.length}개 지역`;
@@ -32131,8 +32142,8 @@ function _saRenderAgg(d){
   _saDonut('sa-chart-region', region.map(x=>x.REGION), region.map(x=>Number(x.TON)||0), '톤');
   // 톤수별 — 가로 막대(톤)
   _saBar('sa-chart-cartype', cartype.map(x=>x.CARTYPE), cartype.map(x=>Number(x.TON)||0), '출고중량(톤)', true);
-  // 출하유형별 — 도넛
-  _saDonut('sa-chart-shpmty', shpmty.map(x=>x.SHPMTY), shpmty.map(x=>Number(x.TON)||0), '톤');
+  // 출하유형별 — 도넛 (코드→한글명 변환: 201→판매출고, 206→무상출고 등)
+  _saDonut('sa-chart-shpmty', shpmty.map(x=>_saShpmtyName(x.SHPMTY)), shpmty.map(x=>Number(x.TON)||0), '톤');
 
   // [B] 적재효율(차종별 평균 적재율) — 막대 + 요약 노트(저적재 비율)
   const loadRate = d.loadRate||[], ls = d.loadSummary||{};

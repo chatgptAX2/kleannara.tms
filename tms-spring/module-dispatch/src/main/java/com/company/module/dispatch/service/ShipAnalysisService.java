@@ -335,40 +335,102 @@ public class ShipAnalysisService {
     }
 
     /**
-     * 간단한 이동평균(최근 7일) 기반 다음 N일 출고량 예측.
-     * 운영 환경에서 실데이터가 쌓이면 이동평균으로 추세를 반영한다.
+     * [개선] 요일 계절성(seasonality) + 추세 반영 출고량 예측.
+     *
+     * <p>업무 참고용 정확도를 높이기 위해 과거의 '간단 이동평균'을 아래로 개선했다:</p>
+     * <ol>
+     *   <li><b>출고일만으로 베이스라인 산출</b> — 출고가 없는 날(주말·휴무, TON=0)이
+     *       평균을 끌어내려 과소예측하던 왜곡을 제거(0 인 날은 기준선 계산에서 제외).</li>
+     *   <li><b>요일별 계수(seasonality)</b> — 각 요일의 '출고일 평균'을 전체 '출고일 평균'으로
+     *       나눈 계수를 구해, 예측일의 요일 패턴(월~금 많고 주말 적음 등)을 반영.
+     *       출고가 한 번도 없던 요일은 계수 0 → 그 요일은 0 에 가깝게 예측.</li>
+     *   <li><b>추세(선형회귀 기울기)</b> — 출고일 시계열에 최소제곱 회귀로 완만한 증감 추세를
+     *       반영(외삽 과열 방지 계수 0.5 유지).</li>
+     * </ol>
+     * <p>예측값 = (베이스라인 + 추세보정) × 해당요일계수, 음수는 0 으로 절삭.
+     *    데이터가 적어 요일계수를 못 구하면(출고일 &lt; 3) 과거 방식(이동평균+추세)으로 폴백.</p>
      */
     private List<Map<String, Object>> buildForecast(List<Map<String, Object>> daily, int days) {
         List<Map<String, Object>> fc = new ArrayList<>();
         if (daily == null || daily.isEmpty()) return fc;
 
-        int window = Math.min(7, daily.size());
-        double sum = 0.0;
-        for (int i = daily.size() - window; i < daily.size(); i++) {
-            sum += toDouble(daily.get(i).get("TON"));
-        }
-        double movAvg = window > 0 ? sum / window : 0.0;
-
-        // 최근 추세(선형 기울기) 소폭 반영
-        double slope = 0.0;
-        if (daily.size() >= 2) {
-            double first = toDouble(daily.get(Math.max(0, daily.size() - window)).get("TON"));
-            double last  = toDouble(daily.get(daily.size() - 1).get("TON"));
-            slope = (last - first) / Math.max(1, window - 1);
-        }
-
+        // ── 0) 마지막 실적일(예측 시작 기준) ──
         String lastDate = String.valueOf(daily.get(daily.size() - 1).get("RQSHPD"));
-        LocalDate cur;
-        try { cur = LocalDate.parse(lastDate, FMT); }
-        catch (Exception e) { cur = LocalDate.now(); }
+        LocalDate lastD;
+        try { lastD = LocalDate.parse(lastDate, FMT); }
+        catch (Exception e) { lastD = LocalDate.now(); }
 
+        // ── 1) 출고일(TON>0)만 추출 — 베이스라인/추세 왜곡 방지 ──
+        List<Double> shipTons = new ArrayList<>();      // 출고일 톤
+        List<Integer> shipIdx = new ArrayList<>();      // 전체 시계열 내 인덱스(추세 회귀용 x)
+        // 요일별 합계/건수(요일 계수용). 1=월 … 7=일 (ISO) 로 통일.
+        double[] dowSum = new double[8];
+        int[]    dowCnt = new int[8];
+        for (int i = 0; i < daily.size(); i++) {
+            double ton = toDouble(daily.get(i).get("TON"));
+            if (ton <= 0) continue;                      // 출고 없는 날 제외
+            shipTons.add(ton);
+            shipIdx.add(i);
+            try {
+                int dow = LocalDate.parse(String.valueOf(daily.get(i).get("RQSHPD")), FMT)
+                              .getDayOfWeek().getValue();   // 1=월 … 7=일
+                dowSum[dow] += ton; dowCnt[dow]++;
+            } catch (Exception ignore) { /* 날짜 파싱 실패 시 요일 집계 생략 */ }
+        }
+
+        // ── 2) 베이스라인 = 최근 출고일들의 평균(최대 10 출고일) ──
+        int n = shipTons.size();
+        if (n == 0) return fc;                           // 출고 전무 → 예측 불가(빈 결과)
+        int w = Math.min(10, n);
+        double base = 0.0;
+        for (int i = n - w; i < n; i++) base += shipTons.get(i);
+        base /= w;
+
+        // ── 3) 추세 = 출고일 시계열의 최소제곱 회귀 기울기(완만 반영) ──
+        double slope = 0.0;
+        if (n >= 2) {
+            double mx = 0, my = 0;
+            for (int i = 0; i < n; i++) { mx += shipIdx.get(i); my += shipTons.get(i); }
+            mx /= n; my /= n;
+            double num = 0, den = 0;
+            for (int i = 0; i < n; i++) {
+                double dx = shipIdx.get(i) - mx;
+                num += dx * (shipTons.get(i) - my);
+                den += dx * dx;
+            }
+            if (den > 0) slope = num / den;              // 인덱스(일) 1당 톤 변화
+        }
+
+        // ── 4) 요일 계수 = 요일평균 / 전체출고일평균 (seasonality) ──
+        //   출고일 전체 평균(요일 무관)
+        double allAvg = 0.0; for (double t : shipTons) allAvg += t; allAvg /= n;
+        double[] dowFactor = new double[8];
+        boolean useSeasonality = n >= 3 && allAvg > 0;    // 데이터 적으면 폴백
+        if (useSeasonality) {
+            for (int d = 1; d <= 7; d++) {
+                dowFactor[d] = (dowCnt[d] > 0) ? (dowSum[d] / dowCnt[d]) / allAvg : 0.0;
+                // 과도한 튐 방지(0 ~ 2.0 clamp): 특정 요일 한두건이 과대 반영되는 것 억제
+                if (dowFactor[d] > 2.0) dowFactor[d] = 2.0;
+            }
+        }
+
+        // ── 5) 향후 days 일 예측 ──
+        LocalDate cur = lastD;
         for (int i = 1; i <= days; i++) {
             cur = cur.plusDays(1);
-            double pred = movAvg + slope * i * 0.5;      // 추세 반영(과도 외삽 방지 계수 0.5)
+            // 추세 보정은 과열 방지 위해 0.5 계수(기존 정책 유지)
+            double trended = base + slope * i * 0.5;
+            double pred;
+            if (useSeasonality) {
+                int dow = cur.getDayOfWeek().getValue();  // 1=월 … 7=일
+                pred = trended * dowFactor[dow];          // 요일 패턴 반영
+            } else {
+                pred = trended;                           // 폴백(요일 무시)
+            }
             if (pred < 0) pred = 0;
             Map<String, Object> m = new LinkedHashMap<>();
-            m.put("RQSHPD", cur.format(FMT));
-            m.put("TON",    Math.round(pred * 10.0) / 10.0);
+            m.put("RQSHPD",   cur.format(FMT));
+            m.put("TON",      Math.round(pred * 10.0) / 10.0);
             m.put("FORECAST", true);
             fc.add(m);
         }
