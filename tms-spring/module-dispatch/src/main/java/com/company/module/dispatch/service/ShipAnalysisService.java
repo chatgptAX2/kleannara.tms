@@ -48,9 +48,12 @@ public class ShipAnalysisService {
         "LEFT JOIN KNRAWMS.BZPTN CT ON CT.PTNRKY = SH.DPTNKY AND CT.PTNRTY = 'CT' " +
         "LEFT JOIN KNRAWMS.TMS_PS_DISPATCH_H PH ON PH.DISPATCH_NO = SI.STDLNR ";
 
-    /** SAP 전송완료(STKNUM 채번) + 기간 필터. (오라클 '' = NULL 함정 회피: <> ' ') */
+    /** SAP 전송완료(STKNUM 채번) + 기간 필터.
+     *  [버그수정] 오라클은 '' = NULL 이라 TRIM(X) <> '' 는 'X <> NULL' → 항상 UNKNOWN →
+     *    모든 행 탈락(출고실적 전체 0/데이터없음 증상). STKNUM 은 NOT NULL DEFAULT ' '(공백1칸)
+     *    이므로 '채번됨'은 공백1칸과 다른지로 판정한다: <> ' '. (주석과 코드가 반대였던 것을 교정) */
     private static final String SAP_DONE_WHERE =
-        "WHERE SI.STKNUM IS NOT NULL AND TRIM(SI.STKNUM) <> '' " +
+        "WHERE SI.STKNUM IS NOT NULL AND TRIM(SI.STKNUM) <> ' ' " +
         "  AND SH.RQSHPD >= ? AND SH.RQSHPD <= ? ";
 
     /**
@@ -192,7 +195,7 @@ public class ShipAnalysisService {
             "WHERE PH.RQSHPD >= ? AND PH.RQSHPD <= ? " +
             "  AND NVL(PH.STATUS,'DRAFT') <> 'CANCELLED' " +
             "  AND PH.DISPATCH_NO IN (SELECT DISTINCT STDLNR FROM KNRAWMS.TMS_SHPDI " +
-            "        WHERE STKNUM IS NOT NULL AND TRIM(STKNUM) <> '' AND STDLNR IS NOT NULL) " +
+            "        WHERE STKNUM IS NOT NULL AND TRIM(STKNUM) <> ' ' AND STDLNR IS NOT NULL) " +
             "  AND PH.CARTYPE IS NOT NULL " +
             "GROUP BY NVL(PH.CARTYPE,'미지정') ORDER BY CAR_CNT DESC";
         List<Map<String, Object>> loadRateRows = safeQueryList(loadRateSql, r[0], r[1]);
@@ -240,7 +243,7 @@ public class ShipAnalysisService {
             "FROM ( " +
             "  SELECT SI.SVBELN, COUNT(DISTINCT SI.STKNUM) AS STK_CNT " +
             BASE_FROM + SAP_DONE_WHERE + scopeF +
-            "    AND SI.SVBELN IS NOT NULL AND TRIM(SI.SVBELN) <> '' " +
+            "    AND SI.SVBELN IS NOT NULL AND TRIM(SI.SVBELN) <> ' ' " +
             "  GROUP BY SI.SVBELN " +
             ")";
         Map<String, Object> splitRow = safeQueryForMap(splitSql, r[0], r[1]);
