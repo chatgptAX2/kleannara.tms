@@ -22411,7 +22411,18 @@ async function psopSaveAutoResult(vehicles, autoMeta) {
       material_type: v.material_type,
       // 배차방법(자동) + 제약조건 메타 (선적목록 배지/제약조건 확인용)
       _dispatchMethod: 'AUTO',
-      _autoMeta:       autoMeta || { method: 'AUTO' },
+      // [적재뷰 제약전달 버그수정] 저장 버튼의 onclick 직렬화(JSON.stringify+&quot; 치환) 경유로
+      //   autoMeta.constraints 가 유실되면, pending 적재뷰(_lvExtractLoadConstraints)가
+      //   BOARD_MAX_STACK_TIER 등 제약을 0(제한없음)으로 받아 '단'이 2단으로 잘못 그려진다.
+      //   → autoMeta.constraints 가 비면 서버 응답 원본 전역 스냅샷(lastAppliedConstraints)으로
+      //     복구해 constraints 를 항상 보존한다. (시각화 전용 — 배차 로직/저장 payload 무영향)
+      _autoMeta: (() => {
+        const _am = autoMeta || { method: 'AUTO' };
+        if (!_am.constraints && psopState.lastAppliedConstraints) {
+          return { ..._am, constraints: psopState.lastAppliedConstraints };
+        }
+        return _am;
+      })(),
       // [배차차단] 미리보기 높이초과 배차차단 여부 보존 → 배차저장(TEMP→DRAFT) payload 로 전달해 BLOCKED_YN 저장.
       _blocked:        (v.dispatch_blocked === true) ? 'Y' : 'N',
       dispatch_blocked: (v.dispatch_blocked === true),
