@@ -32310,6 +32310,7 @@ function _saRenderForecast(d){
 function _saDonut(id, labels, data, unit){
   _saDestroy(id); const cv=document.getElementById(id); if(!cv) return;
   if(!labels.length){ _saEmpty(cv); return; }
+  _saClearEmpty(cv);
   _saCharts[id]=new Chart(cv,{type:'doughnut',
     data:{labels,datasets:[{data,backgroundColor:labels.map((_,i)=>_SA_PALETTE[i%_SA_PALETTE.length]),borderColor:_saCssVar('--surface','#141c2e'),borderWidth:2}]},
     options:{responsive:true,maintainAspectRatio:false,cutout:'58%',
@@ -32319,6 +32320,7 @@ function _saDonut(id, labels, data, unit){
 function _saBar(id, labels, data, label, horizontal){
   _saDestroy(id); const cv=document.getElementById(id); if(!cv) return;
   if(!labels.length){ _saEmpty(cv); return; }
+  _saClearEmpty(cv);
   _saCharts[id]=new Chart(cv,{type:'bar',
     data:{labels,datasets:[{label,data,backgroundColor:labels.map((_,i)=>_SA_PALETTE[i%_SA_PALETTE.length]),borderRadius:5,maxBarThickness:38}]},
     options:{responsive:true,maintainAspectRatio:false,indexAxis:horizontal?'y':'x',
@@ -32329,6 +32331,7 @@ function _saBar(id, labels, data, label, horizontal){
 function _saDaily(id, daily, fcast){
   _saDestroy(id); const cv=document.getElementById(id); if(!cv) return;
   if(!daily.length){ _saEmpty(cv); return; }
+  _saClearEmpty(cv);
   // 실적 + 예측을 한 X축에 연결: 실적 labels + 예측 labels
   const actLabels=daily.map(x=>_saFmtDate(x.RQSHPD).slice(5));
   const fcLabels=fcast.map(x=>_saFmtDate(x.RQSHPD).slice(5));
@@ -32383,9 +32386,33 @@ function _saDaily(id, daily, fcast){
       scales:{x:{ticks:{color:_saTick(),font:{size:9},maxRotation:60,minRotation:0},grid:{color:_saGrid()}},
               y:{ticks:{color:_saTick(),font:{size:10}},grid:{color:_saGrid()},beginAtZero:true}}}});
 }
+/* [버그수정] 과거엔 parent.innerHTML 을 교체해 <canvas> 요소 자체를 DOM 에서 삭제했다.
+   그 결과 '데이터 없는 기간'을 한 번이라도 조회하면 canvas 가 사라져, 이후 데이터 있는
+   기간으로 재조회해도 getElementById(canvasId)=null → 차트가 영영 안 그려졌다
+   (적재효율 등 일부 차트만 '데이터 없음' 고착). 대시보드 PR#699 와 동일한 함정.
+   → canvas 는 보존(숨김)하고 형제 오버레이로 메시지만 표시. 데이터가 생기면
+     _saClearEmpty() 가 오버레이 제거 + canvas 복구. */
 function _saEmpty(cv){
-  const ctx=cv.getContext('2d'); ctx.clearRect(0,0,cv.width,cv.height);
-  const p=cv.parentElement; if(p){ p.innerHTML='<div style="display:flex;align-items:center;justify-content:center;height:100%;color:var(--text3);font-size:12px">데이터 없음</div>'; }
+  if(!cv) return;
+  const ctx=cv.getContext('2d'); try{ ctx.clearRect(0,0,cv.width,cv.height); }catch(_e){}
+  const p=cv.parentElement; if(!p) return;
+  if(getComputedStyle(p).position==='static') p.style.position='relative';
+  cv.style.visibility='hidden';
+  let ov=p.querySelector('.sa-nodata-ov');
+  if(!ov){
+    ov=document.createElement('div');
+    ov.className='sa-nodata-ov';
+    ov.style.cssText='position:absolute;inset:0;display:flex;align-items:center;justify-content:center;color:var(--text3);font-size:12px;pointer-events:none';
+    p.appendChild(ov);
+  }
+  ov.textContent='데이터 없음';
+}
+/* 데이터가 생겼을 때 '데이터 없음' 오버레이 제거 + canvas 복구 */
+function _saClearEmpty(cv){
+  if(!cv) return;
+  cv.style.visibility='';
+  const p=cv.parentElement; const ov=p&&p.querySelector('.sa-nodata-ov');
+  if(ov) ov.remove();
 }
 
 /* ── 진입점 ── */
