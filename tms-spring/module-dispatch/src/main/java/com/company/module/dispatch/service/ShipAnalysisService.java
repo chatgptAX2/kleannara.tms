@@ -142,13 +142,21 @@ public class ShipAnalysisService {
         out.put("rangeFrom", r[0]);
         out.put("rangeTo",   r[1]);
 
-        // ── 지역별 출고비율 (납품처코드 앞2자리) ──
+        // ── 지역별 출고비율 ──
+        //   [기준 통일 — 대시보드 PR#702 와 동일] 과거엔 납품처코드 앞2자리(SUBSTR(DPTNKY,1,2))라
+        //     'P2','10' 같은 코드조각이 지역으로 떠 의미가 없었다. 진짜 권역은 납품처 우편번호로
+        //     공통코드(CMCDV, CMCDKY='TMS_REGION')에 우편번호 '범위(USARG3~USARG4)'로 매핑돼 있다
+        //     (샘플: 46719 → '부산'). BASE_FROM 에 이미 BZPTN CT(PTNRTY='CT') 가 조인돼 있어
+        //     CT.POSTCD 로 우편번호를 얻고, 범위에 드는 CDESC2(권역명)를 스칼라 서브쿼리로 구한다.
+        //   · POSTCD 미등록/범위밖은 '미지정'.
+        String regionExpr =
+            "NVL((SELECT MIN(c.CDESC2) FROM KNRAWMS.CMCDV c " +
+            "      WHERE c.CMCDKY='TMS_REGION' AND c.USARG3 <= CT.POSTCD AND CT.POSTCD <= c.USARG4), '미지정')";
         String regionSql =
-            "SELECT NVL(SUBSTR(SH.DPTNKY,1,2),'기타') AS REGION, " +
-            "  COUNT(DISTINCT SI.STKNUM) AS SHIP_CNT, " +
-            "  ROUND(SUM(" + LINE_KG + ")/1000, 1) AS TON " +
+            "SELECT REGION, COUNT(DISTINCT STKNUM) AS SHIP_CNT, ROUND(SUM(LKG)/1000,1) AS TON FROM ( " +
+            "  SELECT " + regionExpr + " AS REGION, SI.STKNUM AS STKNUM, " + LINE_KG + " AS LKG " +
             BASE_FROM + SAP_DONE_WHERE + scopeF +
-            "GROUP BY NVL(SUBSTR(SH.DPTNKY,1,2),'기타') ORDER BY TON DESC";
+            ") GROUP BY REGION ORDER BY TON DESC";
         out.put("region", safeQueryList(regionSql, r[0], r[1]));
 
         // ── 톤수(차량유형)별 출고 비중 ── (배차헤더 CARTYPE)
