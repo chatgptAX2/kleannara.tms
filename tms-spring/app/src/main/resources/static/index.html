@@ -15065,6 +15065,9 @@ async function psdShowAutoLoadImage(idx) {
     cartype: v.cartype,
     items: v.items || [],
     rqshpd: v.rqshpd || v.RQSHPD,
+    // [적재뷰 제약전달] 적재뷰(_lvExtractLoadConstraints)가 BOARD_MAX_STACK_TIER 등 제약을
+    //   받도록 _autoMeta 를 프록시 차량에 전이(미주입 시 제약 0으로 떨어져 '단' 2단 오표시).
+    _autoMeta: v._autoMeta,
   });
   psdState.vehicles = psdState.vehicles || [];
   const exIdx = psdState.vehicles.findIndex(x => x.dispatch_no === proxyNo);
@@ -20417,6 +20420,10 @@ async function psopShowLoadImage(pendingId) {
     cartype: v.cartype,
     items: v.items || [],
     rqshpd: v.rqshpd || v.RQSHPD,
+    // [적재뷰 제약전달] 적재뷰(_lvExtractLoadConstraints)가 BOARD_MAX_STACK_TIER 등 제약을
+    //   받도록 _autoMeta/applied_constraints 를 프록시 차량에 전이(없으면 전역 폴백 사용).
+    _autoMeta: v._autoMeta || (psopState.lastAppliedConstraints
+                 ? { method:'AUTO', constraints: psopState.lastAppliedConstraints } : undefined),
   });
   psdState.vehicles = psdState.vehicles || [];
   const exIdx = psdState.vehicles.findIndex(x => x.dispatch_no === proxyNo);
@@ -21848,6 +21855,13 @@ async function psopAutoDispatch(offline) {
     /* ★[합짐 제약 폴백] 적용 제약을 전역에 보관 — 이후 복원/재조회로 차량별 _autoMeta 가
        유실돼도 _lvExtractLoadConstraints 가 이 값을 폴백으로 써 속합짐 제약을 유지한다. */
     if (data.applied_constraints) psopState.lastAppliedConstraints = data.applied_constraints;
+    /* ★[적재뷰 제약전달 버그수정] psd(psdShowAutoResultModal)와 동일하게 각 미리보기 차량 v 에
+       _autoMeta(= applied_constraints) 를 주입한다. 미주입 시 저장 전 적재뷰의
+       _lvExtractLoadConstraints 가 BOARD_MAX_STACK_TIER 등 제약을 못 받아 0(제한없음)으로
+       계산 → '단(PLT)' 이 높이상한까지 2단으로 잘못 그려졌다(백엔드는 1단 정상, 시각화만 오류).
+       ※ 시각화(미리보기 적재뷰) 전용 — 배차 로직/저장 payload 에는 영향 없음. */
+    const _autoMetaPsop = { method:'AUTO', constraints: data.applied_constraints || null };
+    (data.vehicles || []).forEach(v => { if (v && !v._autoMeta) v._autoMeta = _autoMetaPsop; });
     psopShowAutoResultModal(data.vehicles || [], objNm, isPartial ? targets.length : null, autoMeta);
   } catch(e) {
     if (statusEl) statusEl.textContent = '';
