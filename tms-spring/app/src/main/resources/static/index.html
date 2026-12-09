@@ -32023,6 +32023,8 @@ function renderShipAnalysis() {
         <div class="sa-card-hdr"><span class="sa-card-title">⚖️ 적재효율 분석 (차종별)</span><span class="sa-card-sub" id="sa-loadrate-sub">—</span></div>
         <div class="sa-chart-wrap"><canvas id="sa-chart-loadrate"></canvas></div>
         <div id="sa-loadrate-note" style="font-size:11px;color:var(--text3);padding:6px 10px 2px"></div>
+        <!-- [B-드릴다운] 저적재 배차 상세 목록 (클릭 시 인라인 펼침) -->
+        <div id="sa-lowload-detail" style="display:none;margin:4px 10px 8px;border-top:1px dashed var(--border);padding-top:8px"></div>
       </div>
       <!-- [C] 상위 납품처 Top 10 -->
       <div class="sa-card">
@@ -32132,6 +32134,46 @@ function _saShpmtyName(code){
   return _SA_SHPMTY_LABELS[k] || (k === '' ? '기타' : k);
 }
 
+/* [저적재 드릴다운] 저적재 배차 상세 목록 보관 + 인라인 펼침 토글.
+   적재효율 분석 전용(타 화면 영향 없음). 차량번호/SAP선적번호/납품처/차종/적재율 표시. */
+let _saLowLoadRows = [];
+function _saToggleLowLoad(){
+  const box = document.getElementById('sa-lowload-detail');
+  if (!box) return;
+  // 열려 있으면 닫기(토글)
+  if (box.style.display !== 'none' && box.innerHTML.trim() !== '') {
+    box.style.display = 'none'; box.innerHTML = ''; return;
+  }
+  const rows = _saLowLoadRows || [];
+  if (!rows.length) {
+    box.style.display = 'block';
+    box.innerHTML = '<div style="color:var(--text3);font-size:11px;padding:8px 0;text-align:center">저적재 배차 상세 데이터가 없습니다.</div>';
+    return;
+  }
+  const fmtRate = v => (v==null?'-':`${Number(v).toFixed(1)}%`);
+  const rateColor = v => (v==null?'var(--text3)': (Number(v)<30?'#ef4444': Number(v)<50?'#f59e0b':'#0ea5e9'));
+  const body = rows.map((x,i)=>`<tr>
+      <td style="padding:4px 6px;text-align:center;color:var(--text3)">${i+1}</td>
+      <td style="padding:4px 6px;font-family:monospace">${x.CARNO||'-'}</td>
+      <td style="padding:4px 6px;font-family:monospace;color:var(--primary)">${x.STKNUM||'-'}</td>
+      <td style="padding:4px 6px;text-align:left">${x.DPTNM||'-'}</td>
+      <td style="padding:4px 6px;text-align:center">${x.CARTYPE||'-'}</td>
+      <td style="padding:4px 6px;text-align:right">${_saFmt(x.TOTAL_TON)}/${_saFmt(x.LOAD_TON)}</td>
+      <td style="padding:4px 6px;text-align:right;font-weight:700;color:${rateColor(x.RATE)}">${fmtRate(x.RATE)}</td>
+      <td style="padding:4px 6px;text-align:center;color:var(--text2)">${_saFmtDate(x.RQSHPD)}</td>
+    </tr>`).join('');
+  box.style.display = 'block';
+  box.innerHTML =
+    `<div style="font-size:11px;color:var(--text2);margin-bottom:4px">저적재 배차 상세 (적재율 낮은 순, 최대 100건 · 차량번호/SAP선적번호/납품처)</div>`
+    + `<div style="max-height:260px;overflow:auto">`
+    + `<table class="sa-tbl" style="font-size:11px;width:100%"><thead><tr>`
+    + `<th style="padding:4px 6px">#</th><th style="padding:4px 6px">차량번호</th>`
+    + `<th style="padding:4px 6px">SAP선적번호</th><th style="padding:4px 6px">납품처</th>`
+    + `<th style="padding:4px 6px">차종</th><th style="padding:4px 6px">실적재/최대(톤)</th>`
+    + `<th style="padding:4px 6px">적재율</th><th style="padding:4px 6px">납품요청일</th>`
+    + `</tr></thead><tbody>${body}</tbody></table></div>`;
+}
+
 function _saRenderAgg(d){
   const region=d.region||[], cartype=d.cartype||[], shpmty=d.shpmty||[];
   const rSub=document.getElementById('sa-region-sub'); if(rSub) rSub.textContent=`${region.length}개 지역`;
@@ -32151,16 +32193,30 @@ function _saRenderAgg(d){
   if (lrSub) lrSub.textContent = (ls.avgRate != null ? `평균 ${ls.avgRate}%` : '데이터 없음');
   _saBar('sa-chart-loadrate', loadRate.map(x=>x.CARTYPE), loadRate.map(x=>Number(x.AVG_RATE)||0), '평균 적재율(%)', true);
   const lrNote = document.getElementById('sa-loadrate-note');
+  // 저적재 드릴다운 데이터 보관(클릭 시 인라인 펼침용)
+  _saLowLoadRows = d.lowLoadList || [];
+  const lowTh = (ls.lowThreshold != null) ? ls.lowThreshold : 50;   // 저적재 임계(%) — 백엔드 기준
   if (lrNote) {
     if (ls.carCnt > 0) {
-      const lowTxt = (ls.lowRatePct != null)
-        ? `저적재(70% 미만) <b style="color:#ef4444">${ls.lowCnt}대 (${ls.lowRatePct}%)</b> — 합짐/차종 하향 검토 대상`
-        : '';
+      let lowTxt = '';
+      if (ls.lowRatePct != null && ls.lowCnt > 0) {
+        // 저적재 건수를 '클릭 가능한 링크'로 → 상세 목록 인라인 토글
+        lowTxt = `저적재(${lowTh}% 미만) `
+          + `<a href="javascript:void(0)" onclick="_saToggleLowLoad()" `
+          + `style="color:#ef4444;font-weight:700;text-decoration:underline;cursor:pointer" `
+          + `title="클릭하면 저적재 배차 상세 목록을 봅니다">${ls.lowCnt}대 (${ls.lowRatePct}%) ▾</a>`
+          + ` — 합짐/차종 하향 검토 대상`;
+      } else if (ls.lowRatePct != null) {
+        lowTxt = `저적재(${lowTh}% 미만) <b style="color:#10b981">0대</b>`;
+      }
       lrNote.innerHTML = `선적완료 배차 ${_saFmt(ls.carCnt)}대 기준 · ${lowTxt}`;
     } else {
       lrNote.innerHTML = '적재율 집계 가능한 선적완료 배차가 없습니다.';
     }
   }
+  // 재조회 시 열려있던 상세는 닫고 초기화(데이터 갱신 일관성)
+  const lowDetail = document.getElementById('sa-lowload-detail');
+  if (lowDetail) { lowDetail.style.display = 'none'; lowDetail.innerHTML = ''; }
 
   // [C] 상위 납품처 Top 10 테이블
   const tp = d.topPartner||[];

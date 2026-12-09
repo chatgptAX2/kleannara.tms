@@ -40,6 +40,10 @@ public class ShipAnalysisService {
 
     private static final DateTimeFormatter FMT = DateTimeFormatter.ofPattern("yyyyMMdd");
 
+    /** 저적재 판정 임계값(%) — 이 값 미만 적재율을 '저적재'로 본다. (사용자 확정: 50%)
+     *  적재효율 요약(저적재 대수/비율)과 저적재 드릴다운 목록이 '동일 기준'을 쓰도록 상수화. */
+    private static final int LOW_LOAD_THRESHOLD = 50;
+
     // ══════════════════════════════════════════════════════════════
     //  [근본대책] '채번됨(값이 비어있지 않음)' 판정 표준 헬퍼
     //    ─ 적용 범위: 본 서비스(ShipAnalysisService) 내부로 한정. 다른 화면/모듈에는
@@ -205,14 +209,17 @@ public class ShipAnalysisService {
         //    · 적재율 = TOTAL_KG / LOAD_KG × 100 (LOAD_KG=차량 적재가능중량). LOAD_KG>0 만.
         //    · 출고 라인(SI)과 조인하지 않고, 해당 기간 'SAP 선적완료된 배차'만 대상으로
         //      차종별 집계한다(배차 1건=행 1개라 라인조인 시 중복증식 방지).
-        //    · 저적재(70% 미만) 차량 비율 → 개선 포인트(합짐/차종 하향 여지) 도출.
+        //    · 저적재(LOW_LOAD_THRESHOLD 미만) 차량 비율 → 개선 포인트(합짐/차종 하향 여지) 도출.
         // ══════════════════════════════════════════════════════════════
         // 차종별 적재율: 선적완료(STKNUM 채번)된 배차만. SI→PH 역방향으로 선적완료 배차 식별.
+        //   [저적재 기준] 사용자 확정값 50%. 요약/상세 드릴다운과 '동일 기준'으로 통일하기 위해
+        //     상수(LOW_LOAD_THRESHOLD)로 관리한다.
+        final int LOW = LOW_LOAD_THRESHOLD;   // 저적재 임계(%) = 50
         String loadRateSql =
             "SELECT NVL(PH.CARTYPE,'미지정') AS CARTYPE, " +
             "  COUNT(*) AS CAR_CNT, " +
             "  ROUND(AVG(CASE WHEN PH.LOAD_KG>0 THEN PH.TOTAL_KG/PH.LOAD_KG*100 END),1) AS AVG_RATE, " +
-            "  SUM(CASE WHEN PH.LOAD_KG>0 AND PH.TOTAL_KG/PH.LOAD_KG*100 < 70 THEN 1 ELSE 0 END) AS LOW_CNT " +
+            "  SUM(CASE WHEN PH.LOAD_KG>0 AND PH.TOTAL_KG/PH.LOAD_KG*100 < " + LOW + " THEN 1 ELSE 0 END) AS LOW_CNT " +
             "FROM KNRAWMS.TMS_PS_DISPATCH_H PH " +
             "WHERE PH.RQSHPD >= ? AND PH.RQSHPD <= ? " +
             "  AND NVL(PH.STATUS,'DRAFT') <> 'CANCELLED' " +
@@ -236,7 +243,41 @@ public class ShipAnalysisService {
         loadSummary.put("avgRate",     rateN > 0 ? Math.round(rateSum / rateN * 10.0) / 10.0 : null);
         loadSummary.put("lowCnt",      totLow);
         loadSummary.put("lowRatePct",  totCar > 0 ? Math.round((double) totLow / totCar * 1000.0) / 10.0 : null);
+        loadSummary.put("lowThreshold", LOW);   // 프론트 문구/드릴다운 기준 표시용
         out.put("loadSummary", loadSummary);
+
+        // ── [B-드릴다운] 저적재(LOW% 미만) 배차 상세 목록 ──
+        //   "저적재가 어느 선적·납품처인지" 확인용. 적재율 오름차순(가장 낮은 것부터).
+        //   차량번호 = 배차단위 PH.NOTE(배차확정 탭과 동일 기준, SHPOKY 단위 폴백 미사용).
+        //   SAP선적번호/납품처명은 해당 배차(STDLNR)의 출고라인(SI)·거래처(CT)에서 취득.
+        String lowListSql =
+            "SELECT * FROM ( " +
+            "  SELECT PH.DISPATCH_NO AS STDLNR, " +
+            "    NVL(MAX(NULLIF(TRIM(PH.NOTE),' ')), '-') AS CARNO, " +      // 차량번호
+            "    NVL(MAX(si.STKNUM), '-') AS STKNUM, " +                       // SAP선적번호
+            "    NVL(MAX(si.DPTNM), '-') AS DPTNM, " +                         // 납품처명
+            "    NVL(PH.CARTYPE,'미지정') AS CARTYPE, " +                      // 차종(톤수)
+            "    ROUND(PH.TOTAL_KG/1000, 2) AS TOTAL_TON, " +                  // 실적재(톤)
+            "    ROUND(PH.LOAD_KG/1000, 2)  AS LOAD_TON, " +                   // 최대적재(톤)
+            "    ROUND(PH.TOTAL_KG/PH.LOAD_KG*100, 1) AS RATE, " +            // 적재율(%)
+            "    MAX(si.RQSHPD) AS RQSHPD " +                                  // 납품요청일
+            "  FROM KNRAWMS.TMS_PS_DISPATCH_H PH " +
+            "  JOIN ( " +
+            "    SELECT SI.STDLNR, MAX(SI.STKNUM) AS STKNUM, " +
+            "           MAX(COALESCE(CT.NAME01, SH.DPTNKY)) AS DPTNM, MAX(SH.RQSHPD) AS RQSHPD " +
+            "    FROM KNRAWMS.TMS_SHPDI SI " +
+            "    JOIN KNRAWMS.TMS_SHPDH SH ON SI.SHPOKY = SH.SHPOKY " +
+            "    LEFT JOIN KNRAWMS.BZPTN CT ON CT.PTNRKY = SH.DPTNKY AND CT.PTNRTY = 'CT' " +
+            "    WHERE " + notEmpty("SI.STKNUM") + " AND SI.STDLNR IS NOT NULL AND SI.STDLNR <> ' ' " +
+            "    GROUP BY SI.STDLNR " +
+            "  ) si ON si.STDLNR = PH.DISPATCH_NO " +
+            "  WHERE PH.RQSHPD >= ? AND PH.RQSHPD <= ? " +
+            "    AND NVL(PH.STATUS,'DRAFT') <> 'CANCELLED' " +
+            "    AND PH.LOAD_KG > 0 AND PH.TOTAL_KG/PH.LOAD_KG*100 < " + LOW + " " +
+            "  GROUP BY PH.DISPATCH_NO, PH.CARTYPE, PH.TOTAL_KG, PH.LOAD_KG " +
+            "  ORDER BY RATE ASC " +
+            ") WHERE ROWNUM <= 100";
+        out.put("lowLoadList", safeQueryList(lowListSql, r[0], r[1]));
 
         // ══════════════════════════════════════════════════════════════
         //  [C] 상위 납품처 Top 10 (톤/선적건수) — 집중도 분석(실집계)
