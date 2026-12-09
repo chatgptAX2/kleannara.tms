@@ -18,9 +18,16 @@ import java.util.*;
 public class DashboardService {
 
     private final JdbcTemplate jdbcTemplate;
+    // [진단용] 배차확정(SAP선적) 탭이 STKNUM 저장/조회에 쓰는 wms 커넥션.
+    //   대시보드는 tmsJdbcTemplate 로 STKNUM 을 읽는데 배차완료가 0 으로 나오는 원인이
+    //   'DataSource(커넥션) 차이' 때문인지 운영 로그로 1회 확정하기 위해 임시 주입한다.
+    //   (원인 확정 후 제거 예정 — 두 DS 는 설정상 동일 Oracle/계정)
+    private final JdbcTemplate wmsJdbcTemplate;
 
-    public DashboardService(@Qualifier("tmsJdbcTemplate") JdbcTemplate jdbcTemplate) {
-        this.jdbcTemplate = jdbcTemplate;
+    public DashboardService(@Qualifier("tmsJdbcTemplate") JdbcTemplate jdbcTemplate,
+                            @Qualifier("wmsJdbcTemplate") JdbcTemplate wmsJdbcTemplate) {
+        this.jdbcTemplate    = jdbcTemplate;
+        this.wmsJdbcTemplate = wmsJdbcTemplate;
     }
 
     private static final DateTimeFormatter FMT = DateTimeFormatter.ofPattern("yyyyMMdd");
@@ -311,6 +318,60 @@ public class DashboardService {
             "    GROUP BY SI.STDLNR\n" +
             ") s";
         Map<String, Object> todayRow = safeQueryForMap(todaySql, periodFrom, periodTo);
+
+        // ───────────────────────────────────────────────────────────
+        // [진단 로그 — 배차완료(STKNUM) 0 원인 규명용, 확정 후 제거 예정]
+        //   배차확정(SAP선적) 탭은 wmsJdbcTemplate 로 STKNUM 을 읽어 47건이 보이는데
+        //   대시보드는 tmsJdbcTemplate 로 읽어 0 으로 나온다. 원인 후보를 운영 로그 1회로
+        //   확정한다:
+        //     (a) DataSource(커넥션) 차이      : 같은 쿼리를 tms/wms 로 각각 실행해 건수 비교
+        //     (b) 날짜(RQSHPD) 필터 문제        : 날짜조건 없이 STKNUM 채번 배차수 확인
+        //     (c) STKNUM 이 어느 RQSHPD 에 있나 : 최근 STKNUM 채번 건의 실제 RQSHPD 샘플
+        try {
+            // 대시보드 배차완료 판정과 '완전히 동일한' STKNUM 채번 배차수 (날짜 필터 포함)
+            String diagCntSql =
+                "SELECT COUNT(*) FROM (\n" +
+                "  SELECT SI.STDLNR,\n" +
+                "         MAX(CASE WHEN SI.STKNUM IS NOT NULL AND TRIM(SI.STKNUM) <> '' THEN 1 ELSE 0 END) AS H\n" +
+                "  FROM KNRAWMS.TMS_SHPDI SI\n" +
+                "  JOIN KNRAWMS.TMS_SHPDH SH ON SI.SHPOKY = SH.SHPOKY\n" +
+                "  WHERE SH.RQSHPD >= ? AND SH.RQSHPD <= ?\n" +
+                "    AND SI.STDLNR IS NOT NULL AND SI.STDLNR <> ' '\n" +
+                "  GROUP BY SI.STDLNR\n" +
+                ") WHERE H = 1";
+            Integer tmsCnt = null, wmsCnt = null;
+            try { tmsCnt = jdbcTemplate.queryForObject(diagCntSql, Integer.class, periodFrom, periodTo); }
+            catch (Exception e) { log.warn("[DASH-DIAG] tms count err: {}", e.getMessage()); }
+            try { wmsCnt = wmsJdbcTemplate.queryForObject(diagCntSql, Integer.class, periodFrom, periodTo); }
+            catch (Exception e) { log.warn("[DASH-DIAG] wms count err: {}", e.getMessage()); }
+
+            // 날짜 필터 '없이' STKNUM 채번된 행이 아예 있는지 (tms/wms 각각)
+            String diagAnySql =
+                "SELECT COUNT(*) FROM KNRAWMS.TMS_SHPDI SI " +
+                "WHERE SI.STKNUM IS NOT NULL AND TRIM(SI.STKNUM) <> ' '";
+            Integer tmsAny = null, wmsAny = null;
+            try { tmsAny = jdbcTemplate.queryForObject(diagAnySql, Integer.class); } catch (Exception e) {}
+            try { wmsAny = wmsJdbcTemplate.queryForObject(diagAnySql, Integer.class); } catch (Exception e) {}
+
+            log.info("[DASH-DIAG] 기간={}~{} | STKNUM채번배차수 tms={} wms={} | 전체STKNUM행 tms={} wms={}",
+                     periodFrom, periodTo, tmsCnt, wmsCnt, tmsAny, wmsAny);
+
+            // STKNUM 이 실제 걸려있는 최근 샘플의 RQSHPD 를 wms 로 역추적(원인 c)
+            try {
+                List<Map<String,Object>> samp = wmsJdbcTemplate.queryForList(
+                    "SELECT SI.STKNUM, SI.STDLNR, MIN(SH.RQSHPD) AS RQSHPD\n" +
+                    "FROM KNRAWMS.TMS_SHPDI SI\n" +
+                    "JOIN KNRAWMS.TMS_SHPDH SH ON SI.SHPOKY = SH.SHPOKY\n" +
+                    "WHERE SI.STKNUM IS NOT NULL AND TRIM(SI.STKNUM) <> ' '\n" +
+                    "GROUP BY SI.STKNUM, SI.STDLNR\n" +
+                    "ORDER BY MIN(SH.RQSHPD) DESC\n" +
+                    "FETCH FIRST 5 ROWS ONLY");
+                log.info("[DASH-DIAG] wms 최근 STKNUM 샘플(RQSHPD 역추적)={}", samp);
+            } catch (Exception e) { log.warn("[DASH-DIAG] wms 샘플 err: {}", e.getMessage()); }
+        } catch (Exception diagEx) {
+            log.warn("[DASH-DIAG] 진단 로그 실패: {}", diagEx.getMessage());
+        }
+        // ───────────────────────────────────────────────────────────
 
         // 직전 동일기간 배차건수 (증감 비교) — 동일 기준(STDLNR 채번 단위)
         String yestSql =
