@@ -3186,6 +3186,29 @@ textarea.sql-input{width:100%;min-height:110px;padding:14px;background:var(--bg)
 .psd-auto-warn-item{font-size:11px;color:#b91c1c;padding:2px 0;line-height:1.55;font-weight:600}
 /* notes 내 경고 구분 */
 .psd-auto-note-item.is-warn{color:#b91c1c;font-weight:600}
+/* [드롭다운] 차량별 제약조건 토글 버튼 (헤더용) */
+.psop-note-toggle{
+  font-size:10px;font-weight:700;cursor:pointer;white-space:nowrap;
+  color:var(--primary-dark);background:var(--surface2);
+  border:1px solid var(--primary);border-radius:5px;
+  padding:2px 8px;display:inline-flex;align-items:center;gap:4px;line-height:1.2;
+}
+.psop-note-toggle:hover{background:var(--primary);color:#fff}
+.psop-note-cnt{
+  font-size:9px;font-weight:800;line-height:1;
+  color:#fff;background:var(--primary);border-radius:8px;
+  padding:1px 5px;min-width:14px;text-align:center;
+}
+.psop-note-toggle:hover .psop-note-cnt{background:#fff;color:var(--primary-dark)}
+/* [드롭다운] 전체 펼치기/닫기 버튼 그룹 (모달 상단 요약바) */
+.psop-note-allbtns{display:inline-flex;gap:4px;align-items:center}
+.psop-note-allbtn{
+  font-size:11px;font-weight:700;cursor:pointer;white-space:nowrap;
+  color:var(--primary-dark);background:var(--surface);
+  border:1px solid var(--primary);border-radius:5px;
+  padding:2px 9px;line-height:1.3;
+}
+.psop-note-allbtn:hover{background:var(--primary);color:#fff}
 
 /* ── 배차대상 차량 탭 테이블 ── */
 .psop-vt-wrap{flex:1;display:flex;flex-direction:column;min-height:0;padding:16px}
@@ -21832,6 +21855,61 @@ async function psopAutoDispatch(offline) {
   }
 }
 
+/* [제약조건 한글화] 자동배차 미리보기 '차량 노트(v.notes)'의 영문 코드 토큰/플래그를
+   사용자가 직관적으로 알 수 있는 한글명으로 '표시만' 변환한다.
+   ── 중요: 배차 로직/원본 데이터(v.notes)는 건드리지 않는다. 화면 렌더 시점에만 치환.
+   ── 매핑에 없는 토큰은 원문 유지(안전). HTML 이스케이프는 호출부에서 처리. */
+const _PSOP_NOTE_CODE_MAP = {
+  'MIN_VEHICLES':            '차량 최소화',
+  'MAX_FILL':                '적재율 최대화',
+  'MIN_COST':                '운송비 최소화',
+  'BOARD_BULK_INTEGER_ONLY': '판지 벌크 정수단위',
+  'BOARD_INNER_SPLIT_ALLOW': '속단위 분할허용',
+  '벌크PLT분할':             '벌크 PLT 분할',
+  '동적배차가능':            '동적배차 가능',
+  '3D-판지검증':             '3D 판지 적재검증',
+  '3D-원지검증':             '3D 원지 적재검증',
+  'DYNAMIC_YN':              '동적배차',
+  'ALLOW_MATERIAL_MIX':      '이종자재 혼적허용',
+  'MIX_UNIFIED_VEHICLE_YN':  '통합차량 혼적',
+};
+/* 한 줄 노트 문자열의 코드 토큰/플래그를 한글로 치환(표시용). 원본 불변. */
+function _psopHumanizeNote(text) {
+  let s = String(text == null ? '' : text);
+  // 1) 대괄호 토큰 [CODE] → [한글]  (영문/언더스코어/한글 혼합 코드 모두 대응)
+  s = s.replace(/\[([A-Za-z0-9_\-가-힣]+)\]/g, (m, code) => {
+    const kr = _PSOP_NOTE_CODE_MAP[code];
+    return kr ? `[${kr}]` : m;
+  });
+  // 2) 괄호 안/문장 내 'FLAG=값' 플래그 → '한글=값'
+  s = s.replace(/([A-Za-z_]{3,})=/g, (m, flag) => {
+    const kr = _PSOP_NOTE_CODE_MAP[flag];
+    return kr ? `${kr}=` : m;
+  });
+  return s;
+}
+/* [드롭다운] 차량별 제약조건 노트 펼침/닫기 토글 (한 대) */
+function psopToggleNote(btn) {
+  const card = btn && btn.closest('.psd-auto-veh');
+  const box  = card && card.querySelector('.psd-auto-notes');
+  if (!box) return;
+  const hidden = box.style.display === 'none';
+  box.style.display = hidden ? '' : 'none';
+  btn.textContent = hidden ? '제약조건 ▲' : '제약조건 ▾';
+  btn.setAttribute('aria-expanded', hidden ? 'true' : 'false');
+}
+/* [드롭다운] 모달 내 전체 제약조건 노트 펼치기/닫기 */
+function psopToggleAllNotes(expand) {
+  const modal = document.getElementById('psop-auto-modal');
+  if (!modal) return;
+  modal.querySelectorAll('.psd-auto-notes').forEach(box => {
+    box.style.display = expand ? '' : 'none';
+  });
+  modal.querySelectorAll('.psop-note-toggle').forEach(btn => {
+    btn.textContent = expand ? '제약조건 ▲' : '제약조건 ▾';
+  });
+}
+
 /* 자동배차 결과 미리보기 모달 (강화판: 원지/판지 구분, 여유중량, 2단높이, 치수정보) */
 /* objNm: 활성 목적식 표시명 (없으면 null), selectedCnt: 선택 배차 건수 (전체 배차 시 null) */
 /* autoMeta: 자동배차 제약조건 메타(선적목록 '자동' 배지·제약조건 확인용) */
@@ -21920,13 +21998,19 @@ function psopShowAutoResultModal(vehicles, objNm, selectedCnt, autoMeta) {
       ? `<span class="psd-ptnr-badge psd-ptnr-maxton">🚚 최대 ${maxTonLabel}</span>`
       : '';
 
-    // 주의사항 (경고 vs 일반 노트 분리)
+    // 주의사항 (경고 vs 일반 노트 분리) — [표시용] 코드 토큰을 한글명으로 치환(_psopHumanizeNote), 원본 불변
     const ptnrWarnSet = new Set(v.ptnr_warns || []);
-    const notesHtml = (v.notes||[]).length > 0
-      ? `<div class="psd-auto-notes">${(v.notes||[]).map(n => {
+    const noteCnt     = (v.notes||[]).length;
+    // [드롭다운] 제약조건 영역: 기본 접힘(display:none). 차량별 토글/전체 토글로 펼침.
+    const notesHtml = noteCnt > 0
+      ? `<div class="psd-auto-notes" style="display:none">${(v.notes||[]).map(n => {
           const isWarn = ptnrWarnSet.has(n);
-          return `<div class="psd-auto-note-item${isWarn?' is-warn':''}">${isWarn?'🔴':'⚠'} ${n}</div>`;
+          return `<div class="psd-auto-note-item${isWarn?' is-warn':''}">${isWarn?'🔴':'⚠'} ${_psopHumanizeNote(n)}</div>`;
         }).join('')}</div>`
+      : '';
+    // [드롭다운] 차량별 제약조건 토글 버튼 (노트가 있을 때만). 클릭 시 psopToggleNote(this) 호출.
+    const noteToggleBtn = noteCnt > 0
+      ? `<button type="button" class="psop-note-toggle" aria-expanded="false" onclick="psopToggleNote(this)" title="제약조건 펼치기/닫기">제약조건 ▾<span class="psop-note-cnt">${noteCnt}</span></button>`
       : '';
 
     const origCnt   = (v.item_cnt||0) - (v.added_cnt||0);
@@ -22052,6 +22136,7 @@ function psopShowAutoResultModal(vehicles, objNm, selectedCnt, autoMeta) {
           <span class="veh-kg">/ ${psopFmtNum(loadCap)}KG · ${v.item_cnt}건</span>
           ${spareKg>0?`<span class="psd-auto-spare">여유 ${psopFmtNum(spareKg)}KG</span>`:''}
           ${v.overload ? `<span class="psd-auto-overload" style="display:inline-flex;align-items:center;gap:3px;font-size:11px;font-weight:800;color:#fff;background:#dc2626;border-radius:5px;padding:1px 7px;" title="적재중량이 차량 최대한도를 초과했습니다. 납품분할 또는 더 큰 차량 검토 필요(수동 확인).">⚠ 중량초과 ${loadCap>0?(usedKg/loadCap*100).toFixed(0):''}%</span>` : ''}
+          ${noteToggleBtn}
         </span>
       </div>
       ${loadBar}
@@ -22166,6 +22251,15 @@ function psopShowAutoResultModal(vehicles, objNm, selectedCnt, autoMeta) {
       </div>`;
   }
 
+  // [드롭다운] 노트(제약조건)가 있는 차량이 하나라도 있으면 전체 펼치기/닫기 버튼 노출
+  const anyNotes = vehicles.some(v => (v.notes||[]).length > 0);
+  const allToggleBtns = anyNotes
+    ? `<span class="psop-note-allbtns">
+         <button type="button" class="psop-note-allbtn" onclick="psopToggleAllNotes(true)" title="모든 차량 제약조건 펼치기">⊕ 전체 펼치기</button>
+         <button type="button" class="psop-note-allbtn" onclick="psopToggleAllNotes(false)" title="모든 차량 제약조건 닫기">⊖ 전체 닫기</button>
+       </span>`
+    : '';
+
   modal.innerHTML = `
     <div class="psd-modal" style="width:820px">
       <div class="psd-modal-hdr">
@@ -22175,6 +22269,7 @@ function psopShowAutoResultModal(vehicles, objNm, selectedCnt, autoMeta) {
       <div style="padding:10px 20px;background:var(--th-bg);border-bottom:1px solid var(--border);display:flex;align-items:center;gap:8px;flex-wrap:wrap">
         <span style="font-size:12px;font-weight:700;color:var(--text)">차량 ${totalVeh}대 · 문서 ${totalDoc}건 · 총 ${psopFmtNum(totalKg)} KG</span>
         ${typeSummary}${rollSummary}${addedSummary}${splitSummary}${overloadSummary}${blockedSummary}${ptnrWarnSummary}${deadlineSummary}${noForkSummary}
+        ${allToggleBtns}
         <div style="display:flex;gap:4px;flex-wrap:wrap;margin-left:auto">${summaryBadges}</div>
       </div>
       ${diagBanner}
