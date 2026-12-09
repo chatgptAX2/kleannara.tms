@@ -224,8 +224,12 @@ public class ShipmentService {
              .append(" AND SH.STATDO <> 'OCN'");
         // ── [PR-C 출고실적] SAP 선적번호(STKNUM) 채번 완료분만 조회 ──────────────
         //   STKNUM 은 NOT NULL DEFAULT ' ' 이므로 공백이 아니면 SAP 선적 채번 완료.
+        //   [버그수정] 오라클은 '' = NULL 이라 TRIM(STKNUM) <> '' == 'X <> NULL' → 항상
+        //     UNKNOWN → 모든 행 탈락(출고실적 조회가 항상 빈 결과)이 된다. STKNUM 은
+        //     공백1칸(' ')으로 저장되므로 '채번됨'은 <> ' ' 로 판정해야 한다.
+        //     (대시보드 PR#701 / 출고실적분석 PR#703 과 동일한 함정 교정)
         if (onlyShipped) {
-            where.append(" AND SI.STKNUM IS NOT NULL AND TRIM(SI.STKNUM) <> ''");
+            where.append(" AND SI.STKNUM IS NOT NULL AND TRIM(SI.STKNUM) <> ' '");
         }
         if (wareky != null) {
             where.append(where.length() == 0 ? " WHERE" : " AND").append(" SH.WAREKY = ?");
