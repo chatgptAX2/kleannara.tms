@@ -11649,7 +11649,9 @@ async function psdSearch() {
     if (!shpmtyAll && shpmtyChks.length > 0) {
       shpmtyChks.forEach(v => params.append('shpmty', v));
     }
-    const res  = await fetch(`/api/ps-dispatch/search?${params}`);
+    // [캐시금지] 조회 버튼마다 항상 최신 DB 상태를 받도록 브라우저 HTTP 캐시 차단
+    //   (GET 요청이라 브라우저가 과거 응답을 재사용하면 사용자/시점마다 목록이 달라 보임)
+    const res  = await fetch(`/api/ps-dispatch/search?${params}`, { cache: 'no-store' });
     const json = await res.json();
     if (!res.ok) throw new Error((json && json.message) || res.statusText);
     /* ApiResponse 래퍼 처리: { success, code, message, data: [...] } */
@@ -18640,7 +18642,8 @@ async function psopSearch() {
     if (!shpmtyAll && shpmtyChks.length > 0) {
       shpmtyChks.forEach(v => params.append('shpmty', v));
     }
-    const res  = await fetch(`/api/ps-dispatch/search?${params}`);
+    // [캐시금지] 조회마다 최신 DB 상태를 받도록 브라우저 HTTP 캐시 차단(psdSearch 와 동일)
+    const res  = await fetch(`/api/ps-dispatch/search?${params}`, { cache: 'no-store' });
     const json = await res.json();
     if (!res.ok) throw new Error((json && json.message) || res.statusText);
     /* ApiResponse 래퍼 처리: { success, code, message, data: [...] } */

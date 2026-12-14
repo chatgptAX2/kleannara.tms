@@ -6,6 +6,7 @@ import com.company.module.shipment.dto.ShipmentSearchRequest;
 import com.company.module.shipment.service.ShipmentService;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
+import org.springframework.http.CacheControl;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 
@@ -35,7 +36,11 @@ public class ShipmentController {
             @Valid @RequestBody ShipmentSearchRequest req) {
 
         Map<String, Object> result = shipmentService.getSchedule(req);
-        return ResponseEntity.ok(ApiResponse.success(result));
+        // [캐시금지] 선적목록은 사용자/시점마다 최신 DB 상태를 그대로 보여야 하므로
+        //   브라우저/프록시 HTTP 캐시를 원천 차단한다(서버 애플리케이션 캐시는 원래 없음).
+        return ResponseEntity.ok()
+                .cacheControl(CacheControl.noStore())
+                .body(ApiResponse.success(result));
     }
 
     /**
@@ -47,7 +52,10 @@ public class ShipmentController {
             @Valid @RequestBody ShipmentSearchRequest req) {
 
         Map<String, Object> result = shipmentService.getActual(req);
-        return ResponseEntity.ok(ApiResponse.success(result));
+        // [캐시금지] 출고실적도 최신 DB 상태 반영을 위해 HTTP 캐시를 원천 차단한다.
+        return ResponseEntity.ok()
+                .cacheControl(CacheControl.noStore())
+                .body(ApiResponse.success(result));
     }
 
     /**
