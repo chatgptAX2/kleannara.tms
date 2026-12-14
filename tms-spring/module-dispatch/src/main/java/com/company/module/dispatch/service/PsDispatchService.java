@@ -451,6 +451,61 @@ public class PsDispatchService {
             log.warn("[배차진단-지연승계] 진단 SELECT 실패(무시, 조회 흐름 유지): {}", dex.getMessage());
         }
 
+        // ── [중복진단-3안] 'TMS 원본분할행 ↔ SAP 신규행' 중복쌍 정밀 집계 (SELECT 전용, UPDATE 없음) ──
+        //   [배경] 배차저장(saveDispatch)은 TMS_SHPDI 에 TMS 자체 분할행(ORG_SVBELN 유지, STDLNR 채번)을
+        //     만들고, 이후 SAP 납품분할 결과를 WMS 가 '신규 SVBELN(NEW_SVBELN)' 행으로 TMS_SHPDI 에
+        //     비동기 INSERT 한다. 이때 TMS 원본분할행이 '대체(승계)'되지 못하면, 조회 목록에
+        //     (TMS가 만든 ORG_SVBELN 행) + (SAP가 돌려준 NEW_SVBELN 행) 이 '둘 다' 살아남아
+        //     납품문서 목록이 중복으로 보인다(사용자 보고: 사용자/시점마다 건수 상이).
+        //   [목적] 이 중복쌍이 실제로 몇 건/어느 문서에서 발생하는지 '운영 로그'로 정량 확보한다.
+        //     여기서는 데이터를 전혀 변경하지 않는다(과거 성급한 UPDATE 로 인한 배차소실 재발 방지).
+        //   [판정] TMS_PS_DISPATCH_SPLIT 의 (ORG_SVBELN/ORG_SPOSNR)=TMS원본, (NEW_SVBELN/NEW_SPOSNR)=SAP신규.
+        //     · 원본행 생존: oi.SVBELN=ORG_SVBELN AND oi.SPOSNR=ORG_SPOSNR, STATIT 정상, 수량>0
+        //     · 신규행 생존: ni.SVBELN=NEW_SVBELN AND ni.SPOSNR=NEW_SPOSNR, STATIT 정상, 수량>0
+        //     · 두 행이 '동시 생존' = 중복쌍.  Oracle 공백/NULL 안전 위해 TRIM(COALESCE(...)) 비교.
+        try {
+            @SuppressWarnings("unchecked")
+            List<Object[]> dupRows = tmsEm.createNativeQuery(
+                "SELECT s.ORG_SVBELN, s.ORG_SPOSNR, s.NEW_SVBELN, s.NEW_SPOSNR, s.STDLNR, " +
+                "       TRIM(COALESCE(oi.STDLNR,'')) AS ORG_STDLNR, " +
+                "       TRIM(COALESCE(ni.STDLNR,'')) AS NEW_STDLNR " +
+                "  FROM KNRAWMS.TMS_PS_DISPATCH_SPLIT s " +
+                // 원본(TMS 분할)행: ORG_SVBELN/ORG_SPOSNR 로 생존 조인
+                "  JOIN KNRAWMS.TMS_SHPDI oi " +
+                "    ON TRIM(oi.SVBELN) = TRIM(s.ORG_SVBELN) " +
+                "   AND TRIM(oi.SPOSNR) = TRIM(s.ORG_SPOSNR) " +
+                "   AND oi.STATIT NOT IN ('FCO','FCN') " +
+                "   AND (CASE WHEN TRIM(COALESCE(oi.SKUG05,''))='20' THEN COALESCE(oi.QTYORG,0) " +
+                "             ELSE COALESCE(oi.QTSHPO,0) END) > 0 " +
+                // 신규(SAP 수신)행: NEW_SVBELN/NEW_SPOSNR 로 생존 조인
+                "  JOIN KNRAWMS.TMS_SHPDI ni " +
+                "    ON TRIM(ni.SVBELN) = TRIM(s.NEW_SVBELN) " +
+                "   AND TRIM(ni.SPOSNR) = TRIM(s.NEW_SPOSNR) " +
+                "   AND ni.STATIT NOT IN ('FCO','FCN') " +
+                "   AND (CASE WHEN TRIM(COALESCE(ni.SKUG05,''))='20' THEN COALESCE(ni.QTYORG,0) " +
+                "             ELSE COALESCE(ni.QTSHPO,0) END) > 0 " +
+                // 원본≠신규(동일 SVBELN 자기참조 제외)인 '서로 다른 두 행'만 중복으로 집계
+                "  WHERE TRIM(COALESCE(s.ORG_SVBELN,'')) <> TRIM(COALESCE(s.NEW_SVBELN,'')) " +
+                "     OR TRIM(COALESCE(s.ORG_SPOSNR,'')) <> TRIM(COALESCE(s.NEW_SPOSNR,'')) " +
+                "  ORDER BY s.ORG_SVBELN, s.NEW_SVBELN")
+                .getResultList();
+            int dupCnt = dupRows.size();
+            StringBuilder dsb = new StringBuilder();
+            for (Object[] r : dupRows) {
+                if (dsb.length() >= 3000) { dsb.append("…(이하 생략)"); break; }
+                dsb.append("{원본(TMS)=").append(str(r[0])).append("/").append(str(r[1]))
+                   .append("[STDLNR=").append(str(r[5])).append("]")
+                   .append(" ↔ 신규(SAP)=").append(str(r[2])).append("/").append(str(r[3]))
+                   .append("[STDLNR=").append(str(r[6])).append("]")
+                   .append(" 매핑STDLNR=").append(str(r[4])).append("} ");
+            }
+            log.info("[중복진단-3안] 'TMS원본분할행 ↔ SAP신규행' 동시생존(중복) {}건 "
+                    + "(SELECT 전용, 데이터 변경 없음). 상세: {}",
+                    dupCnt, dsb.length() == 0 ? "(중복 없음)" : dsb.toString().trim());
+        } catch (Exception dex) {
+            log.warn("[중복진단-3안] 중복쌍 진단 SELECT 실패(무시, 조회 흐름 유지): {}", dex.getMessage());
+        }
+
         // ── 동적 WHERE 절 구성 (소프트파싱용 '? IS NULL OR ...' 고정조건 제거) ──
         //   값이 존재하는 필터만 WHERE 에 추가하여 불필요한 조건 평가를 없애고
         //   실행계획이 실제 조건에 맞게 최적화되도록 한다.

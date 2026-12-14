@@ -5,6 +5,7 @@ import com.company.module.dispatch.dto.*;
 import com.company.module.dispatch.service.PsDispatchService;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
+import org.springframework.http.CacheControl;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 
@@ -51,7 +52,12 @@ public class PsDispatchController {
         req.setStatus(status);
 
         List<PsDispatchDocResponse> rows = psDispatchService.searchDocs(req);
-        return ResponseEntity.ok(ApiResponse.success(rows));
+        // [캐시금지] 납품문서 목록은 GET 요청이라 브라우저/프록시가 응답을 캐시할 수 있어
+        //   사용자/시점마다 과거 결과가 보일 수 있다(선적목록이 사용자마다 다르게 조회되는 원인).
+        //   조회 버튼을 누를 때마다 항상 최신 DB 상태를 받도록 HTTP 캐시를 원천 차단한다.
+        return ResponseEntity.ok()
+                .cacheControl(CacheControl.noStore())
+                .body(ApiResponse.success(rows));
     }
 
     /**
