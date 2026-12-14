@@ -21493,10 +21493,18 @@ async function psopLoadModalConfirm() {
    - 정리: psopSaveDispatch() 성공 후
 ═══════════════════════════════════════════════════ */
 const PSOP_LS_KEY = 'psop_pending_vehicles';
+// ★[탭 세션 격리 — 요청2] PSOP 미저장(pending) 배차 상태는 sessionStorage 에 저장한다.
+//   [배경] 과거엔 localStorage 에 저장해, LNB 로 새 창(탭)을 열어 작업 후 탭을 '닫았다가
+//     다시 열어도' 이전 상태가 그대로 복원되어, 매번 새로고침·재조회를 해야 했다.
+//   [수정] sessionStorage 는 '탭(세션) 단위'라 탭을 닫으면 자동 폐기된다 → 탭 재오픈 시
+//     깨끗한 초기 상태로 시작(조회부터 다시). 같은 탭 내 날짜왕복/재조회 중의 pending 보존은
+//     세션이 유지되는 동안 그대로 동작하므로 기존 UX(동일 탭 내 유지)는 영향 없음.
+//   (컬럼너비/레이아웃 등 UI 환경설정은 계속 localStorage 유지 — 이 전환 대상 아님)
+const _psopPendingStore = window.sessionStorage;
 
 /**
- * 현재 psopState.vehicles 전체를 localStorage에 직렬화 저장.
- * STDLNR=null 인 미저장(pending) 차량만 영속 관리.
+ * 현재 psopState.vehicles 전체를 sessionStorage에 직렬화 저장.
+ * STDLNR=null 인 미저장(pending) 차량만 '현재 탭 세션' 동안 관리(탭 닫으면 자동 폐기).
  */
 function _psopSavePendingState() {
   try {
@@ -21533,16 +21541,16 @@ function _psopSavePendingState() {
         items:           v.items        || [],
       }));
     if (toSave.length > 0) {
-      localStorage.setItem(PSOP_LS_KEY, JSON.stringify({
+      _psopPendingStore.setItem(PSOP_LS_KEY, JSON.stringify({
         vehicles: toSave,
         // _pendingSeq 최댓값 저장 → 복원 시 중복 ID 방지
         seq: psopState._pendingSeq || 0,
       }));
     } else {
-      localStorage.removeItem(PSOP_LS_KEY);
+      _psopPendingStore.removeItem(PSOP_LS_KEY);
     }
   } catch(e) {
-    console.warn('[psop] localStorage 저장 실패', e);
+    console.warn('[psop] sessionStorage 저장 실패', e);
   }
 }
 
@@ -21553,7 +21561,10 @@ function _psopSavePendingState() {
  */
 function _psopRestorePendingState() {
   try {
-    const raw = localStorage.getItem(PSOP_LS_KEY);
+    // ★[탭 세션 격리] 과거 localStorage 에 남은 값이 있으면 1회 정리(이관하지 않음) → 탭 재오픈 시
+    //   예전 영구저장분이 되살아나지 않도록 제거한다. 현재 탭 세션 저장분만 복원 대상.
+    try { localStorage.removeItem(PSOP_LS_KEY); } catch(_le) {}
+    const raw = _psopPendingStore.getItem(PSOP_LS_KEY);
     if (!raw) return 0;
     const saved = JSON.parse(raw);
     if (!saved || !Array.isArray(saved.vehicles) || saved.vehicles.length === 0) return 0;
@@ -21604,8 +21615,8 @@ function _psopRestorePendingState() {
     /* localStorage 복원 완료 — 운영 콘솔 출력 생략 */
     return restoredCount;
   } catch(e) {
-    console.warn('[psop] localStorage 복원 실패', e);
-    localStorage.removeItem(PSOP_LS_KEY);
+    console.warn('[psop] sessionStorage 복원 실패', e);
+    _psopPendingStore.removeItem(PSOP_LS_KEY);
     return 0;
   }
 }

@@ -2299,10 +2299,27 @@ public class SapRfcService {
                         svbelnO, svbelnO, orgSvbeln, posnr, orgSvbeln, svbelnO);
                 }
                 total += nPd;
+                // ── [분할 갱신 진단 — 59↔57 소실 재발 추적용] ─────────────────────────────
+                //   어떤 경로(정확/폴백/구경로)로 몇 행을 갱신했는지, 조각 고유키(NEW_SHPOIT)가
+                //   전달됐는지 '매 건' 요약 로그를 남긴다. nPd=0(매칭 실패)이면 분할행이 신규번호로
+                //   갱신되지 못해 조회에서 차량 소실로 이어질 수 있으므로 '경고'로 구분해 기록한다.
+                //   (운영 재배포 후 이 로그로 PR#720 수정이 UK 충돌/소실을 실제로 없앴는지 검증)
+                String _updPath = (!dispatchNo.isBlank() && !str(p.get("NEW_SHPOIT")).isBlank())
+                                  ? "정확(DISPATCH_NO+SHPOIT고유)"
+                                  : (!dispatchNo.isBlank() ? "폴백(DISPATCH_NO+ORG_SHPOIT)" : "구경로(ORG_SHPOKY+ORG_SHPOIT)");
                 if (nPd > 0) {
                     stdoutLog("[납품분할][TMS갱신][PS_DISPATCH_D] DISPATCH_NO=" + (dispatchNo.isBlank() ? "(없음)" : dispatchNo)
-                            + ", ORG_SHPOIT=" + posnr + " SVBELN " + orgSvbeln + "→" + svbelnO + " (" + nPd + "건)"
+                            + ", ORG_SHPOIT=" + posnr + ", NEW_SHPOIT=" + (str(p.get("NEW_SHPOIT")).isBlank() ? "(없음)" : str(p.get("NEW_SHPOIT")))
+                            + " SVBELN " + orgSvbeln + "→" + svbelnO + " (" + nPd + "건, 경로=" + _updPath + ")"
                             + " ※TMS_SHPDI(STDLNR/STATIT) 미변경 — 배차상태/노출 유지");
+                } else {
+                    // nPd=0 : 매칭 실패 — 분할행이 신규 SVBELN_O 로 갱신되지 못함(소실 위험). 원인 추적용 경고.
+                    stdoutLog("[납품분할][TMS갱신-경고] 갱신 0건 — 분할행 매칭 실패(소실 위험) "
+                            + "DISPATCH_NO=" + (dispatchNo.isBlank() ? "(없음)" : dispatchNo)
+                            + ", ORG_SVBELN=" + orgSvbeln + ", ORG_SHPOIT=" + posnr
+                            + ", NEW_SHPOIT=" + (str(p.get("NEW_SHPOIT")).isBlank() ? "(없음)" : str(p.get("NEW_SHPOIT")))
+                            + ", SVBELN_O=" + svbelnO + ", 경로=" + _updPath
+                            + " — 해당 조각이 이미 갱신됐거나(재호출) 저장 전이면 정상, 그 외엔 분할행 키 불일치 점검 필요.");
                 }
 
                 // ── 3) [PR-1 매핑 저장] 분할 요청↔SAP 응답 매핑을 TMS_PS_DISPATCH_SPLIT 에 영속 기록 ──
