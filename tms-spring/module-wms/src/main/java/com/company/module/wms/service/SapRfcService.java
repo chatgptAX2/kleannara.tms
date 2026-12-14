@@ -2258,15 +2258,34 @@ public class SapRfcService {
                 // ── 2) (b) TMS_PS_DISPATCH_D : 분할 상세행 납품문서번호를 신규 SVBELN_O 로 갱신 ──
                 //   ※ dispatchNo(가선적번호)가 있으면 그 배차로 한정(정확), 없으면 과거 호환 매칭.
                 //   ※ TMS_SHPDI(STDLNR/STATIT)는 절대 건드리지 않는다 → 배차상태/노출 유지(소실 방지).
+                // ★[분할 1:1 매칭 — ORA-00001(UK_PS_DISPATCH_D) 근본수정] 조각 고유 SHPOIT 사용.
+                //   한 배차에 같은 원본(ORG_SHPOIT=SPOSNR, 예:000010)이 N조각으로 분할되면,
+                //   ORG_SHPOIT 로만 WHERE 하면 '같은 원본의 모든 조각행'이 한꺼번에 매칭되어
+                //   첫 SVBELN_O 로 여러 행을 덮어써 UK(DISPATCH_NO,SHPOKY,SHPOIT) 위반 → 분할 차량 소실.
+                //   saveDispatch 의 splitTmsShpdiRow 가 조각마다 채번한 '고유 SHPOIT'(NEW_SHPOIT)로
+                //   WHERE 하면 '조각 1건 = 1행' 으로 정확 매칭되어 충돌이 사라진다.
+                String newShpoit = str(p.get("NEW_SHPOIT"));   // 조각 고유 SHPOIT (없으면 구경로 폴백)
                 int nPd;
-                if (!dispatchNo.isBlank()) {
+                if (!dispatchNo.isBlank() && !newShpoit.isBlank()) {
+                    // [정확 경로] 조각 고유 SHPOIT 로 단 1행만 갱신 → UK 충돌 원천 차단.
+                    nPd = tmsJdbc.update(
+                        "UPDATE KNRAWMS.TMS_PS_DISPATCH_D " +
+                        "   SET SHPOKY=?, SVBELN=? " +
+                        " WHERE DISPATCH_NO=? AND IS_SPLIT=1 " +
+                        "   AND SHPOIT=? " +                            // ★ORG_SHPOIT → SHPOIT(조각 고유)
+                        "   AND (SVBELN IS NULL OR SVBELN=?) " +         // 아직 원본 SVBELN 인 분할행만
+                        "   AND (SHPOKY IS NULL OR SHPOKY <> ?)",        // 이미 신규번호면 재갱신 방지
+                        svbelnO, svbelnO, dispatchNo, newShpoit, orgSvbeln, svbelnO);
+                } else if (!dispatchNo.isBlank()) {
+                    // [폴백] NEW_SHPOIT 미전달(구 프론트/직접 호출) — 기존 ORG_SHPOIT 매칭 유지(하위호환).
+                    //   과거 1:1 분할 케이스에서는 충돌이 없으므로 기존 동작을 보존한다.
                     nPd = tmsJdbc.update(
                         "UPDATE KNRAWMS.TMS_PS_DISPATCH_D " +
                         "   SET SHPOKY=?, SVBELN=? " +
                         " WHERE DISPATCH_NO=? AND IS_SPLIT=1 " +
                         "   AND ORG_SHPOIT=? " +
-                        "   AND (SVBELN IS NULL OR SVBELN=?) " +         // 아직 원본 SVBELN 인 분할행만
-                        "   AND (SHPOKY IS NULL OR SHPOKY <> ?)",        // 이미 신규번호면 재갱신 방지
+                        "   AND (SVBELN IS NULL OR SVBELN=?) " +
+                        "   AND (SHPOKY IS NULL OR SHPOKY <> ?)",
                         svbelnO, svbelnO, dispatchNo, posnr, orgSvbeln, svbelnO);
                 } else {
                     // 가선적번호 미전달(구 프론트/직접 호출): 원본문서+원본순번 기준으로만 갱신

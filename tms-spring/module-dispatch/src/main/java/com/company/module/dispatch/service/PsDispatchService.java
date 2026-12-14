@@ -1276,6 +1276,18 @@ public class PsDispatchService {
                                 tgt.put("split_qty",   it.getQtshpo() == null
                                                        ? 0L : (long) Math.floor(it.getQtshpo()));
                                 tgt.put("dispatch_no", dispatchNo);
+                                // ★[분할 1:1 매칭 — ORA-00001(UK_PS_DISPATCH_D) 근본수정] 조각 고유키 전달.
+                                //   같은 원본(SVBELN/SPOSNR)이 N개로 분할되면 조각들은 SPOSNR(=ORG_SHPOIT)이
+                                //   전부 동일(예:000010)하다. SAP 응답(SVBELN_O)을 TMS_PS_DISPATCH_D 에 반영할 때
+                                //   updateTmsSplitDocNo 가 ORG_SHPOIT 로만 매칭하면 '같은 원본의 모든 조각행'이
+                                //   한꺼번에 매칭되어 첫 SVBELN_O 로 여러 행을 덮어써 UK(DISPATCH_NO,SHPOKY,SHPOIT)
+                                //   위반(ORA-00001) → 분할 차량 1대 소실(59→58)이 발생했다.
+                                //   splitTmsShpdiRow 가 조각마다 '고유 SHPOIT'(원본 MAX+10)를 채번해 그 키로
+                                //   TMS_PS_DISPATCH_D 에 INSERT 하므로, 그 고유키(shpoky/shpoit)를 함께 넘겨
+                                //   갱신 WHERE 가 '조각 1건 = 1행' 으로 정확히 매칭하도록 한다.
+                                //   (NEW_SHPOKY/NEW_SHPOIT 는 SAP RFC T_DATA 입력에는 쓰이지 않는 패스스루 필드)
+                                tgt.put("NEW_SHPOKY", shpoky);
+                                tgt.put("NEW_SHPOIT", shpoit);
                                 sapSplitTargetsOut.add(tgt);
                             } else {
                                 // ③ SVBELN(납품문서번호)을 끝내 확보하지 못함 → 출하문서번호로 폴백하면
