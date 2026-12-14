@@ -18772,16 +18772,15 @@ async function psopSearch() {
       } catch(_e){}
       if (tVehicles.length) {
         const _haveTemp = new Set(psopState.vehicles.map(v => v._tempNo || '').filter(Boolean));
-        // [이중 중복방지] _tempNo 뿐 아니라, 이미 선적목록(vehicles)에 올라간 '납품문서 키(SHPOKY|SHPOIT)'
-        //   집합도 만들어 둔다. 레거시 localStorage(_tempNo 미보존) 복원건이 섞여 있어도,
-        //   같은 납품문서를 담은 TEMP 를 다시 병합하지 않도록 방어 → 선적목록 2배 중복 원천 차단.
-        const _haveDocKeys = new Set();
-        (psopState.vehicles || []).forEach(v => {
-          (v.items || []).forEach(it => {
-            const sk = it.SHPOKY ?? it.shpoky, si = it.SHPOIT ?? it.shpoit;
-            if (sk != null && si != null) _haveDocKeys.add(`${sk}|${si}`);
-          });
-        });
+        // ── [분할배차 수정(A안)] 중복방지는 'TEMP 차량번호(_tempNo/DISPATCH_NO)' 기준만 사용한다 ──
+        //   [배경] 과거엔 '납품문서 키(SHPOKY|SHPOIT)' 가 하나라도 겹치면 그 TEMP 차량을 통째로
+        //     병합 스킵(_dupByDoc)했는데, 자동배차의 '분할(split)' 은 1개 원본문서(동일 SHPOKY|SHPOIT)를
+        //     여러 차량에 쪼개 싣는다. 그래서 2번째·3번째 분할 차량이 '문서 중복' 으로 오판되어
+        //     버려졌고(서버 list-temp 는 59대 반환해도 화면은 52대), 화면에 이미 올라온 pending 상태에
+        //     따라 스킵 수가 달라져 '사용자마다 선적목록 차량수/문서수/총KG 가 다르게' 보였다.
+        //   [수정] 문서키 기반 _dupByDoc 스킵을 제거한다. 진짜 중복(같은 TEMP 재병합)은 바로 아래
+        //     _haveTemp(차량번호) 스킵이 이미 막으므로, 분할 차량을 드롭하지 않고 서버가 준 대로
+        //     모두 병합한다 → 모든 사용자가 동일 결과(서버 list-temp 반환 수)를 본다.
         tVehicles.forEach(tv => {
           const no = tv.DISPATCH_NO ?? tv.dispatchNo ?? tv.dispatch_no;
           const items = tv.items || [];
@@ -18803,17 +18802,10 @@ async function psopSearch() {
             });
           }
           if (!no || _haveTemp.has(no)) return;       // 내가 이미 들고 있는 TEMP 는 push 스킵(_tempNo 기준)
-          // [이중 중복방지] 이 TEMP 의 납품문서 중 하나라도 이미 선적목록에 있으면 중복으로 보고 push 스킵.
-          const _dupByDoc = items.some(it => {
-            const sk = it.SHPOKY ?? it.shpoky, si = it.SHPOIT ?? it.shpoit;
-            return sk != null && si != null && _haveDocKeys.has(`${sk}|${si}`);
-          });
-          if (_dupByDoc) return;
-          // 이 TEMP 를 채택 → 이후 같은 조회 내에서 또 겹치지 않도록 docKey 집합에 등록
-          items.forEach(it => {
-            const sk = it.SHPOKY ?? it.shpoky, si = it.SHPOIT ?? it.shpoit;
-            if (sk != null && si != null) _haveDocKeys.add(`${sk}|${si}`);
-          });
+          // [분할배차 수정(A안)] 문서키 기반 중복스킵(_dupByDoc) 제거.
+          //   분할(split) 배차는 같은 납품문서(SHPOKY|SHPOIT)가 여러 차량에 정상적으로 나뉘어 들어가므로
+          //   '문서키 겹침 = 중복' 가정이 틀렸다(분할 차량을 드롭 → 사용자마다 선적목록 수 상이).
+          //   진짜 중복(같은 TEMP 재병합)은 위 _haveTemp(차량번호) 스킵이 이미 막는다.
           psopState._pendingSeq = (psopState._pendingSeq || 0) + 1;
           psopState.vehicles.push({
             _pendingId:  `_temp_${psopState._pendingSeq}`,
