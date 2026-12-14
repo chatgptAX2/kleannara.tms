@@ -151,8 +151,30 @@ public class PsDispatchService {
     //     전달하여 실행계획이 실제 조건에 맞게 최적화되도록 한다.
     // ──────────────────────────────────────────────────────────────────────────
 
-    // 납품문서 검색 SELECT/FROM/JOIN 베이스 (WHERE 절은 searchDocs 에서 동적 생성)
+    // ──────────────────────────────────────────────────────────────────────────
+    // [UNION 재설계] 납품문서 검색 = A(원본 TMS_SHPDI) UNION ALL B(TEMP 분할조각 가상행)
+    //   · 배경: 자동배차 '미리보기'는 1개 원본문서를 여러 차량으로 분할한 '조각' 수만큼
+    //     노출되지만, 임시저장(TEMP)은 TMS_SHPDI 에 분할행을 만들지 않으므로(가선적 할당 전),
+    //     조회 목록에는 원본 1행만 보여 '미리보기 59 ↔ 저장(공유목록) 52' 불일치가 발생했다.
+    //   · 해결: 조회 SQL 단계에서 TEMP 분할조각(TMS_PS_DISPATCH_D, STATUS='TEMP',
+    //     ORG_SHPOKY<>' ')을 '가상 납품문서 행'으로 UNION ALL 하여 분할된 만큼 노출한다.
+    //     (Java 후처리가 아닌 DB-side UNION → 여러 TMS 사용자가 동일 결과를 보장받는다.)
+    //   · 중복 방지: A측은 'TEMP 분할된 원본(SHPOKY,SHPOIT)'을 NOT EXISTS 로 제외한다
+    //     (원본 1행 + 조각 N행 = 원본 중복 노출 방지). DRAFT/확정 배차는 이미 실제 TMS_SHPDI
+    //     분할행이 존재하므로 TEMP 만 대상으로 한다(이중 카운트 방지).
+    //   · 가상행 키: SHPOIT 는 TEMP_D 에 저장된 임시 SHPOIT(900001 등) 를 그대로 사용한다.
+    //
+    //   [래핑 구조]  SELECT * FROM ( A  UNION ALL  B ) t  WHERE <동적필터>  ORDER BY <t.*>
+    //     · 고정조건(WAREKY/SKUG05/STATIT/STATDO/수량>0)은 A/B '내부' WHERE 에 둔다.
+    //       (WAREKY 는 SELECT 29컬럼에 없으므로 바깥에서 참조 불가 → 내부 바인딩 필수)
+    //     · 가변필터(날짜·납품처·SVBELN·SHPMTY)는 바깥 래퍼에서 't.*'(SELECT 별칭)로 1회 적용.
+    //     · ORDER BY 도 바깥 별칭(t.RQSHPD, t.DPTNKY, t.SHPOKY, t.SHPOIT)으로 변경.
+    //   [바인딩 순서] A내부(WAREKY,SKUG05) → B내부(WAREKY,SKUG05) → 바깥 가변필터.
+    // ──────────────────────────────────────────────────────────────────────────
+
+    // (A) 원본 납품문서 조회 SELECT/FROM/JOIN 베이스 (내부 고정 WHERE 포함, 바깥 래핑용)
     private static final String SEARCH_DOCS_BASE_SQL =
+        "SELECT * FROM (" +
         "SELECT i.SHPOKY, i.SHPOIT, i.SKUKEY, i.DESC01," +
         "       TRIM(COALESCE(i.SVBELN,'')) AS SVBELN," +
         "       i.UOMKEY," +
@@ -258,10 +280,112 @@ public class PsDispatchService {
         "       AND TRIM(COALESCE(i.STDLNR,'')) <> ''" +
         // [PR-B22] VHCMA 조인도 pd.NOTE(배차단위)로만 매칭 → bleed 원천 차단. NOTE 공백이면 조인 대상 없음(FIX_YN 공백).
         " LEFT JOIN KNRAWMS.VHCMA vh ON TRIM(vh.VEHICLE_NO) = TRIM(pd.NOTE)" +
-        "       AND TRIM(COALESCE(pd.NOTE,'')) <> ''";
+        "       AND TRIM(COALESCE(pd.NOTE,'')) <> ''" +
+        // ── A측 내부 고정 WHERE (WAREKY/SKUG05 바인딩 + 취소/수량 제외) ──────────────
+        //   · WAREKY 는 SELECT 29컬럼에 없으므로 바깥 래퍼에서 참조 불가 → 내부에서 바인딩.
+        //   · 가변필터(날짜·납품처·SVBELN·SHPMTY)는 바깥 래퍼에서 적용(여기 포함하지 않음).
+        " WHERE h.WAREKY = ? AND i.SKUG05 = ?" +
+        "   AND i.STATIT NOT IN ('FCO', 'FCN')" +
+        "   AND h.STATDO <> 'OCN'" +
+        "   AND (CASE WHEN TRIM(COALESCE(i.SKUG05,''))='20'" +
+        "             THEN COALESCE(i.QTYORG,0)" +
+        "             ELSE COALESCE(i.QTSHPO,0) END) > 0" +
+        // ── [UNION 중복방지] TEMP 로 분할된 '원본(SHPOKY,SHPOIT)' 은 A측에서 제외 ──────
+        //   원본 1행 + 조각 N행 동시 노출(이중 카운트) 방지. STATUS='TEMP' 만 대상
+        //   (DRAFT/확정은 이미 실제 TMS_SHPDI 분할행 존재 → 이중 제외 금지).
+        //   Oracle 공백트랩: ORG_SHPOKY 는 NOT NULL DEFAULT ' ' 이므로 '값 있음'은 <> ' '.
+        "   AND NOT EXISTS (" +
+        "       SELECT 1 FROM KNRAWMS.TMS_PS_DISPATCH_D d" +
+        "        JOIN KNRAWMS.TMS_PS_DISPATCH_H dh" +
+        "          ON dh.DISPATCH_NO = d.DISPATCH_NO AND dh.STATUS = 'TEMP'" +
+        "        WHERE d.ORG_SHPOKY = i.SHPOKY AND d.ORG_SHPOIT = i.SHPOIT" +
+        "          AND TRIM(COALESCE(d.ORG_SHPOKY,'')) <> ' ')" +
+        // ── (B) TEMP 분할조각 → 가상 납품문서 행 (원본 i 속성 상속 + 조각 SHPOIT/수량) ──
+        //   · FROM TMS_PS_DISPATCH_D d (STATUS='TEMP', ORG_SHPOKY<>' ') → 원본 TMS_SHPDI i 조인.
+        //   · A측과 '동일 29컬럼·동일 별칭·동일 순서'. 단 SHPOIT/QTSHPO/KG_WEIGHT 는 조각값.
+        //     - SHPOIT : d.SHPOIT (TEMP 임시 SHPOIT 900001 등 그대로)
+        //     - QTSHPO : d.QTSHPO (조각 수량; HL'20'도 TEMP_D 저장값 그대로 사용)
+        //     - KG_WEIGHT(r21) : d.QTSHPO × NETWGT (조각 수량 기준)
+        //   · STDLNR/STKNUM/CARNO/FIX_YN/BLOCKED_YN : TEMP(가선적 할당 전)이므로 공백/기본값.
+        " UNION ALL " +
+        "SELECT i.SHPOKY, d.SHPOIT, i.SKUKEY, i.DESC01," +
+        "       TRIM(COALESCE(i.SVBELN,'')) AS SVBELN," +
+        "       i.UOMKEY," +
+        "       CAST(COALESCE(d.QTSHPO,0) AS NUMBER(18,4)) AS QTSHPO," +
+        "       TRIM(COALESCE(i.SKUG05,'')) AS SKUG05," +
+        "       h.DPTNKY," +
+        "       TRIM(COALESCE(b.NAME01,'')) AS DPTNM," +
+        "       h.DOCDAT, h.RQSHPD, h.SHPMTY," +
+        "       TRIM(COALESCE(c.CDESC1,'')) AS SHPMTY_NM," +
+        "       COALESCE(m.GRSWGT, 0) AS GRSWGT," +
+        "       TRIM(COALESCE(i.LOTA03,'')) AS LOTA03," +
+        "       COALESCE(" +
+        "         (SELECT MAX(rd.QTYRCV) FROM KNRAWMS.RECDI rd" +
+        "           WHERE rd.SKUKEY = i.SKUKEY AND rd.STATIT = 'FRV'" +
+        "             AND rd.LOTA01 = i.LOTA01 AND rd.LOTA02 = i.LOTA02)," +
+        "         (SELECT MAX(rd.QTYRCV) FROM KNRAWMS.RECDI rd" +
+        "           WHERE rd.SKUKEY = i.SKUKEY AND rd.STATIT = 'FRV')," +
+        "         0) AS UNIT_WEIGHT," +
+        "       TRIM(COALESCE(i.SPOSNR,'')) AS SPOSNR," +
+        "       TRIM(COALESCE(i.DESC02,'')) AS TMS_LINK_YN," +
+        // TEMP 가상행: 가선적번호(STDLNR)/SAP선적번호(STKNUM) 미할당 → 공백(미배차로 표시)
+        "       '' AS STDLNR," +
+        "       '' AS STKNUM," +
+        // KG_WEIGHT : 조각 수량(d.QTSHPO) × NETWGT
+        "       ROUND(COALESCE(d.QTSHPO,0) * COALESCE(m.NETWGT,0), 1) AS KG_WEIGHT," +
+        "       COALESCE((SELECT ME.QTAUOM FROM KNRAWMS.MEASI ME" +
+        "                  WHERE ME.WAREKY=h.WAREKY AND ME.MEASKY=i.MEASKY" +
+        "                    AND ME.UOMKEY='SOK' AND ROWNUM=1), 0) AS SOK_PER_R," +
+        "       CASE WHEN i.SKUG05='10' THEN" +
+        "            COALESCE((SELECT MAX(rd.QTYRCV) FROM KNRAWMS.RECDI rd" +
+        "                       WHERE rd.SKUKEY = i.SKUKEY" +
+        "                         AND rd.STATIT = 'FRV'" +
+        "                         AND rd.LOTA01 = i.LOTA01" +
+        "                         AND rd.LOTA02 = i.LOTA02" +
+        "                         AND rd.CREDAT >= TO_CHAR(SYSDATE-730,'YYYYMMDD')), 0)" +
+        "            WHEN i.SKUG05='20' THEN" +
+        "            COALESCE((SELECT CASE WHEN COALESCE(MBX.QTPUOM,0)=0 THEN 0" +
+        "                                  ELSE MPA.QTPUOM / MBX.QTPUOM END" +
+        "                        FROM KNRAWMS.MEASI MPA" +
+        "                        JOIN KNRAWMS.MEASI MBX" +
+        "                          ON MBX.WAREKY=MPA.WAREKY AND MBX.MEASKY=MPA.MEASKY AND MBX.UOMKEY='BOX'" +
+        "                       WHERE MPA.WAREKY=h.WAREKY AND MPA.MEASKY=i.SKUKEY AND MPA.UOMKEY='PAL'" +
+        "                         AND ROWNUM=1), 0)" +
+        "            ELSE 0 END AS PLT_PER_UNIT," +
+        "       COALESCE((SELECT CASE WHEN REGEXP_LIKE(TRIM(CV.CDESC1),'^[0-9]+(\\.[0-9]+)?$')" +
+        "                             THEN TO_NUMBER(TRIM(CV.CDESC1)) ELSE 0 END" +
+        "                  FROM KNRAWMS.CMCDV CV" +
+        "                  WHERE CV.CMCDKY='TMS_THICKNESS'" +
+        "                    AND CV.CMCDVL=SUBSTR(i.SKUKEY,3,6)" +
+        "                    AND ROWNUM=1), 0) AS THICKNESS," +
+        // ORD_PLTQTY(HL 전용): 조각 수량 기준으로 PAL 환산(생활'20'만, 그 외 NULL)
+        "       CASE WHEN TRIM(COALESCE(i.SKUG05,''))='20'" +
+        "            THEN TRIM(KNRAWMS.SZF_GET_CONVERT_QTY(h.WAREKY, i.SKUKEY, d.QTSHPO, i.UOMKEY, 'PAL'))" +
+        "            ELSE NULL END AS ORD_PLTQTY," +
+        // TEMP 가상행: 차량번호/고정여부/차단여부 미확정 → 공백/기본값
+        "       '' AS CARNO," +
+        "       '' AS FIX_YN," +
+        "       'N' AS BLOCKED_YN" +
+        " FROM KNRAWMS.TMS_PS_DISPATCH_D d" +
+        " JOIN KNRAWMS.TMS_PS_DISPATCH_H dh" +
+        "   ON dh.DISPATCH_NO = d.DISPATCH_NO AND dh.STATUS = 'TEMP'" +
+        " JOIN KNRAWMS.TMS_SHPDI i ON i.SHPOKY = d.ORG_SHPOKY AND i.SHPOIT = d.ORG_SHPOIT" +
+        " JOIN KNRAWMS.TMS_SHPDH h ON i.SHPOKY = h.SHPOKY" +
+        " LEFT JOIN KNRAWMS.BZPTN b ON b.PTNRKY = h.DPTNKY AND b.PTNRTY = 'CT'" +
+        " LEFT JOIN KNRAWMS.CMCDV c ON c.CMCDKY = 'TASOTY' AND c.CMCDVL = h.SHPMTY" +
+        " LEFT JOIN KNRAWMS.SKUMA m ON m.SKUKEY = i.SKUKEY" +
+        // B측 내부 고정 WHERE (WAREKY/SKUG05 바인딩 + 조각 식별 + 취소/수량 제외)
+        " WHERE h.WAREKY = ? AND i.SKUG05 = ?" +
+        "   AND TRIM(COALESCE(d.ORG_SHPOKY,'')) <> ' '" +
+        "   AND i.STATIT NOT IN ('FCO', 'FCN')" +
+        "   AND h.STATDO <> 'OCN'" +
+        "   AND COALESCE(d.QTSHPO,0) > 0" +
+        ") t";
 
+    // 바깥 래퍼 컬럼 별칭(SELECT 별칭) 기준 정렬.
+    //   (A/B 를 서브쿼리로 감싸면 바깥에서 h./i. 원본 별칭을 참조할 수 없으므로 t.* 로 변경)
     private static final String SEARCH_DOCS_ORDER_BY =
-        " ORDER BY h.RQSHPD, h.DPTNKY, i.SHPOKY, i.SHPOIT";
+        " ORDER BY t.RQSHPD, t.DPTNKY, t.SHPOKY, t.SHPOIT";
 
     // ──────────────────────────────────────────────────────────────────────────
     // 납품문서 검색 (Flask api_ps_dispatch_search)
@@ -336,57 +460,48 @@ public class PsDispatchService {
         String vSkug05 = (req.getSkug05() != null && !req.getSkug05().isBlank())
                          ? req.getSkug05().strip() : "10";
 
-        // ── WAREKY / SKUG05 등가 비교 (컬럼 함수 미적용 → 인덱스 사용 가능) ──────
-        //   [자료형] TMS_SHPDH.WAREKY=VARCHAR2(4), TMS_SHPDI.SKUG05=VARCHAR2(50) — 공백
-        //   패딩 없음. 컬럼은 raw 그대로 두고 비교값(파라미터)만 strip 하여 등가 비교한다.
-        StringBuilder where = new StringBuilder(" WHERE h.WAREKY = ? AND i.SKUG05 = ?");
-        // ── 고정 제외조건: 취소/삭제된 납품문서는 배차 대상에서 항상 비노출 ──────
-        //   · TMS_SHPDI.STATIT = 'FCO' : 납품문서(아이템) 취소
-        //   · TMS_SHPDI.STATIT = 'FCN' : 납품문서(아이템) 취소(추가 비노출 상태)
-        //   · TMS_SHPDH.STATDO = 'OCN' : 오더취소
-        //   [자료형] STATIT/STATDO 는 NOT NULL DEFAULT ' ' 이라 NULL 이 될 수 없으므로
-        //   컬럼 함수(TRIM/COALESCE) 없이 raw 컬럼 비교로 충분하다.
-        where.append(" AND i.STATIT NOT IN ('FCO', 'FCN')")
-             .append(" AND h.STATDO <> 'OCN'");
-        // ── [납품수량 0 제외] 표시 납품수량이 0 이하인 행은 배차 목록에서 비노출 ──────
-        //   · SAP 선적생성 과정의 납품분할(Z_TMS_DELIVERY_SPLIT)은 '원본 행 수량 차감
-        //     (QTSHPO = QTSHPO - 분할수량)' + '신규 분할 행 추가' 로 처리된다. 분할이 성공한
-        //     뒤 선적생성 실패/배차삭제가 이어지면, 차감으로 0 이 된 원본(또는 잔재 분할행)이
-        //     목록에 '납품수량 0' 으로 남아 사용자 혼란을 준다.
-        //   · 배차 대상은 '실어야 할 수량이 남은' 문서뿐이므로, 표시 납품수량 0 이하는 제외한다.
-        //   [자료형/일관성] 표시 수량은 SELECT 의 QTSHPO 와 '동일 산식'으로 판정한다
-        //     (PS(판지'10' 등)=i.QTSHPO / HL(생활'20')=i.QTYORG). COALESCE 로 NULL=0 처리.
-        where.append(" AND (CASE WHEN TRIM(COALESCE(i.SKUG05,''))='20'")
-             .append("           THEN COALESCE(i.QTYORG,0)")
-             .append("           ELSE COALESCE(i.QTSHPO,0) END) > 0");
+        // ── [UNION 래핑] 동적 WHERE 는 '바깥 래퍼(t.*)' 에만 적용한다 ───────────────
+        //   · 고정조건(WAREKY/SKUG05/STATIT/STATDO/수량>0)은 A/B '내부' WHERE 로 이동했으므로
+        //     여기서는 가변필터(날짜·납품처·SVBELN·SHPMTY)만 't.*'(SELECT 별칭)로 1회 적용한다.
+        //   · 바깥에서는 원본 별칭(h./i./b.)이 보이지 않으므로 SELECT 별칭을 참조한다:
+        //       h.RQSHPD→t.RQSHPD, h.DPTNKY→t.DPTNKY, b.NAME01→t.DPTNM, i.SVBELN→t.SVBELN,
+        //       h.SHPMTY→t.SHPMTY, 표시수량→t.QTSHPO.
+        //   · 표시수량 0 제외는 A/B 내부에서 이미 처리(내부 CASE/조각 QTSHPO>0). QTSHPO 별칭(t.QTSHPO)은
+        //     A측 CASE(PS=QTSHPO/HL=QTYORG) 산식 결과이므로 바깥에서 추가 수량필터는 두지 않는다.
+        //   [바인딩 순서] A내부(WAREKY,SKUG05) → B내부(WAREKY,SKUG05) → 바깥 가변필터.
+        StringBuilder where = new StringBuilder(" WHERE 1 = 1");
         List<Object> params = new ArrayList<>();
+        // (1) A측 내부 고정 WHERE 바인딩
+        params.add(vWareky);
+        params.add(vSkug05);
+        // (2) B측 내부 고정 WHERE 바인딩
         params.add(vWareky);
         params.add(vSkug05);
 
         if (dateFrom != null && !dateFrom.isEmpty()) {
-            where.append(" AND h.RQSHPD >= ?");
+            where.append(" AND t.RQSHPD >= ?");
             params.add(dateFrom);
         }
         if (dateTo != null && !dateTo.isEmpty()) {
-            where.append(" AND h.RQSHPD <= ?");
+            where.append(" AND t.RQSHPD <= ?");
             params.add(dateTo);
         }
         if (dptnky != null && !dptnky.isEmpty()) {
-            where.append(" AND (h.DPTNKY LIKE ? OR b.NAME01 LIKE ?)");
+            where.append(" AND (t.DPTNKY LIKE ? OR t.DPTNM LIKE ?)");
             String like = "%" + dptnky + "%";
             params.add(like);
             params.add(like);
         }
         if (shpoky != null && !shpoky.isEmpty()) {
-            // 납품문서 검색 조건: SVBELN(납품문서번호) 정확일치(=)로 인덱스 사용 유도.
-            //   [성능] 컬럼을 TRIM() 으로 감싸지 않고 raw 컬럼으로 비교(파라미터만 strip).
-            where.append(" AND i.SVBELN = ?");
+            // 납품문서 검색 조건: SVBELN(납품문서번호) 정확일치(=). SELECT 별칭 t.SVBELN 은
+            //   이미 TRIM 적용된 값이므로 파라미터만 strip 하여 등가 비교.
+            where.append(" AND t.SVBELN = ?");
             params.add(shpoky.trim());
         }
         if (shpmtyList != null && !shpmtyList.isEmpty()) {
             // shpmty IN (...) : 가변 개수를 플레이스홀더로 전개
             String ph = shpmtyList.stream().map(x -> "?").collect(Collectors.joining(","));
-            where.append(" AND h.SHPMTY IN (").append(ph).append(")");
+            where.append(" AND t.SHPMTY IN (").append(ph).append(")");
             params.addAll(shpmtyList);
         }
 
