@@ -21507,51 +21507,14 @@ const _psopPendingStore = window.sessionStorage;
  * STDLNR=null 인 미저장(pending) 차량만 '현재 탭 세션' 동안 관리(탭 닫으면 자동 폐기).
  */
 function _psopSavePendingState() {
-  try {
-    // pending 상태인 vehicles만 저장 (STDLNR=null)
-    const toSave = psopState.vehicles
-      .filter(v => !v.STDLNR)     // 미저장 배차만
-      .map(v => ({
-        _pendingId:      v._pendingId,
-        _origDispatchNo: v._origDispatchNo || null,
-        // ★[중복방지] 서버 TEMP 번호(_tempNo)를 반드시 영속화한다.
-        //   미포함 시: 자동배차 TEMP → 재조회(localStorage 복원) 왕복에서 _tempNo 가 유실되어,
-        //   list-temp 공유 병합의 중복스킵(_haveTemp = Set(v._tempNo))에 걸리지 않고 같은 TEMP 가
-        //   한 번 더 push → 선적목록이 정확히 2배(예: 84→168)로 중복되는 버그의 근본원인.
-        _tempNo:         v._tempNo || null,
-        _shared:         v._shared || false,
-        // [배차차단] 배차차단 플래그도 보존(배차저장 재전달/색표시 유지용)
-        _blocked:        v._blocked || (v.dispatch_blocked ? 'Y' : 'N'),
-        dispatch_blocked: v.dispatch_blocked === true,
-        cartype:         v.cartype      || '',
-        carclass_cd:     v.carclass_cd  || '',
-        rqshpd:          v.rqshpd       || '',
-        dptnky:          v.dptnky       || '',
-        dptnm:           v.dptnm        || '',
-        total_kg:        v.total_kg     || 0,
-        total_cnt:       v.total_cnt    || 0,
-        load_kg:         v.load_kg      || null,
-        // [배차방법] 배지 유지용
-        _dispatchMethod: v._dispatchMethod || null,
-        // ★[PR-B21] 고정차량 차량번호/고정여부도 영속화한다.
-        //   미포함 시: 자동배차(pending) → 날짜변경 → 재조회(localStorage 복원) 왕복에서
-        //   vehicle_no/fix_yn 이 유실되어 차량번호/고정차량 표시가 사라졌다(이번 증상의 근본원인).
-        vehicle_no:      v.vehicle_no || v.VEHICLE_NO || v.carno || v.CARNO || '',
-        fix_yn:          v.fix_yn || v.FIX_YN || 'N',
-        items:           v.items        || [],
-      }));
-    if (toSave.length > 0) {
-      _psopPendingStore.setItem(PSOP_LS_KEY, JSON.stringify({
-        vehicles: toSave,
-        // _pendingSeq 최댓값 저장 → 복원 시 중복 ID 방지
-        seq: psopState._pendingSeq || 0,
-      }));
-    } else {
-      _psopPendingStore.removeItem(PSOP_LS_KEY);
-    }
-  } catch(e) {
-    console.warn('[psop] sessionStorage 저장 실패', e);
-  }
+  // ★[상태 유지 제거 — 요청2] pending 배차 상태를 '영속 저장하지 않는다'.
+  //   화면을 떠났다 다시 들어오거나 새로고침하면 이전 조회/배차 상태가 되살아나던 문제의
+  //   근본 차단: 저장 자체를 하지 않고(=메모리 psopState.vehicles 로만 현재 화면에서 사용),
+  //   혹시 남아 있을 과거 저장분(local/session)도 제거한다.
+  //   (psopState.vehicles 인메모리 상태는 현재 화면 작업에는 그대로 쓰이므로 동일 화면 내
+  //    드래그/수정/저장 흐름은 영향 없음. 단지 '새 진입/새로고침 시 복원'만 사라진다.)
+  try { localStorage.removeItem(PSOP_LS_KEY); } catch(_le) {}
+  try { _psopPendingStore.removeItem(PSOP_LS_KEY); } catch(_se) {}
 }
 
 /**
@@ -21560,65 +21523,15 @@ function _psopSavePendingState() {
  * 반환값: 복원된 vehicle 수
  */
 function _psopRestorePendingState() {
-  try {
-    // ★[탭 세션 격리] 과거 localStorage 에 남은 값이 있으면 1회 정리(이관하지 않음) → 탭 재오픈 시
-    //   예전 영구저장분이 되살아나지 않도록 제거한다. 현재 탭 세션 저장분만 복원 대상.
-    try { localStorage.removeItem(PSOP_LS_KEY); } catch(_le) {}
-    const raw = _psopPendingStore.getItem(PSOP_LS_KEY);
-    if (!raw) return 0;
-    const saved = JSON.parse(raw);
-    if (!saved || !Array.isArray(saved.vehicles) || saved.vehicles.length === 0) return 0;
-
-    // _pendingSeq 복원 (충돌 방지)
-    if (saved.seq && saved.seq > (psopState._pendingSeq || 0)) {
-      psopState._pendingSeq = saved.seq;
-    }
-
-    let restoredCount = 0;
-    saved.vehicles.forEach(v => {
-      // 이미 동일 _pendingId 가 있으면 스킵
-      const dup = psopState.vehicles.some(
-        ev => ev._pendingId === v._pendingId ||
-              (v._origDispatchNo && ev._origDispatchNo === v._origDispatchNo)
-      );
-      if (dup) return;
-
-      psopState.vehicles.push({
-        _pendingId:      v._pendingId,
-        _origDispatchNo: v._origDispatchNo || null,
-        // ★[중복방지] 저장 시 담은 _tempNo 를 반드시 복원한다.
-        //   이게 없으면 list-temp 공유 병합의 중복스킵(_haveTemp=Set(v._tempNo))에 안 걸려
-        //   같은 TEMP 가 또 push → 선적목록 정확히 2배 중복(84→168) 발생.
-        _tempNo:         v._tempNo || null,
-        _shared:         v._shared || false,
-        _blocked:        v._blocked || (v.dispatch_blocked ? 'Y' : 'N'),
-        dispatch_blocked: v.dispatch_blocked === true,
-        _dispatchMethod: v._dispatchMethod || null,
-        STDLNR:          null,
-        cartype:         v.cartype      || '',
-        carclass_cd:     v.carclass_cd  || '',
-        rqshpd:          v.rqshpd       || '',
-        dptnky:          v.dptnky       || '',
-        dptnm:           v.dptnm        || '',
-        total_kg:        v.total_kg     || 0,
-        total_cnt:       v.total_cnt    || 0,
-        load_kg:         v.load_kg      || null,
-        // ★[PR-B21] 고정차량 차량번호/고정여부 복원 — 저장 시 담은 값을 그대로 되살린다.
-        //   이게 없으면 pending 배차가 localStorage 왕복 후 차량번호/고정차량이 공백으로 복원됨.
-        vehicle_no:      v.vehicle_no || v.VEHICLE_NO || v.carno || v.CARNO || '',
-        fix_yn:          v.fix_yn || v.FIX_YN || 'N',
-        items:           v.items        || [],
-      });
-      restoredCount++;
-    });
-
-    /* localStorage 복원 완료 — 운영 콘솔 출력 생략 */
-    return restoredCount;
-  } catch(e) {
-    console.warn('[psop] sessionStorage 복원 실패', e);
-    _psopPendingStore.removeItem(PSOP_LS_KEY);
-    return 0;
-  }
+  // ★[상태 유지 제거 — 요청2] pending 배차 상태를 '복원하지 않는다'.
+  //   [배경] LNB 는 window.open 새 창이 아니라 같은 탭에서 showPage() 로 화면을 전환한다.
+  //     그래서 저장소를 sessionStorage 로 바꿔도, 같은 탭에서 화면을 떠났다 다시 들어오거나
+  //     새로고침하면 세션이 유지되어 이전 조회/배차 상태가 그대로 복원됐다(사용자 불만).
+  //   [수정] 화면 재진입/새로고침 시 이전 상태가 절대 되살아나지 않도록 '복원' 자체를 폐지한다.
+  //     과거 저장분(local/session 모두)도 깨끗이 제거한다 → 조회는 항상 '조회 버튼'으로만 시작.
+  try { localStorage.removeItem(PSOP_LS_KEY); } catch(_le) {}
+  try { _psopPendingStore.removeItem(PSOP_LS_KEY); } catch(_se) {}
+  return 0;
 }
 
 /* ── [버그수정] load-for-edit 복원 items 대문자 정규화 ──────────────────
