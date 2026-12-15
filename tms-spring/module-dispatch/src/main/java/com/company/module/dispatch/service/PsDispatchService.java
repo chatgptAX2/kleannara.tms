@@ -208,7 +208,18 @@ public class PsDispatchService {
         // ── 배차완료 정보(STDLNR/STKNUM)를 메인 SELECT 에 직접 포함 ──
         //   STDLNR(가선적번호)/STKNUM(SAP선적번호)은 동일 TMS_SHPDI(i) 행의 컬럼이므로
         //   별도 배차완료 조회(loadDispatchedKeys, IN 절 반복 바인딩) 없이 한 번에 읽는다.
-        "       TRIM(COALESCE(i.STDLNR,'')) AS STDLNR," +
+        //   ★[증상2-방식B-1] SAP 납품분할 '신규행'은 i.STDLNR 이 공백(미배차)으로 남아
+        //     좌측 목록에 '미작업'처럼 보인다. 이 신규행은 TMS_PS_DISPATCH_SPLIT 에
+        //     (NEW_SVBELN/NEW_SPOSNR) 로 등록되어 있고, 매핑행 s.STDLNR 이 실제 가선적번호다.
+        //     → i.STDLNR 공백이면 매핑 STDLNR 을 '승계'해 배차상태로 표시한다(배차상태 통일).
+        //     (분할 원본행은 아래 NOT EXISTS 로 목록에서 제외 → 중복 해소)
+        "       COALESCE(NULLIF(TRIM(COALESCE(i.STDLNR,'')),'')," +
+        "                (SELECT MAX(TRIM(sp.STDLNR)) FROM KNRAWMS.TMS_PS_DISPATCH_SPLIT sp" +
+        "                  WHERE TRIM(sp.NEW_SVBELN)=TRIM(i.SVBELN)" +
+        "                    AND TRIM(sp.NEW_SPOSNR)=TRIM(i.SPOSNR)" +
+        "                    AND TRIM(COALESCE(sp.NEW_SVBELN,'')) <> TRIM(COALESCE(sp.ORG_SVBELN,''))" +
+        "                    AND TRIM(COALESCE(sp.STDLNR,'')) <> ''))" +
+        "         AS STDLNR," +
         "       TRIM(COALESCE(i.STKNUM,'')) AS STKNUM," +
         // ── [3D 일치] 적재뷰(3D) 계산 필드를 sapItems(배차확정 탭) 와 '동일 산식'으로 제공 ──
         //   배차저장 前(자동배차 items=이 search 결과)과 저장 後(sapItems)의 3D 입력을 맞춰
@@ -276,8 +287,17 @@ public class PsDispatchService {
         " LEFT JOIN KNRAWMS.BZPTN b ON b.PTNRKY = h.DPTNKY AND b.PTNRTY = 'CT'" +
         " LEFT JOIN KNRAWMS.CMCDV c ON c.CMCDKY = 'TASOTY' AND c.CMCDVL = h.SHPMTY" +
         " LEFT JOIN KNRAWMS.SKUMA m ON m.SKUKEY = i.SKUKEY" +
-        " LEFT JOIN KNRAWMS.TMS_PS_DISPATCH_H pd ON pd.DISPATCH_NO = i.STDLNR" +
-        "       AND TRIM(COALESCE(i.STDLNR,'')) <> ''" +
+        // ★[증상2-방식B-1] 차량정보(CARNO/FIX_YN/BLOCKED_YN) 조인을 '승계 STDLNR' 기준으로.
+        //   · 원본행: i.STDLNR 그대로.
+        //   · SAP 신규 분할행: i.STDLNR 공백 → 매핑(TMS_PS_DISPATCH_SPLIT.NEW_*)의 STDLNR 로 승계.
+        //   동일 승계식을 pd 조인에 재사용해 신규행에도 차량번호/고정/차단 정보가 채워지도록 한다.
+        " LEFT JOIN KNRAWMS.TMS_PS_DISPATCH_H pd" +
+        "   ON pd.DISPATCH_NO = COALESCE(NULLIF(TRIM(COALESCE(i.STDLNR,'')),'')," +
+        "        (SELECT MAX(TRIM(sp2.STDLNR)) FROM KNRAWMS.TMS_PS_DISPATCH_SPLIT sp2" +
+        "          WHERE TRIM(sp2.NEW_SVBELN)=TRIM(i.SVBELN)" +
+        "            AND TRIM(sp2.NEW_SPOSNR)=TRIM(i.SPOSNR)" +
+        "            AND TRIM(COALESCE(sp2.NEW_SVBELN,'')) <> TRIM(COALESCE(sp2.ORG_SVBELN,''))" +
+        "            AND TRIM(COALESCE(sp2.STDLNR,'')) <> ''))" +
         // [PR-B22] VHCMA 조인도 pd.NOTE(배차단위)로만 매칭 → bleed 원천 차단. NOTE 공백이면 조인 대상 없음(FIX_YN 공백).
         " LEFT JOIN KNRAWMS.VHCMA vh ON TRIM(vh.VEHICLE_NO) = TRIM(pd.NOTE)" +
         "       AND TRIM(COALESCE(pd.NOTE,'')) <> ''" +
@@ -300,6 +320,19 @@ public class PsDispatchService {
         "          ON dh.DISPATCH_NO = d.DISPATCH_NO AND dh.STATUS = 'TEMP'" +
         "        WHERE d.ORG_SHPOKY = i.SHPOKY AND d.ORG_SHPOIT = i.SHPOIT" +
         "          AND TRIM(COALESCE(d.ORG_SHPOKY,'')) <> ' ')" +
+        // ── [증상2-방식B-1] SAP 납품분할된 '원본행' 제외 ──────────────────────────
+        //   SAP 납품분할이 일어나면 TMS_PS_DISPATCH_SPLIT 에 (ORG_SVBELN/ORG_SPOSNR)=원본,
+        //   (NEW_SVBELN/NEW_SPOSNR)=신규 매핑이 생기고, 실제 유효 납품문서는 '신규행'이다.
+        //   그런데 원본행(i.SVBELN=ORG_SVBELN)이 TMS_SHPDI 에 아직 살아있으면
+        //   (원본행=배차됨) + (신규행=미배차)가 '동시 노출'되어 목록이 중복된다(사용자 보고).
+        //   → 매핑에 원본(ORG)으로 등록된 TMS_SHPDI 행은 A측에서 제외한다(신규행만 남겨 배차상태 승계).
+        //   · ORG≠NEW(자기참조 제외) 매핑만 대상. SVBELN/SPOSNR 로 매칭(Oracle 공백안전 TRIM).
+        "   AND NOT EXISTS (" +
+        "       SELECT 1 FROM KNRAWMS.TMS_PS_DISPATCH_SPLIT sp" +
+        "        WHERE TRIM(sp.ORG_SVBELN) = TRIM(i.SVBELN)" +
+        "          AND TRIM(sp.ORG_SPOSNR) = TRIM(i.SPOSNR)" +
+        "          AND TRIM(COALESCE(sp.ORG_SVBELN,'')) <> ''" +
+        "          AND TRIM(COALESCE(sp.NEW_SVBELN,'')) <> TRIM(COALESCE(sp.ORG_SVBELN,'')))" +
         // ── (B) TEMP 분할조각 → 가상 납품문서 행 (원본 i 속성 상속 + 조각 SHPOIT/수량) ──
         //   · FROM TMS_PS_DISPATCH_D d (STATUS='TEMP', ORG_SHPOKY<>' ') → 원본 TMS_SHPDI i 조인.
         //   · A측과 '동일 29컬럼·동일 별칭·동일 순서'. 단 SHPOIT/QTSHPO/KG_WEIGHT 는 조각값.
