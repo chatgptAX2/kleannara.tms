@@ -1730,6 +1730,16 @@ public class SapRfcService {
             p.put("SKUKEY",    sSkukey);
             p.put("SPLIT_QTY", splitQty);
             p.put("DISPATCH_NO", sDispatchNo);   // 가선적번호(STDLNR) 보존
+            // ★[증상1 근본수정] 조각 고유키(NEW_SHPOKY/NEW_SHPOIT) 패스스루 복원.
+            //   saveDispatch(splitTmsShpdiRow)가 조각마다 채번한 '고유 SHPOIT'(원본 MAX+10)를
+            //   splits[] 로 넘겨도, 과거엔 이 RFC param(p) 구성에서 복사하지 않아 updateTmsSplitDocNo
+            //   가 p.get("NEW_SHPOIT")=null → '폴백(DISPATCH_NO+ORG_SHPOIT)' 경로로만 매칭했다.
+            //   같은 원본(ORG_SHPOIT 동일)이 N조각으로 분할될 때 폴백은 조각을 1:1 구분 못 해
+            //   첫 조각만 갱신되고 나머지는 '갱신 0건(매칭 실패)' → SAP 신규 SVBELN_O 행 STDLNR
+            //   승계 실패 → 미배차 다수/차량 소실(예:59→58). NEW_* 를 그대로 실어 '정확' 경로로
+            //   조각 1건=1행 매칭되게 한다. (SAP RFC T_DATA 입력엔 쓰이지 않는 패스스루 필드)
+            p.put("NEW_SHPOKY", str(s.get("NEW_SHPOKY")));
+            p.put("NEW_SHPOIT", str(s.get("NEW_SHPOIT")));
             rfcParams.add(p);
         }
 
@@ -2033,6 +2043,12 @@ public class SapRfcService {
             p.put("MSGTY",       "S");
             p.put("IS_SPLIT",    1);
             p.put("DESC02",      "OFFLINE");       // 미연동 구분
+            // ★[증상1 근본수정 — 미연동 경로도 조각 고유키 전달] 미연동 분할은 여기서 자체
+            //   채번한 newShpoit(원본 MAX+10)로 신규 TMS_SHPDI 행을 만들므로, 그 고유키를
+            //   NEW_SHPOKY/NEW_SHPOIT 로 실어 updateTmsSplitDocNo 가 '정확' 경로(조각 1:1)로
+            //   매칭하게 한다(연동 경로와 동일 동작 — 폴백 뭉개짐 방지).
+            p.put("NEW_SHPOKY",  realShpoky);      // 미연동은 SHPOKY 유지(신규 문서번호 안 만듦)
+            p.put("NEW_SHPOIT",  newShpoit);       // 자체 채번한 조각 고유 SHPOIT
             outParams.add(p);
         }
 
