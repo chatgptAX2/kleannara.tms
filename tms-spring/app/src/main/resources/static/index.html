@@ -4779,6 +4779,110 @@ function _renderTabBar() {
     </div>`).join('');
 }
 
+/* ═══════════════════════════════════════════════════════════
+   [방법A] 탭별 DOM 보관/복원 (page별 tabkeep-<page>)
+   ─ 목적: 여러 탭을 동시에 열어두고 탭 전환 시에도 각 탭의
+           화면(DOM)·입력값·조회결과를 그대로 유지한다.
+   ─ 동작: 탭을 떠날 때 현재 #content 의 DOM 전체를 그 page 의
+           보관함(tabkeep-<page>)으로 이동(detach)하고, 다시 그
+           탭으로 돌아오면 보관함의 DOM을 #content 로 복원한다.
+           보관된 DOM이 있으면 재렌더(_doShowPage) 하지 않으므로
+           재조회가 발생하지 않는다.
+   ─ 주의: 특수화면(psd/psop/ro/ss)의 기존 keeper 로직은
+           '신규 렌더(보관본 없음)' 경로에서만 동작한다. 보관본이
+           있으면 _doShowPage 를 호출하지 않으므로 이중 보관 충돌
+           없음. 탭을 '닫을' 때는 보관함과 keeper/상태를 모두 정리해
+           재오픈 시 초기 화면이 되도록 한다(증상2).
+═══════════════════════════════════════════════════════════ */
+/* page별 보관함 컨테이너 얻기(없으면 생성) */
+function _tabKeeperFor(page) {
+  const kid = 'tabkeep-' + page;
+  let keeper = document.getElementById(kid);
+  if (!keeper) {
+    keeper = document.createElement('div');
+    keeper.id = kid;
+    keeper.style.cssText = 'display:none;position:fixed;width:0;height:0;overflow:hidden';
+    document.body.appendChild(keeper);
+  }
+  return keeper;
+}
+
+/* page별 보관 메타(topbar 제목/뱃지/검색UI 표시여부) */
+const _tabMeta = {};  // { [page]: {title, badge, srchDisp, psizeDisp, toolbarDisp, scrollTop} }
+
+/* 현재 활성 탭 화면을 보관함으로 보존 */
+function _tabStash(page) {
+  if (!page) return;
+  const content = document.getElementById('content');
+  if (!content) return;
+  const keeper = _tabKeeperFor(page);
+  // #content 의 자식 DOM 전체를 보관함으로 이동(상태·이벤트 유지)
+  keeper.innerHTML = '';
+  while (content.firstChild) keeper.appendChild(content.firstChild);
+  // topbar/검색UI 상태 보관
+  const titleEl = document.getElementById('page-title');
+  const badgeEl = document.getElementById('topbar-badge');
+  const srch    = document.getElementById('search-wrap');
+  const psize   = document.getElementById('page-size-sel');
+  const toolbar = document.getElementById('col-toolbar');
+  const si      = document.getElementById('search-input');
+  _tabMeta[page] = {
+    title:       titleEl ? titleEl.textContent : '',
+    badge:       badgeEl ? badgeEl.textContent : '',
+    srchDisp:    srch    ? srch.style.display    : 'none',
+    psizeDisp:   psize   ? psize.style.display   : 'none',
+    toolbarDisp: toolbar ? toolbar.style.display : 'none',
+    searchVal:   si ? si.value : '',
+    scrollTop:   content.scrollTop || 0,
+    crumb:       (function(){ const bc=document.getElementById('breadcrumb'); return bc?bc.innerHTML:null; })(),
+  };
+}
+
+/* 보관함에 저장된 화면이 있으면 #content 로 복원(재렌더 없이). 성공 시 true */
+function _tabRestore(page) {
+  const keeper = document.getElementById('tabkeep-' + page);
+  if (!keeper || !keeper.firstChild) return false;
+  const content = document.getElementById('content');
+  if (!content) return false;
+  content.innerHTML = '';
+  while (keeper.firstChild) content.appendChild(keeper.firstChild);
+  // topbar/검색UI 상태 복원
+  const m = _tabMeta[page];
+  const titleEl = document.getElementById('page-title');
+  const badgeEl = document.getElementById('topbar-badge');
+  const srch    = document.getElementById('search-wrap');
+  const psize   = document.getElementById('page-size-sel');
+  const toolbar = document.getElementById('col-toolbar');
+  const si      = document.getElementById('search-input');
+  if (m) {
+    if (titleEl) titleEl.textContent = m.title;
+    if (badgeEl) badgeEl.textContent = m.badge;
+    if (srch)    srch.style.display    = m.srchDisp;
+    if (psize)   psize.style.display   = m.psizeDisp;
+    if (toolbar) toolbar.style.display = m.toolbarDisp;
+    if (si)      si.value = m.searchVal || '';
+    const sc = document.getElementById('search-clear');
+    if (sc) sc.style.display = (m.searchVal ? '' : 'none');
+    if (m.crumb != null) { const bc=document.getElementById('breadcrumb'); if (bc) bc.innerHTML = m.crumb; }
+  }
+  // LNB 활성화 갱신(화면 전환과 동일하게)
+  document.querySelectorAll('.nav-item').forEach(el => el.classList.remove('active'));
+  const navEl = document.getElementById('nav-' + page);
+  if (navEl) navEl.classList.add('active');
+  if (typeof mmgrExpandActiveSection === 'function') mmgrExpandActiveSection(page);
+  // 전역 state.page 동기화(일반 테이블 메뉴 페이징 등에서 참조)
+  state.page = page;
+  if (m && typeof m.scrollTop === 'number') content.scrollTop = m.scrollTop;
+  return true;
+}
+
+/* page별 보관함·메타 폐기(탭 닫을 때) */
+function _tabDiscard(page) {
+  const keeper = document.getElementById('tabkeep-' + page);
+  if (keeper && keeper.parentElement) keeper.parentElement.removeChild(keeper);
+  delete _tabMeta[page];
+}
+
 function openTab(page) {
   // 이미 열린 탭이면 활성화만
   const existing = _tabs.find(t => t.page === page);
@@ -4791,117 +4895,135 @@ function openTab(page) {
     showToast(`탭은 최대 ${TAB_MAX}개까지 열 수 있습니다. 탭을 닫아주세요.`);
     return;
   }
+  // 떠나는 탭 화면 보존
+  const prev = _tabs.find(t => t.id === _activeTab);
+  if (prev) _tabStash(prev.page);
   const id    = 'tab_' + page + '_' + Date.now();
   const title = _tabTitle(page);
   _tabs.push({ id, page, title });
   _activeTab = id;
   _renderTabBar();
+  // 신규 탭이므로 보관본 없음 → 새로 렌더
   _doShowPage(page);
 }
 
 function switchTab(id) {
   const t = _tabs.find(t => t.id === id);
   if (!t) return;
+  if (_activeTab === id) return;  // 동일 탭 재클릭은 무시(불필요 재렌더 방지)
+  // 떠나는 탭 화면 보존
+  const prev = _tabs.find(t => t.id === _activeTab);
+  if (prev && prev.page !== t.page) _tabStash(prev.page);
   _activeTab = id;
   _renderTabBar();
-  _doShowPage(t.page);
+  // 대상 탭의 보관본이 있으면 복원(재조회 없음), 없으면 신규 렌더
+  if (!_tabRestore(t.page)) {
+    _doShowPage(t.page);
+  }
 }
 
 function closeTab(id) {
   const idx = _tabs.findIndex(t => t.id === id);
   if (idx < 0) return;
+  const closing = _tabs[idx];
   _tabs.splice(idx, 1);
+  // ── 증상2: 닫는 탭의 보관 DOM·상태를 완전히 정리 → 재오픈 시 초기 화면 ──
+  _tabResetPage(closing.page);
   if (_activeTab === id) {
     // 인접 탭 활성화
     if (_tabs.length === 0) {
       _activeTab = null;
       _renderTabBar();
-      // TMS 대시보드로 fallback (탭 없이)
-      _doShowPage('tmsDashboard');
+      // 모든 탭이 닫히면 빈 화면(대시보드 탭 자동 생성하지 않음)
+      const content = document.getElementById('content');
+      if (content) content.innerHTML = '';
+      const titleEl = document.getElementById('page-title');
+      const badgeEl = document.getElementById('topbar-badge');
+      if (titleEl) titleEl.textContent = 'TMS';
+      if (badgeEl) badgeEl.textContent = '';
+      document.querySelectorAll('.nav-item').forEach(el => el.classList.remove('active'));
       return;
     }
     const next = _tabs[Math.min(idx, _tabs.length - 1)];
     _activeTab = next.id;
     _renderTabBar();
-    _doShowPage(next.page);
+    if (!_tabRestore(next.page)) {
+      _doShowPage(next.page);
+    }
   } else {
     _renderTabBar();
   }
 }
 
-/* 실제 페이지 렌더링 (탭 조작 없이 순수 렌더만) */
+/* ── 증상2: 특정 page의 보관 DOM + 특수화면 keeper/상태를 초기화 ──
+   탭을 닫은 뒤 동일 LNB 메뉴를 재오픈하면 '조회 전' 초기 화면으로
+   열리도록, 보관함·기존 keeper DOM·전역 state 를 모두 비운다. */
+function _tabResetPage(page) {
+  // 1) 범용 보관함 폐기
+  _tabDiscard(page);
+
+  // 2) 특수화면별 기존 keeper DOM 제거 + 전역 state 리셋
+  //    (해당 화면이 다른 탭에서도 열려있지 않은 경우에만 안전하게 초기화.
+  //     같은 메뉴 2탭은 금지되므로 page 기준 판정으로 충분.)
+  try {
+    if (page === 'psDispatch') {
+      const k = document.getElementById('psd-root-keeper'); if (k) k.innerHTML = '';
+      const r = document.getElementById('psd-root'); if (r && r.parentElement) r.parentElement.removeChild(r);
+      if (typeof psdState !== 'undefined') {
+        psdState.initialized = false;
+        psdState.searchRows  = [];
+        psdState.vehicles    = [];
+        if (psdState.selectedVehicles && psdState.selectedVehicles.clear) psdState.selectedVehicles.clear();
+        if (psdState.selectedDocs && psdState.selectedDocs.clear) psdState.selectedDocs.clear();
+        psdState.dragItem = null; psdState.dragSource = null; psdState.splitTarget = null;
+        psdState.savedForm = null;
+      }
+    } else if (page === 'psDispatchOpt' || page === 'hlDispatch') {
+      const k = document.getElementById('psop-root-keeper'); if (k) k.innerHTML = '';
+      const r = document.getElementById('psop-root'); if (r && r.parentElement) r.parentElement.removeChild(r);
+      if (typeof psopState !== 'undefined') {
+        psopState.initialized = false;
+        psopState.searched    = false;
+        psopState.searchRows  = [];
+        psopState.vehicles    = [];
+        if (psopState.selectedVehicles && psopState.selectedVehicles.clear) psopState.selectedVehicles.clear();
+        if (psopState.selectedDocs && psopState.selectedDocs.clear) psopState.selectedDocs.clear();
+        if (psopState.savedKeys && psopState.savedKeys.clear) psopState.savedKeys.clear();
+        psopState.vehSelPid = null; psopState.savedForm = null;
+        psopState.dragItem = null; psopState.dragSource = null; psopState.splitTarget = null;
+        psopState.lastAppliedConstraints = null;
+        if (typeof _psopVehTab !== 'undefined' && _psopVehTab) { _psopVehTab.rows = []; if (_psopVehTab.dirty && _psopVehTab.dirty.clear) _psopVehTab.dirty.clear(); }
+      }
+    } else if (page === 'returnOut') {
+      const k = document.getElementById('ro-root-keeper'); if (k) k.innerHTML = '';
+      const r = document.getElementById('ro-root'); if (r && r.parentElement) r.parentElement.removeChild(r);
+      if (typeof roState !== 'undefined') {
+        roState.initialized = false;
+        roState.activeTab   = 'dispatch';
+        roState.savedForm   = null;
+        roState.searchRows  = [];
+        if (roState.checkedSet && roState.checkedSet.clear) roState.checkedSet.clear();
+      }
+    } else if (page === 'shipSchedule' || page === 'SHPDI') {
+      const k = document.getElementById('ss-root-keeper'); if (k) k.innerHTML = '';
+      const r = document.getElementById('ss-root'); if (r && r.parentElement) r.parentElement.removeChild(r);
+      if (typeof shipScheduleState !== 'undefined') {
+        shipScheduleState.initialized = false;
+        shipScheduleState._lastPage   = null;
+        shipScheduleState.currentRows = [];
+        shipScheduleState.page = 1; shipScheduleState.total = 0;
+        if (shipScheduleState.selectedKeys && shipScheduleState.selectedKeys.clear) shipScheduleState.selectedKeys.clear();
+      }
+    }
+  } catch (e) { console.warn('[탭정리] state 리셋 중 경고:', e); }
+}
+
+/* 실제 페이지 렌더링 (탭 조작 없이 순수 렌더만 — 항상 '신규 렌더' 경로)
+   ─ [방법A] 탭 전환/복귀 시의 화면 보존·복원은 상위 탭 레이어
+     (_tabStash/_tabRestore)가 전담한다. _doShowPage 는 보관본이 없는
+     '처음 여는' 경우에만 호출되므로, 과거 특수화면 keeper(이탈 보존/
+     복귀 복원) 로직은 제거했다(범용 tabkeep 과 이중 보관 충돌 방지). */
 function _doShowPage(p) {
-  // ── PS배차 이탈 시: psd-root를 body 아래 hidden 컨테이너에 보존 ──
-  if (typeof psdState !== 'undefined' && psdState.initialized) {
-    const psdRoot = document.getElementById('psd-root');
-    if (psdRoot && p !== 'psDispatch') {
-      // 현재 폼 값 저장
-      if (typeof psdSaveForm === 'function') psdSaveForm();
-      // psd-root를 hidden 보존 컨테이너로 이동
-      let keeper = document.getElementById('psd-root-keeper');
-      if (!keeper) {
-        keeper = document.createElement('div');
-        keeper.id = 'psd-root-keeper';
-        keeper.style.cssText = 'display:none;position:fixed;width:0;height:0;overflow:hidden';
-        document.body.appendChild(keeper);
-      }
-      keeper.appendChild(psdRoot);
-    }
-  }
-
-  // ── PS배차(최적화)/HL배차 이탈 시: psop-root를 body 아래 hidden 컨테이너에 보존 ──
-  //   PS배차(psDispatchOpt)와 HL배차(hlDispatch)는 동일한 psop-root DOM·psopState 를
-  //   scope 로 분기하여 공유한다. 두 화면 간 이동 시에는 스코프가 바뀌므로 보존하지 않고
-  //   복원 단계에서 재렌더한다(데이터 혼선 방지). 그 외 페이지로 이탈 시에만 보존.
-  if (typeof psopState !== 'undefined' && psopState.initialized) {
-    const psopRoot = document.getElementById('psop-root');
-    const _psopPages = (p === 'psDispatchOpt' || p === 'hlDispatch');
-    if (psopRoot && !_psopPages) {
-      if (typeof psopSaveForm === 'function') psopSaveForm();
-      let keeper = document.getElementById('psop-root-keeper');
-      if (!keeper) {
-        keeper = document.createElement('div');
-        keeper.id = 'psop-root-keeper';
-        keeper.style.cssText = 'display:none;position:fixed;width:0;height:0;overflow:hidden';
-        document.body.appendChild(keeper);
-      }
-      keeper.appendChild(psopRoot);
-    }
-  }
-
-  // ── 반품출고 이탈 시: ro-root를 body 아래 hidden 컨테이너에 보존 ──
-  if (typeof roState !== 'undefined' && roState.initialized) {
-    const roRoot = document.getElementById('ro-root');
-    if (roRoot && p !== 'returnOut') {
-      if (typeof roSaveForm === 'function') roSaveForm();
-      let keeper = document.getElementById('ro-root-keeper');
-      if (!keeper) {
-        keeper = document.createElement('div');
-        keeper.id = 'ro-root-keeper';
-        keeper.style.cssText = 'display:none;position:fixed;width:0;height:0;overflow:hidden';
-        document.body.appendChild(keeper);
-      }
-      keeper.appendChild(roRoot);
-    }
-  }
-
-  // ── 출고예정정보/출고문서아이템 이탈 시: ss-root를 hidden 컨테이너에 보존 ──
-  if (shipScheduleState.initialized) {
-    const ssRoot = document.getElementById('ss-root');
-    const curPage = p;
-    const leavingSS = (curPage !== 'shipSchedule' && curPage !== 'SHPDI');
-    if (ssRoot && leavingSS) {
-      let keeper = document.getElementById('ss-root-keeper');
-      if (!keeper) {
-        keeper = document.createElement('div');
-        keeper.id = 'ss-root-keeper';
-        keeper.style.cssText = 'display:none;position:fixed;width:0;height:0;overflow:hidden';
-        document.body.appendChild(keeper);
-      }
-      keeper.appendChild(ssRoot);
-    }
-  }
-
   // LNB 활성화
   document.querySelectorAll('.nav-item').forEach(el => el.classList.remove('active'));
   const navEl = document.getElementById(`nav-${p}`);
@@ -4924,104 +5046,8 @@ function _doShowPage(p) {
   if (si) si.value = '';
   document.getElementById('search-clear').style.display = 'none';
 
-  // ── PS배차로 복귀 시: keeper에서 psd-root를 꺼내 content에 재삽입 ──
-  if (p === 'psDispatch' && typeof psdState !== 'undefined' && psdState.initialized) {
-    const keeper  = document.getElementById('psd-root-keeper');
-    const psdRoot = document.getElementById('psd-root');
-    const content = document.getElementById('content');
-    if (psdRoot && content) {
-      content.innerHTML = '';
-      content.appendChild(psdRoot);
-      content.style.overflowY = 'hidden';
-      srch.style.display = 'none'; psize.style.display = 'none'; toolbar.style.display = 'none';
-      // 메타 적용
-      const meta    = PAGE_META[p];
-      const titleEl = document.getElementById('page-title');
-      const badgeEl = document.getElementById('topbar-badge');
-      if (meta) {
-        if (titleEl) titleEl.textContent = meta.title;
-        if (badgeEl) badgeEl.textContent = meta.badge;
-        updateBreadcrumb(meta.crumb);
-      }
-      // 저장된 폼값 복원 + 기존 데이터 재렌더
-      if (typeof psdSaveForm === 'function') {
-        if (psdState.savedForm) {
-          if (typeof psdRestoreForm === 'function') psdRestoreForm(psdState.savedForm);
-        }
-      }
-      if (typeof psdRestoreWidth === 'function') psdRestoreWidth();
-      // 데이터 즉시 재렌더 (서버 재조회 없이)
-      if (typeof psdRenderDocTable === 'function' && psdState.searchRows.length > 0) {
-        psdRenderDocTable();
-        if (typeof psdUpdateToolbar === 'function') psdUpdateToolbar();
-      }
-      if (typeof psdRenderVehicleArea === 'function') psdRenderVehicleArea();
-      return;
-    }
-  }
-
-  // ── PS배차(최적화)/HL배차로 복귀 시: keeper에서 psop-root를 꺼내 content에 재삽입 ──
-  //   단, 보존된 화면의 스코프(psopState.scope)와 목적 페이지 스코프가 '일치'할 때만 복원.
-  //   불일치(PS↔HL 전환) 시에는 아래 renderPsDispatchOpt(scope) 재렌더 경로로 진행한다.
-  const _psopTargetScope = (p === 'hlDispatch') ? 'HL' : (p === 'psDispatchOpt') ? 'PS' : null;
-  if (_psopTargetScope && typeof psopState !== 'undefined' && psopState.initialized
-      && psopState.scope === _psopTargetScope) {
-    const keeper   = document.getElementById('psop-root-keeper');
-    const psopRoot = document.getElementById('psop-root');
-    const content  = document.getElementById('content');
-    if (psopRoot && content) {
-      content.innerHTML = '';
-      content.appendChild(psopRoot);
-      content.style.overflowY = 'hidden';
-      srch.style.display = 'none'; psize.style.display = 'none'; toolbar.style.display = 'none';
-      const meta    = PAGE_META[p];
-      const titleEl = document.getElementById('page-title');
-      const badgeEl = document.getElementById('topbar-badge');
-      if (meta) {
-        if (titleEl) titleEl.textContent = meta.title;
-        if (badgeEl) badgeEl.textContent = meta.badge;
-        updateBreadcrumb(meta.crumb);
-      }
-      if (typeof psopSaveForm === 'function') {
-        if (psopState.savedForm) {
-          if (typeof psopRestoreForm === 'function') psopRestoreForm(psopState.savedForm);
-        }
-      }
-      // 활성 탭 복원
-      if (typeof psopSwitchTab === 'function') psopSwitchTab(psopState.activeTab || 'dispatch');
-      if (typeof psopRestoreWidth === 'function') psopRestoreWidth();
-      if (typeof psopRenderDocTable === 'function' && psopState.searchRows.length > 0) {
-        psopRenderDocTable();
-        if (typeof psopUpdateToolbar === 'function') psopUpdateToolbar();
-      }
-      if (typeof psopRenderVehicleArea === 'function') psopRenderVehicleArea();
-      return;
-    }
-  }
-
-  // ── 반품출고로 복귀 시: keeper에서 ro-root를 꺼내 content에 재삽입 ──
-  if (p === 'returnOut' && typeof roState !== 'undefined' && roState.initialized) {
-    const keeper  = document.getElementById('ro-root-keeper');
-    const roRoot  = document.getElementById('ro-root');
-    const content = document.getElementById('content');
-    if (roRoot && content) {
-      content.innerHTML = '';
-      content.appendChild(roRoot);
-      content.style.overflowY = 'hidden';
-      srch.style.display = 'none'; psize.style.display = 'none'; toolbar.style.display = 'none';
-      const meta    = PAGE_META[p];
-      const titleEl = document.getElementById('page-title');
-      const badgeEl = document.getElementById('topbar-badge');
-      if (meta) {
-        if (titleEl) titleEl.textContent = meta.title;
-        if (badgeEl) badgeEl.textContent = meta.badge;
-        updateBreadcrumb(meta.crumb);
-      }
-      if (typeof roRestoreForm === 'function' && roState.savedForm) roRestoreForm(roState.savedForm);
-      if (typeof roSwitchTab === 'function') roSwitchTab(roState.activeTab || 'dispatch');
-      return;
-    }
-  }
+  // [방법A] 특수화면(psd/psop/ro) 복귀 복원은 상위 _tabRestore 가 전담.
+  //   _doShowPage 는 보관본이 없는 '신규 렌더'만 담당하므로 과거 복원 분기 제거.
 
   // 메타 적용
   const meta    = PAGE_META[p];
@@ -5059,34 +5085,7 @@ function _doShowPage(p) {
     renderRouteCost();
   } else if (p === 'shipSchedule' || p === 'SHPDI') {
     srch.style.display = 'none'; psize.style.display = 'none'; toolbar.style.display = 'none';
-    // ── 출고예정정보 복귀: keeper에서 ss-root 꺼내 재삽입 ──
-    if (shipScheduleState.initialized) {
-      const keeper  = document.getElementById('ss-root-keeper');
-      const ssRoot  = document.getElementById('ss-root');
-      const content = document.getElementById('content');
-      const targetRoot = (ssRoot && ssRoot.isConnected) ? ssRoot
-                       : (keeper && keeper.querySelector('#ss-root'));
-      if (targetRoot && content) {
-        content.innerHTML = '';
-        content.appendChild(targetRoot);
-        content.style.overflowY = 'hidden';
-        const meta    = PAGE_META[p];
-        const titleEl = document.getElementById('page-title');
-        const badgeEl = document.getElementById('topbar-badge');
-        if (meta) {
-          if (titleEl) titleEl.textContent = meta.title;
-          if (badgeEl) badgeEl.textContent = meta.badge;
-          updateBreadcrumb(meta.crumb);
-        }
-        // 현재 페이지 재확인 (shipSchedule ↔ SHPDI 전환 시 재렌더)
-        if (shipScheduleState._lastPage && shipScheduleState._lastPage !== p) {
-          renderShipSchedule();
-        } else {
-          _ssResizerInit();
-        }
-        return;
-      }
-    }
+    // [방법A] 복귀 복원은 _tabRestore 전담 → 신규 렌더만 담당
     renderShipSchedule();
   } else if (p === 'dispatchStrategy') {
     srch.style.display = 'none'; psize.style.display = 'none'; toolbar.style.display = 'none';
@@ -18093,15 +18092,17 @@ async function renderPsDispatchOpt(scope) {
   c.style.overflowY = 'hidden';
 
   // ── 이미 초기화된 경우 ──
-  //   · 같은 스코프면: _doShowPage 에서 이미 keeper 복원 처리됨 → 종료.
-  //   · 다른 스코프면(PS↔HL 전환): 화면/상태를 해당 스코프로 재초기화하여 다시 그린다.
-  if (psopState.initialized && psopState.scope === _scope) return;
-  if (psopState.initialized && psopState.scope !== _scope) {
-    // 스코프 전환 — 이전 스코프 화면 DOM(keeper 잔존 포함) 제거 후 상태 리셋하여 재렌더
-    const oldRoot = document.getElementById('psop-root');
+  //   [방법A] _doShowPage 는 '보관본 없는 신규 렌더'에서만 호출된다. 따라서
+  //   PS/HL 탭을 새로 열 때는 항상 새로 그려야 하므로, 여기서는 scope 일치여도
+  //   return 하지 않고 재렌더로 진행한다. (복귀 복원은 _tabRestore 전담)
+  //   단, psopState·psop-root 는 PS/HL 공유 자원이므로 현재 #content 안에 남아있는
+  //   psop-root 만 제거하고 상태를 '이 스코프' 기준으로 재초기화한다.
+  //   ⚠ 보관함(tabkeep-*) 안의 다른 스코프 psop-root 는 건드리지 않는다.
+  {
+    const oldRoot = c.querySelector('#psop-root');  // #content 내부로 한정
     if (oldRoot && oldRoot.parentElement) oldRoot.parentElement.removeChild(oldRoot);
     psopState.initialized   = false;
-    psopState.searched      = false;   // ★[요청1] 스코프 전환 시 '조회 전' 상태로 복귀 → 우측 선적목록/납품문서 비움
+    psopState.searched      = false;
     psopState.searchRows    = [];
     psopState.vehicles      = [];
     psopState.selectedVehicles.clear();
