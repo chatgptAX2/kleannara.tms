@@ -952,6 +952,44 @@ public class PsDispatchService {
         for (String no : dispatchNos) {
             if (no == null || no.isBlank()) continue;
             String n = no.strip();
+
+            // ──────────────────────────────────────────────────────────────────
+            // [진단 로그 - Task5] TEMP 배차 삭제 직전, 이 TEMP 품목이 TMS_SHPDI 에
+            //   어떤 흔적을 남겼는지 포착. saveTempDispatch 는 TMS_SHPDI 를 건드리지
+            //   않으므로(분할 선처리 없음) 원칙상 임시행이 없어야 한다. 실제로 그런지,
+            //   혹시 STDLNR 이 이 TEMP 번호로 채번된 행이 있는지 데이터로 확인한다.
+            //   (DELETE/변경 없는 순수 SELECT → 기존 기능 무영향)
+            // ──────────────────────────────────────────────────────────────────
+            try {
+                @SuppressWarnings("unchecked")
+                List<Object[]> diagD = tmsEm.createNativeQuery(
+                        "SELECT SEQ, SHPOKY, SHPOIT, COALESCE(IS_SPLIT,'N'), " +
+                        "       TRIM(COALESCE(ORG_SHPOKY,'')), TRIM(COALESCE(ORG_SHPOIT,'')) " +
+                        "  FROM KNRAWMS.TMS_PS_DISPATCH_D WHERE DISPATCH_NO = ? ORDER BY SEQ")
+                    .setParameter(1, n)
+                    .getResultList();
+                log.info("[진단T5] deleteTempDispatch tempNo={} — TMS_PS_DISPATCH_D {}건", n, diagD.size());
+                for (Object[] r : diagD) {
+                    log.info("[진단T5]   D SEQ={} SHPOKY={} SHPOIT={} IS_SPLIT={} ORG_SHPOKY={} ORG_SHPOIT={}",
+                             str(r[0]), str(r[1]), str(r[2]), str(r[3]), str(r[4]), str(r[5]));
+                }
+                // 이 TEMP 번호가 STDLNR 로 채번된 TMS_SHPDI 행이 있는지(원칙상 없어야 함)
+                @SuppressWarnings("unchecked")
+                List<Object[]> diagShpdi = tmsEm.createNativeQuery(
+                        "SELECT SHPOKY, SHPOIT, SPOSNR, STATIT, TRIM(COALESCE(STDLNR,'')), " +
+                        "       TRIM(COALESCE(CREUSR,'')), COALESCE(QTSHPO,0), COALESCE(QTYORG,0) " +
+                        "  FROM KNRAWMS.TMS_SHPDI WHERE STDLNR = ? ORDER BY SHPOKY, SHPOIT")
+                    .setParameter(1, n)
+                    .getResultList();
+                log.info("[진단T5] deleteTempDispatch tempNo={} — STDLNR매칭 TMS_SHPDI {}건(원칙상 0)", n, diagShpdi.size());
+                for (Object[] r : diagShpdi) {
+                    log.info("[진단T5]   SHPDI SHPOKY={} SHPOIT={} SPOSNR={} STATIT={} STDLNR=[{}] CREUSR={} QTSHPO={} QTYORG={}",
+                             str(r[0]), str(r[1]), str(r[2]), str(r[3]), str(r[4]), str(r[5]), str(r[6]), str(r[7]));
+                }
+            } catch (Exception diagE) {
+                log.warn("[진단T5] deleteTempDispatch 진단로그 수집 실패(무시하고 삭제 진행): {}", diagE.getMessage());
+            }
+
             // 디테일 먼저 삭제(헤더가 TEMP 인 것만)
             tmsEm.createNativeQuery(
                 "DELETE FROM KNRAWMS.TMS_PS_DISPATCH_D WHERE DISPATCH_NO = ? " +
@@ -1688,6 +1726,72 @@ public class PsDispatchService {
                 throw ise;   // 차단 메시지는 그대로 상위로 전파
             } catch (Exception diagEx) {
                 log.warn("[PsDispatch] deleteDispatch STKNUM 확인 조회 실패(무시하고 진행): {}", diagEx.getMessage());
+            }
+
+            // ──────────────────────────────────────────────────────────────────
+            // [진단 로그 - Task5] 배차삭제 직전, 이 배차가 만든/건드린 TMS_SHPDI 행의
+            //   '실제 모습'을 로그로 포착한다. (DELETE/변경 없는 순수 SELECT → 기존 기능 무영향)
+            //   목적: 임시 분할행 식별 마커(CREUSR='WEB' vs 'INTERFACE', STATIT, SHPOIT,
+            //         SPOSNR, QTYORG, SVBELN)를 운영 데이터로 확정 → 완전원복 설계 근거 확보.
+            //   ※ 안정화되면 제거/레벨조정 예정. 로그 접두어 '[진단T5]' 로 grep 가능.
+            // ──────────────────────────────────────────────────────────────────
+            try {
+                // (A) STDLNR=이배차 인 TMS_SHPDI 행 스냅샷 (배차저장이 채번한 분할/원본행)
+                @SuppressWarnings("unchecked")
+                List<Object[]> diagShpdi = tmsEm.createNativeQuery(
+                        "SELECT SHPOKY, SHPOIT, SPOSNR, TRIM(COALESCE(SVBELN,'')), " +
+                        "       TRIM(COALESCE(STDLNR,'')), TRIM(COALESCE(STKNUM,'')), " +
+                        "       STATIT, COALESCE(QTSHPO,0), COALESCE(QTYORG,0), " +
+                        "       TRIM(COALESCE(CREUSR,'')), TRIM(COALESCE(DESC02,'')) " +
+                        "  FROM KNRAWMS.TMS_SHPDI WHERE STDLNR = ? ORDER BY SHPOKY, SHPOIT")
+                    .setParameter(1, dispatchNo)
+                    .getResultList();
+                log.info("[진단T5] deleteDispatch dispatchNo={} — STDLNR매칭 TMS_SHPDI {}건",
+                         dispatchNo, diagShpdi.size());
+                for (Object[] r : diagShpdi) {
+                    log.info("[진단T5]   SHPDI SHPOKY={} SHPOIT={} SPOSNR={} SVBELN={} STDLNR=[{}] STKNUM=[{}] "
+                           + "STATIT={} QTSHPO={} QTYORG={} CREUSR={} DESC02={}",
+                             str(r[0]), str(r[1]), str(r[2]), str(r[3]), str(r[4]), str(r[5]),
+                             str(r[6]), str(r[7]), str(r[8]), str(r[9]), str(r[10]));
+                }
+                // (B) TMS_PS_DISPATCH_D 매핑 스냅샷 (앱이 보관한 분할 원본↔신규 매핑)
+                @SuppressWarnings("unchecked")
+                List<Object[]> diagD = tmsEm.createNativeQuery(
+                        "SELECT SEQ, SHPOKY, SHPOIT, COALESCE(IS_SPLIT,'N'), " +
+                        "       TRIM(COALESCE(ORG_SHPOKY,'')), TRIM(COALESCE(ORG_SHPOIT,'')), COALESCE(QTSHPO,0) " +
+                        "  FROM KNRAWMS.TMS_PS_DISPATCH_D WHERE DISPATCH_NO = ? ORDER BY SEQ")
+                    .setParameter(1, dispatchNo)
+                    .getResultList();
+                log.info("[진단T5] deleteDispatch dispatchNo={} — TMS_PS_DISPATCH_D {}건", dispatchNo, diagD.size());
+                for (Object[] r : diagD) {
+                    log.info("[진단T5]   D SEQ={} SHPOKY={} SHPOIT={} IS_SPLIT={} ORG_SHPOKY={} ORG_SHPOIT={} QTSHPO={}",
+                             str(r[0]), str(r[1]), str(r[2]), str(r[3]), str(r[4]), str(r[5]), str(r[6]));
+                }
+                // (C) D의 ORG_SHPOKY/ORG_SHPOIT 로 원본행의 현재 모습도 확인 (수량 복원 설계용)
+                for (Object[] r : diagD) {
+                    String orgKo = str(r[4]), orgIt = str(r[5]);
+                    if (orgKo.isEmpty() || orgIt.isEmpty()) continue;
+                    try {
+                        @SuppressWarnings("unchecked")
+                        List<Object[]> org = tmsEm.createNativeQuery(
+                                "SELECT SHPOIT, SPOSNR, STATIT, COALESCE(QTSHPO,0), COALESCE(QTYORG,0), " +
+                                "       TRIM(COALESCE(STDLNR,'')), TRIM(COALESCE(CREUSR,'')) " +
+                                "  FROM KNRAWMS.TMS_SHPDI WHERE SHPOKY=? AND SHPOIT=?")
+                            .setParameter(1, orgKo).setParameter(2, orgIt)
+                            .getResultList();
+                        if (org.isEmpty()) {
+                            log.info("[진단T5]   원본행 없음(SHPOKY={} SHPOIT={}) — 전량이관(rename)/WMS정리 의심", orgKo, orgIt);
+                        } else {
+                            Object[] o = org.get(0);
+                            log.info("[진단T5]   원본행 SHPOKY={} SHPOIT={} SPOSNR={} STATIT={} QTSHPO={} QTYORG={} STDLNR=[{}] CREUSR={}",
+                                     orgKo, str(o[0]), str(o[1]), str(o[2]), str(o[3]), str(o[4]), str(o[5]), str(o[6]));
+                        }
+                    } catch (Exception exOrg) {
+                        log.warn("[진단T5]   원본행 조회 실패(SHPOKY={} SHPOIT={}): {}", orgKo, orgIt, exOrg.getMessage());
+                    }
+                }
+            } catch (Exception diagE) {
+                log.warn("[진단T5] deleteDispatch 진단로그 수집 실패(무시하고 삭제 진행): {}", diagE.getMessage());
             }
 
             // 1) TMS_SHPDI.STDLNR 원복 (가선적번호 해제 → 미배차 전환)
@@ -2432,6 +2536,25 @@ public class PsDispatchService {
 
         log.info("[PsDispatch] 분할 선처리 — 원본({}/{}, {}) → 신규({}/{}, {}) INSERT={}건, 원본잔량={}, SVBELN={}",
                  realShpoky, realShpoit, orgQty, realShpoky, newShpoit, splitQtyL, ins, (orgQty - splitQtyL), realSvbeln);
+        // [진단 로그 - Task5] 방금 INSERT 한 신규 분할행의 '실제 저장 모습'을 즉시 재조회.
+        //   WMS 주기 프로시저가 돌기 전의 원형(CREUSR/STATIT/SPOSNR/수량)을 포착해, 완전원복
+        //   설계 시 식별 마커(CREUSR='WEB')와 원복 기준(QTYORG 차감량)을 데이터로 확정한다.
+        try {
+            @SuppressWarnings("unchecked")
+            List<Object[]> chk = tmsEm.createNativeQuery(
+                    "SELECT SPOSNR, STATIT, TRIM(COALESCE(STDLNR,'')), TRIM(COALESCE(CREUSR,'')), " +
+                    "       COALESCE(QTSHPO,0), COALESCE(QTYORG,0), TRIM(COALESCE(DESC02,'')) " +
+                    "  FROM KNRAWMS.TMS_SHPDI WHERE SHPOKY=? AND SHPOIT=?")
+                .setParameter(1, realShpoky).setParameter(2, newShpoit)
+                .getResultList();
+            if (!chk.isEmpty()) {
+                Object[] c = chk.get(0);
+                log.info("[진단T5] 신규분할행 저장확인 SHPOKY={} SHPOIT={} SPOSNR={} STATIT={} STDLNR=[{}] CREUSR={} QTSHPO={} QTYORG={} DESC02={}",
+                         realShpoky, newShpoit, str(c[0]), str(c[1]), str(c[2]), str(c[3]), str(c[4]), str(c[5]), str(c[6]));
+            }
+        } catch (Exception exChk) {
+            log.warn("[진단T5] 신규분할행 저장확인 조회 실패(SHPOKY={} SHPOIT={}): {}", realShpoky, newShpoit, exChk.getMessage());
+        }
         if (ins == 0) return null;
         // index[2]=SVBELN(원본 TMS_SHPDI 의 SAP 납품문서번호) — 호출측 SAP 분할대상 SVBELN 보강용.
         return new String[]{realShpoky, newShpoit, realSvbeln};
