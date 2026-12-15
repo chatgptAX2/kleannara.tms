@@ -120,7 +120,10 @@ public class PsDispatchDocResponse {
     private Boolean isSaved;        // 배차저장 완료 여부 (STDLNR 채번 = DB 반영됨)
 
     @JsonProperty("STDLNR")
-    private String stdlnr;          // 가선적번호 (TMS_SHPDI.STDLNR)
+    private String stdlnr;          // 가선적번호 (TMS_SHPDI.STDLNR, 배차저장 확정 시 채번)
+
+    @JsonProperty("TEMP_NO")
+    private String tempNo;          // 임시배차번호 (TMS_PS_DISPATCH_H.DISPATCH_NO, STATUS='TEMP') — 자동배차만 한(저장 전) 배정분 '배차(임시#)' 표시용
 
     @JsonProperty("STKNUM")
     private String stknum;          // SAP 선적번호 (TMS_SHPDI.STKNUM, 선적생성 완료 시)

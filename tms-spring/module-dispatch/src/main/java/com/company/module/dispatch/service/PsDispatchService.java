@@ -281,7 +281,20 @@ public class PsDispatchService {
         "            ELSE TRIM(COALESCE(vh.FIX_YN,'')) END AS FIX_YN," +
         // [배차차단 색구분] 배차단위 저장값(pd.BLOCKED_YN) 그대로 반환 — 'Y' 이면 프런트 목록에서 해당 납품처 행을 색표시.
         //   저장 없음/레거시 배차는 NULL → COALESCE 로 'N' 처리(무영향).
-        "       TRIM(COALESCE(pd.BLOCKED_YN,'N')) AS BLOCKED_YN" +
+        "       TRIM(COALESCE(pd.BLOCKED_YN,'N')) AS BLOCKED_YN," +
+        // ── [요청: TEMP 배정분도 '배차(임시#)' 표시] TEMP_NO (r[29], SELECT 맨 끝) ──────────
+        //   자동배차 미리보기(saveTempDispatch)는 TMS_PS_DISPATCH_H(STATUS='TEMP')+D 만 INSERT 하고
+        //   TMS_SHPDI.STDLNR(가선적번호)은 '배차저장(확정)' 때만 채번한다(현 설계). 따라서 자동배차만
+        //   한 TEMP 배정분은 i.STDLNR 공백 → 과거엔 '미배차'로 보였다.
+        //   → 이 납품문서(SHPOKY/SHPOIT)가 TEMP 배차에 '배정'돼 있으면 그 임시배차번호(DISPATCH_NO)를
+        //     TEMP_NO 로 반환해, 프런트가 '배차' 상태 + 가선적번호 자리에 '임시#번호'로 표시하게 한다.
+        //     (A측 원본행은 통짜 TEMP 배정분 식별 — d.SHPOKY/SHPOIT 또는 d.ORG_SHPOKY/ORG_SHPOIT 매칭)
+        "       (SELECT MAX(dht.DISPATCH_NO) FROM KNRAWMS.TMS_PS_DISPATCH_D dt" +
+        "         JOIN KNRAWMS.TMS_PS_DISPATCH_H dht" +
+        "           ON dht.DISPATCH_NO = dt.DISPATCH_NO AND dht.STATUS = 'TEMP'" +
+        "        WHERE (dt.SHPOKY = i.SHPOKY AND dt.SHPOIT = i.SHPOIT)" +
+        "           OR (dt.ORG_SHPOKY = i.SHPOKY AND dt.ORG_SHPOIT = i.SHPOIT" +
+        "               AND TRIM(COALESCE(dt.ORG_SHPOKY,'')) <> ' ')) AS TEMP_NO" +
         " FROM KNRAWMS.TMS_SHPDI i" +
         " JOIN KNRAWMS.TMS_SHPDH h ON i.SHPOKY = h.SHPOKY" +
         " LEFT JOIN KNRAWMS.BZPTN b ON b.PTNRKY = h.DPTNKY AND b.PTNRTY = 'CT'" +
@@ -398,7 +411,9 @@ public class PsDispatchService {
         // TEMP 가상행: 차량번호/고정여부/차단여부 미확정 → 공백/기본값
         "       '' AS CARNO," +
         "       '' AS FIX_YN," +
-        "       'N' AS BLOCKED_YN" +
+        "       'N' AS BLOCKED_YN," +
+        // [요청: TEMP 배정분도 '배차(임시#)' 표시] TEMP_NO (r[29]) — B측은 이미 TEMP 헤더(dh) 조인됨 → DISPATCH_NO 직접 사용
+        "       dh.DISPATCH_NO AS TEMP_NO" +
         " FROM KNRAWMS.TMS_PS_DISPATCH_D d" +
         " JOIN KNRAWMS.TMS_PS_DISPATCH_H dh" +
         "   ON dh.DISPATCH_NO = d.DISPATCH_NO AND dh.STATUS = 'TEMP'" +
@@ -645,7 +660,10 @@ public class PsDispatchService {
             // 배차완료 정보: 같은 행의 STDLNR(가선적번호)/STKNUM(SAP선적번호)
             String  stdlnrVal = str(r[19]);
             String  stknumVal = str(r[20]);
-            boolean isDisp = !stdlnrVal.isEmpty();   // STDLNR 채번 = 배차완료(배차저장)
+            // [요청] TEMP 배정분 임시배차번호(r[29]) — 자동배차만 한(저장 전) 배차 표시용
+            String  tempNoVal = str(r[29]);
+            // 배차완료(배차저장=STDLNR 채번) 또는 TEMP 배정(임시배차번호 존재) 모두 '배차'로 간주
+            boolean isDisp = !stdlnrVal.isEmpty() || !tempNoVal.isEmpty();
             if ("dispatched".equals(dispStat) && !isDisp) continue;
             if ("undispatched".equals(dispStat) && isDisp) continue;
 
@@ -732,9 +750,10 @@ public class PsDispatchService {
                 .shpmtyNm(str(r[13]))
                 .inch("board".equals(skuType) ? "" : psGetInch(sk))
                 .grmCond(psGetGrm(sk))
-                .dispatched(isDisp)
-                .isSaved(isDisp)                     // STDLNR 채번 = DB 반영(배차저장 완료)
+                .dispatched(isDisp)                  // 배차됨(배차저장 STDLNR 또는 TEMP 배정) → 목록 '배차' 표시
+                .isSaved(!stdlnrVal.isEmpty())        // ★ 배차저장(확정) 완료는 STDLNR 채번된 경우만 (TEMP 제외)
                 .stdlnr(stdlnrVal)                   // 가선적번호 (재조회 시에도 유지)
+                .tempNo(tempNoVal)                   // ★ TEMP 임시배차번호 (자동배차만 한 저장 전 배정분) → 프런트 '임시#' 표시
                 .stknum(stknumVal)                   // SAP 선적번호 (선적생성 완료 시)
                 .lota03(str(r[15]))
                 .isSplit(str(r[0]).contains("-S"))   // 분할문서 여부

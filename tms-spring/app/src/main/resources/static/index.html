@@ -18907,7 +18907,19 @@ function psopRenderDocTable(filterText) {
       });
     }
   });
+  // ★[요청] 서버 searchDocs 가 내려주는 TEMP_NO(임시배차번호)도 TEMP 배정분으로 인정한다.
+  //   자동배차 '별도배차 대상'처럼 좌측 차량(vehicles)에 안 담긴 TEMP 배정분까지
+  //   DB(TMS_PS_DISPATCH_H.STATUS='TEMP') 기준으로 '배차'로 표시하기 위함.
+  (psopState.searchRows || []).forEach(r => {
+    if (r.TEMP_NO && String(r.TEMP_NO).trim()) {
+      _tempDocKeys.add(`${r.SHPOKY}|${r.SHPOIT}`);
+    }
+  });
+  // 임시배차(TEMP) 문서 여부: 좌측차량 매칭 또는 서버 TEMP_NO 보유
+  const _isTempRow = (r) => _tempDocKeys.has(`${r.SHPOKY}|${r.SHPOIT}`)
+                         || !!(r.TEMP_NO && String(r.TEMP_NO).trim());
   // 배차완료 판정: 배차저장(STDLNR/IS_SAVED) 또는 SAP선적생성(STKNUM)
+  //   ※ TEMP(임시배차)는 '배차'로는 보이되 '배차완료(저장)'는 아니다(저장 전).
   const _isDone = (r) => !!(r.IS_SAVED || (r.STDLNR && String(r.STDLNR).trim())
                          || (r.STKNUM && String(r.STKNUM).trim()));
 
@@ -18921,7 +18933,7 @@ function psopRenderDocTable(filterText) {
       (r.DESC01||'').toLowerCase().includes(fText)
     )) return false;
     if (fInch && r.INCH !== fInch) return false;
-    const _isTemp = _tempDocKeys.has(`${r.SHPOKY}|${r.SHPOIT}`);
+    const _isTemp = _isTempRow(r);
     // ★[미배차] 임시배차/배차완료가 아닌 '순수 미배차'만
     if (fStat==='N' && (_isDone(r) || _isTemp)) return false;
     // ★[배차완료] 배차저장/SAP선적생성된 건만 (임시배차 제외)
@@ -18932,10 +18944,12 @@ function psopRenderDocTable(filterText) {
     return true;
   });
 
+  // 통계: 배차(배차완료 or TEMP 배정) = dpCnt, 순수 미배차 = undpCnt, 배차저장(확정) = savedCnt
   let undpCnt=0, dpCnt=0, savedCnt=0;
   rows.forEach(r => {
     if (r.IS_SAVED) savedCnt++;
-    if (r.DISPATCHED) dpCnt++; else undpCnt++;
+    // ★[요청] TEMP 배정분도 '배차'로 집계(DISPATCHED 서버판정에 TEMP_NO 반영됨 + 프런트 _isTempRow 보강)
+    if (r.DISPATCHED || _isTempRow(r)) dpCnt++; else undpCnt++;
   });
 
   document.getElementById('psop-stat-total').textContent = rows.length.toLocaleString();
@@ -19044,16 +19058,25 @@ function psopRenderDocTable(filterText) {
     const sel  = psopState.selectedDocs.has(key);
     const inch = r.INCH || '';
     const inchBadge = inch ? `<span class="psd-car-item-inch ${inch==='12인치'?'inch-12':'inch-3'}">${inch}</span>` : '';
+    // ★[요청] TEMP(자동배차만 한, 저장 전) 배정분 식별 — 서버 TEMP_NO 또는 좌측차량 매칭
+    const _rowIsTemp = _isTempRow(r);
     const dispBadge = r.IS_SAVED
       ? `<span class="psd-saved-badge">배차저장</span>`
-      : r.DISPATCHED
+      : (r.DISPATCHED || _rowIsTemp)
       ? `<span class="psd-disp-badge">배차</span>`
       : `<span class="psd-undisp-badge">미배차</span>`;
+    // 배차저장 컬럼: 실제 '배차저장(확정)'된 행만. TEMP 배정분은 저장 전이므로 '-' 유지.
     const savedBadge = r.IS_SAVED
       ? `<span class="psd-saved-badge">배차저장</span>`
       : `<span style="color:var(--text3);font-size:10px">-</span>`;
+    // 가선적번호 컬럼:
+    //   · 배차저장(확정): 실제 가선적번호(STDLNR) 표시
+    //   · TEMP 배정분(저장 전): 가선적번호는 '배차저장 시 채번'되므로 임시배차번호를 '임시#' 형식으로 표시
+    //   · 그 외: '-'
     const stdlnrCell = (r.STDLNR && r.IS_SAVED)
       ? `<span class="psd-stdlnr-cell" title="${r.STDLNR}">${r.STDLNR}</span>`
+      : (_rowIsTemp && r.TEMP_NO && String(r.TEMP_NO).trim())
+      ? `<span class="psd-stdlnr-cell" style="color:#9333ea" title="임시배차번호(배차저장 시 가선적번호가 채번됩니다)">임시#${r.TEMP_NO}</span>`
       : `<span style="color:var(--text3);font-size:10px">-</span>`;
     // SAP선적번호(STKNUM): 선적생성 완료 시 값 존재. 없으면 '-'
     const sapStknumCell = (r.STKNUM && String(r.STKNUM).trim())
