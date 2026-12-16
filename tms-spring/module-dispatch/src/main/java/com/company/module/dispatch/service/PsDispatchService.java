@@ -954,41 +954,13 @@ public class PsDispatchService {
             String n = no.strip();
 
             // ──────────────────────────────────────────────────────────────────
-            // [진단 로그 - Task5] TEMP 배차 삭제 직전, 이 TEMP 품목이 TMS_SHPDI 에
-            //   어떤 흔적을 남겼는지 포착. saveTempDispatch 는 TMS_SHPDI 를 건드리지
-            //   않으므로(분할 선처리 없음) 원칙상 임시행이 없어야 한다. 실제로 그런지,
-            //   혹시 STDLNR 이 이 TEMP 번호로 채번된 행이 있는지 데이터로 확인한다.
-            //   (DELETE/변경 없는 순수 SELECT → 기존 기능 무영향)
+            // [진단 로그 - Task5] (제거됨) TEMP 진단 SELECT 는 TMS_PS_DISPATCH_D 를
+            //   DISPATCH_NO=? 로 조회하면서 ORA-00932 를 던졌고, 그 예외가 배차저장
+            //   트랜잭션을 rollback-only 로 오염시켜 '배차저장 실패'를 유발했다.
+            //   (실제 삭제 DELETE 는 동일 WHERE 로 정상 동작 → 기능 자체는 정상)
+            //   임시행 식별에 필요한 데이터는 deleteDispatch 진단/신규분할행 로그에서
+            //   이미 확보(CREUSR='WEB')되어 TEMP 경로 진단은 불필요 → 안전하게 제거.
             // ──────────────────────────────────────────────────────────────────
-            try {
-                @SuppressWarnings("unchecked")
-                List<Object[]> diagD = tmsEm.createNativeQuery(
-                        "SELECT SEQ, SHPOKY, SHPOIT, COALESCE(IS_SPLIT,'N'), " +
-                        "       TRIM(COALESCE(TO_CHAR(ORG_SHPOKY),'')), TRIM(COALESCE(TO_CHAR(ORG_SHPOIT),'')) " +
-                        "  FROM KNRAWMS.TMS_PS_DISPATCH_D WHERE DISPATCH_NO = ? ORDER BY SEQ")
-                    .setParameter(1, n)
-                    .getResultList();
-                log.info("[진단T5] deleteTempDispatch tempNo={} — TMS_PS_DISPATCH_D {}건", n, diagD.size());
-                for (Object[] r : diagD) {
-                    log.info("[진단T5]   D SEQ={} SHPOKY={} SHPOIT={} IS_SPLIT={} ORG_SHPOKY={} ORG_SHPOIT={}",
-                             str(r[0]), str(r[1]), str(r[2]), str(r[3]), str(r[4]), str(r[5]));
-                }
-                // 이 TEMP 번호가 STDLNR 로 채번된 TMS_SHPDI 행이 있는지(원칙상 없어야 함)
-                @SuppressWarnings("unchecked")
-                List<Object[]> diagShpdi = tmsEm.createNativeQuery(
-                        "SELECT SHPOKY, SHPOIT, SPOSNR, STATIT, TRIM(COALESCE(STDLNR,'')), " +
-                        "       TRIM(COALESCE(CREUSR,'')), COALESCE(QTSHPO,0), COALESCE(QTYORG,0) " +
-                        "  FROM KNRAWMS.TMS_SHPDI WHERE STDLNR = ? ORDER BY SHPOKY, SHPOIT")
-                    .setParameter(1, n)
-                    .getResultList();
-                log.info("[진단T5] deleteTempDispatch tempNo={} — STDLNR매칭 TMS_SHPDI {}건(원칙상 0)", n, diagShpdi.size());
-                for (Object[] r : diagShpdi) {
-                    log.info("[진단T5]   SHPDI SHPOKY={} SHPOIT={} SPOSNR={} STATIT={} STDLNR=[{}] CREUSR={} QTSHPO={} QTYORG={}",
-                             str(r[0]), str(r[1]), str(r[2]), str(r[3]), str(r[4]), str(r[5]), str(r[6]), str(r[7]));
-                }
-            } catch (Exception diagE) {
-                log.warn("[진단T5] deleteTempDispatch 진단로그 수집 실패(무시하고 삭제 진행): {}", diagE.getMessage());
-            }
 
             // 디테일 먼저 삭제(헤더가 TEMP 인 것만)
             tmsEm.createNativeQuery(
