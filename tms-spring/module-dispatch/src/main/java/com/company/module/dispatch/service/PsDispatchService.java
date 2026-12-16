@@ -964,7 +964,7 @@ public class PsDispatchService {
                 @SuppressWarnings("unchecked")
                 List<Object[]> diagD = tmsEm.createNativeQuery(
                         "SELECT SEQ, SHPOKY, SHPOIT, COALESCE(IS_SPLIT,'N'), " +
-                        "       TRIM(COALESCE(ORG_SHPOKY,'')), TRIM(COALESCE(ORG_SHPOIT,'')) " +
+                        "       TRIM(COALESCE(TO_CHAR(ORG_SHPOKY),'')), TRIM(COALESCE(TO_CHAR(ORG_SHPOIT),'')) " +
                         "  FROM KNRAWMS.TMS_PS_DISPATCH_D WHERE DISPATCH_NO = ? ORDER BY SEQ")
                     .setParameter(1, n)
                     .getResultList();
@@ -1758,7 +1758,7 @@ public class PsDispatchService {
                 @SuppressWarnings("unchecked")
                 List<Object[]> diagD = tmsEm.createNativeQuery(
                         "SELECT SEQ, SHPOKY, SHPOIT, COALESCE(IS_SPLIT,'N'), " +
-                        "       TRIM(COALESCE(ORG_SHPOKY,'')), TRIM(COALESCE(ORG_SHPOIT,'')), COALESCE(QTSHPO,0) " +
+                        "       TRIM(COALESCE(TO_CHAR(ORG_SHPOKY),'')), TRIM(COALESCE(TO_CHAR(ORG_SHPOIT),'')), COALESCE(QTSHPO,0) " +
                         "  FROM KNRAWMS.TMS_PS_DISPATCH_D WHERE DISPATCH_NO = ? ORDER BY SEQ")
                     .setParameter(1, dispatchNo)
                     .getResultList();
@@ -1773,11 +1773,16 @@ public class PsDispatchService {
                     if (orgKo.isEmpty() || orgIt.isEmpty()) continue;
                     try {
                         @SuppressWarnings("unchecked")
+                        // SHPOIT 는 CHAR(0패딩) 인데 ORG_SHPOIT 는 NUMBER 라 TO_CHAR 시 '10' 처럼
+                        //   패딩이 빠질 수 있다. 숫자값 기준(TO_NUMBER)으로도 매칭되도록 OR 조건 추가.
                         List<Object[]> org = tmsEm.createNativeQuery(
                                 "SELECT SHPOIT, SPOSNR, STATIT, COALESCE(QTSHPO,0), COALESCE(QTYORG,0), " +
                                 "       TRIM(COALESCE(STDLNR,'')), TRIM(COALESCE(CREUSR,'')) " +
-                                "  FROM KNRAWMS.TMS_SHPDI WHERE SHPOKY=? AND SHPOIT=?")
+                                "  FROM KNRAWMS.TMS_SHPDI " +
+                                " WHERE SHPOKY=? AND (SHPOIT=? OR " +
+                                "       (REGEXP_LIKE(SHPOIT,'^[0-9]+$') AND REGEXP_LIKE(?,'^[0-9]+$') AND TO_NUMBER(SHPOIT)=TO_NUMBER(?)))")
                             .setParameter(1, orgKo).setParameter(2, orgIt)
+                            .setParameter(3, orgIt).setParameter(4, orgIt)
                             .getResultList();
                         if (org.isEmpty()) {
                             log.info("[진단T5]   원본행 없음(SHPOKY={} SHPOIT={}) — 전량이관(rename)/WMS정리 의심", orgKo, orgIt);
