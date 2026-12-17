@@ -5740,34 +5740,36 @@ const _sapDocColW  = {}; // SAP 납품문서 컬럼 너비 저장
 const _psopVehColW = {}; // 배차탭 선적목록(차량) 컬럼 너비 저장
 const _psopVdocColW= {}; // 배차탭 납품문서 상세 컬럼 너비 저장
 // 배차탭 선적목록(차량) 컬럼 정의 — 마우스 너비조정 기준값(w)
+// [요청] 조회 데이터가 잘려 보이는 문제 해소 — 기본 컬럼폭(w) 확대.
+//   (사용자가 마우스로 조정한 값 store[id]가 있으면 그 값을 우선 사용하는 기존 동작은 그대로 유지)
 const _psopVehColDefs = [
   { id:'chk',    label:'<input type="checkbox" id="psop-veh-all-chk2" onclick="psopSelectAllVehicles(this.checked)" title="전체선택">', w:26 },
-  { id:'stdlnr', label:'가선적번호', w:118 },
-  { id:'method', label:'배차방법',   w:78  },
-  { id:'cartype',label:'차량유형',   w:72  },
-  { id:'carno',  label:'차량번호',   w:90  },   // 고정차량 매칭 결과(VHCMA FIX_YN=Y)
-  { id:'fixyn',  label:'고정차량',   w:62  },   // 고정차량 여부(Y/N)
-  { id:'dptnm',  label:'납품처',     w:100 },
-  { id:'rqshpd', label:'납품일',     w:68  },
-  { id:'loadkg', label:'적재가능',   w:72  },
-  { id:'usedkg', label:'현재적재량', w:72  },
-  { id:'ratio',  label:'적재율',     w:70  },
+  { id:'stdlnr', label:'가선적번호', w:124 },
+  { id:'method', label:'배차방법',   w:84  },
+  { id:'cartype',label:'차량유형',   w:84  },
+  { id:'carno',  label:'차량번호',   w:104 },   // 고정차량 매칭 결과(VHCMA FIX_YN=Y)
+  { id:'fixyn',  label:'고정차량',   w:68  },   // 고정차량 여부(Y/N)
+  { id:'dptnm',  label:'납품처',     w:150 },
+  { id:'rqshpd', label:'납품일',     w:84  },
+  { id:'loadkg', label:'적재가능',   w:82  },
+  { id:'usedkg', label:'현재적재량', w:84  },
+  { id:'ratio',  label:'적재율',     w:76  },
 ];
 // 배차탭 납품문서 상세 컬럼 정의
 const _psopVdocColDefs = [
-  { id:'shpoky', label:'납품문서 ↩', w:88  },
-  { id:'dptnm',  label:'납품처명',   w:100 },
-  { id:'skukey', label:'품목코드',   w:110 },
-  { id:'desc01', label:'품목명',     w:120 },
-  { id:'qtshpo', label:'납품수량',   w:56  },
-  { id:'uomkey', label:'단위',       w:40  },
-  { id:'skutype',label:'유형',       w:52  },
-  { id:'inch',   label:'인치',       w:46  },
-  { id:'wgt',    label:'중량',       w:62  },
-  { id:'rollcnt',label:'원지개수',   w:56  },
-  { id:'cbm',    label:'CBM',        w:56  },
-  { id:'rqshpd', label:'납품일',     w:72  },
-  { id:'shpmty', label:'출하유형',   w:62  },
+  { id:'shpoky', label:'납품문서 ↩', w:96  },
+  { id:'dptnm',  label:'납품처명',   w:130 },
+  { id:'skukey', label:'품목코드',   w:132 },
+  { id:'desc01', label:'품목명',     w:190 },
+  { id:'qtshpo', label:'납품수량',   w:66  },
+  { id:'uomkey', label:'단위',       w:46  },
+  { id:'skutype',label:'유형',       w:58  },
+  { id:'inch',   label:'인치',       w:50  },
+  { id:'wgt',    label:'중량',       w:70  },
+  { id:'rollcnt',label:'원지개수',   w:64  },
+  { id:'cbm',    label:'CBM',        w:60  },
+  { id:'rqshpd', label:'납품일',     w:84  },
+  { id:'shpmty', label:'출하유형',   w:68  },
 ];
 // 공통: colgroup + thead 생성 (data-rzid + col-rz 리사이즈 핸들 포함)
 function _psopBuildResizableHead(defs, store, colPrefix, tblSel){
