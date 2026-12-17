@@ -2281,29 +2281,45 @@ public class SapRfcService {
                 //   saveDispatch 의 splitTmsShpdiRow 가 조각마다 채번한 '고유 SHPOIT'(NEW_SHPOIT)로
                 //   WHERE 하면 '조각 1건 = 1행' 으로 정확 매칭되어 충돌이 사라진다.
                 String newShpoit = str(p.get("NEW_SHPOIT"));   // 조각 고유 SHPOIT (없으면 구경로 폴백)
+                String newShpoky = str(p.get("NEW_SHPOKY"));   // 조각 고유 SHPOKY(= 원본 출하문서번호)
                 int nPd;
-                if (!dispatchNo.isBlank() && !newShpoit.isBlank()) {
-                    // [정확 경로 v2] 조각 고유 SHPOIT + 원본문서(ORG_SHPOKY)로 단 1행만 갱신.
-                    //   ★[ORA-00001 잔존 12건 근본수정 — (가)안] UK_PS_DISPATCH_D=(DISPATCH_NO,
-                    //     SHPOKY, SHPOIT). 과거 WHERE 는 DISPATCH_NO+SHPOIT 만 봤는데, SHPOIT 는
-                    //     '원본(ORG_SHPOKY)별 MAX+10' 으로 채번되므로 '한 배차 안에서 서로 다른
-                    //     원본문서의 조각'끼리 SHPOIT 가 겹칠 수 있다(운영 확인: 583T 에 원본
-                    //     2004742633 의 000110 과 원본 2004742668 계열이 공존, 584T 에도 동일 번호대
-                    //     재등장). 이때 SVBELN_O 를 되돌리는 UPDATE 가 'SHPOIT 만' 매칭하면 '다른
-                    //     원본의 같은 SHPOIT 행'까지 후보가 되어, 이미 신규번호를 받은 행과
-                    //     (DISPATCH_NO,SHPOKY,SHPOIT) UK 충돌(ORA-00001)이 났다.
-                    //   ⇒ WHERE 에 ORG_SHPOKY=?(=이 조각의 원본 납품문서 SVBELN) 를 추가해
-                    //     '이 원본의, 이 배차의, 이 고유 SHPOIT' 조각 단 1행만 특정한다.
-                    //     ORG_SHPOKY 는 NUMBER 컬럼일 수 있어 TO_CHAR 로 비교(공백/타입 안전).
+                if (!dispatchNo.isBlank() && !newShpoit.isBlank() && !newShpoky.isBlank()) {
+                    // [정확 경로 v3] 조각 고유 (SHPOKY + SHPOIT) 로 단 1행만 갱신.
+                    //   ★[ORA-00001 근본수정 + (가)안 v2 회귀 수정] UK_PS_DISPATCH_D 는
+                    //     (DISPATCH_NO, SHPOKY, SHPOIT) 다. SHPOIT 는 '원본 출하문서(SHPOKY)별
+                    //     MAX+10' 으로 채번되므로, 한 배차 안에서 '서로 다른 출하문서(SHPOKY)의
+                    //     조각'끼리 SHPOIT 가 겹칠 수 있다(운영 확인). 그래서 SHPOIT 만 매칭하면
+                    //     다른 출하문서의 같은 SHPOIT 행까지 후보가 되어 UK 충돌(ORA-00001)이 났다.
+                    //   · v2(직전 PR#732)에서 'ORG_SHPOKY=orgSvbeln' 을 넣었으나, 테이블의
+                    //     ORG_SHPOKY 는 '출하문서번호'(예:2004742668)인데 orgSvbeln 은
+                    //     '납품문서번호 SVBELN'(예:0824060066)이라 서로 달라 '전건 0건 매칭'(소실
+                    //     위험 104건)이 됐다. ⇒ 비교 컬럼을 바로잡는다.
+                    //   · 올바른 1행 식별 = UK 구성과 동일하게 (DISPATCH_NO, SHPOKY, SHPOIT).
+                    //     분할행의 SHPOKY 는 splitTmsShpdiRow 가 넣은 'NEW_SHPOKY'(원본 출하문서
+                    //     번호)이고 아직 SVBELN_O 로 안 바뀐 상태다. 따라서 SHPOKY=NEW_SHPOKY AND
+                    //     SHPOIT=NEW_SHPOIT 로 '이 배차의, 이 출하문서의, 이 고유 SHPOIT' 단 1행만
+                    //     정확히 특정 → UK 충돌/오매칭 동시 해소.
+                    //   · SHPOKY 는 NUMBER 일 수 있어 TO_CHAR 로 비교(ORA-00932 방지).
                     nPd = tmsJdbc.update(
                         "UPDATE KNRAWMS.TMS_PS_DISPATCH_D " +
                         "   SET SHPOKY=?, SVBELN=? " +
                         " WHERE DISPATCH_NO=? AND IS_SPLIT=1 " +
                         "   AND SHPOIT=? " +                            // ★조각 고유 SHPOIT
-                        "   AND TRIM(COALESCE(TO_CHAR(ORG_SHPOKY),''))=? " +  // ★원본 납품문서(SVBELN)로 1행 특정
+                        "   AND TRIM(COALESCE(TO_CHAR(SHPOKY),''))=? " +     // ★조각 고유 SHPOKY(=원본 출하문서번호)로 1행 특정
                         "   AND (SVBELN IS NULL OR SVBELN=?) " +         // 아직 원본 SVBELN 인 분할행만
                         "   AND (SHPOKY IS NULL OR SHPOKY <> ?)",        // 이미 신규번호면 재갱신 방지
-                        svbelnO, svbelnO, dispatchNo, newShpoit, orgSvbeln, orgSvbeln, svbelnO);
+                        svbelnO, svbelnO, dispatchNo, newShpoit, newShpoky, orgSvbeln, svbelnO);
+                } else if (!dispatchNo.isBlank() && !newShpoit.isBlank()) {
+                    // [정확 경로 폴백] NEW_SHPOKY 가 없을 때(구 프론트) — SHPOIT 고유키만으로 매칭.
+                    //   과거 동작(PR#731 직후)과 동일. NEW_SHPOKY 가 오면 위 v3 경로가 우선.
+                    nPd = tmsJdbc.update(
+                        "UPDATE KNRAWMS.TMS_PS_DISPATCH_D " +
+                        "   SET SHPOKY=?, SVBELN=? " +
+                        " WHERE DISPATCH_NO=? AND IS_SPLIT=1 " +
+                        "   AND SHPOIT=? " +
+                        "   AND (SVBELN IS NULL OR SVBELN=?) " +
+                        "   AND (SHPOKY IS NULL OR SHPOKY <> ?)",
+                        svbelnO, svbelnO, dispatchNo, newShpoit, orgSvbeln, svbelnO);
                 } else if (!dispatchNo.isBlank()) {
                     // [폴백] NEW_SHPOIT 미전달(구 프론트/직접 호출) — 기존 ORG_SHPOIT 매칭 유지(하위호환).
                     //   과거 1:1 분할 케이스에서는 충돌이 없으므로 기존 동작을 보존한다.
