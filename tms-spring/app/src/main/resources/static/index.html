@@ -5915,7 +5915,7 @@ const PSOP_DOC_COL_LS_KEY = 'psop_doc_col_order_v3';
 const _psopDocColDefs = [
   { id:'chk',     label:'',              w:28,  fixed:true },
   { id:'shpoky',  label:'납품문서',       w:120 },
-  { id:'shpoit',  label:'아이템',          w:48  },
+  { id:'shpoit',  label:'아이템',          w:78  },
   { id:'rqshpd',  label:'납품일',         w:76  },
   { id:'dptnky',  label:'납품처코드',     w:90  },
   { id:'dptnm',   label:'납품처명',       w:160 },
@@ -5963,6 +5963,10 @@ function _psopLoadLayout(scope) {
       order  = [...valid, ...missing];
       hidden = (saved.hidden || []).filter(id => defIds.includes(id));
       if (saved.widths) Object.keys(saved.widths).forEach(id => { if (defIds.includes(id)) _psopDocColW[id] = saved.widths[id]; });
+      /* [요청] '아이템'(shpoit) 컬럼은 모든 사용자에게 동일하게 넓게 노출.
+         과거 저장폭이 새 최소폭(78px)보다 좁으면 1회 끌어올려 데이터(000010 등) 잘림 방지.
+         (아이템 컬럼 한정 보정 — 다른 컬럼의 사용자 저장폭은 그대로 유지) */
+      if (_psopDocColW['shpoit'] && _psopDocColW['shpoit'] < 78) _psopDocColW['shpoit'] = 78;
     } else {
       /* 하위호환: 구버전 순서-only 배열 */
       const legacy = JSON.parse(localStorage.getItem(PSOP_DOC_COL_LS_KEY) || 'null');
