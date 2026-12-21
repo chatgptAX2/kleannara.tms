@@ -1302,6 +1302,11 @@ public class PsDispatchService {
                     //  2) 그래도 비어있으면 어떤 항목이 잘못됐는지 명시하여 예외 → 전체 롤백
                     String shpoky = firstNonBlank(it.getShpoky(), it.getOrgShpoky());
                     String shpoit = firstNonBlank(it.getShpoit(), it.getOrgShpoit());
+                    // ★[INSERT SVBELN] TMS_PS_DISPATCH_D.SVBELN(SAP 납품문서번호) 저장용 값.
+                    //   · 분할행(IS_SPLIT=1): 아래 분할 분기에서 newKey[2](원본 TMS_SHPDI SVBELN DB 직조회)로 설정
+                    //   · 비분할행: INSERT 직전에 shpoky(출하문서번호)로 TMS_SHPDI 를 1:1 조회(SHPOKY당 SVBELN 1:1 운영 확인)해 보강
+                    //   payload it.getSvbeln() 이 있으면 우선 사용(프론트 전달값), 없으면 DB 조회값.
+                    String svbelnForInsert = str(it.getSvbeln());
                     if (isBlank(shpoky) || isBlank(shpoit)) {
                         throw new IllegalArgumentException(
                             "배차 항목에 납품문서번호(SHPOKY) 또는 품목순번(SHPOIT)이 없습니다. " +
@@ -1323,6 +1328,9 @@ public class PsDispatchService {
                         if (newKey != null) {
                             shpoky = newKey[0];   // 신규 분할 행 SHPOKY(원본과 동일)
                             shpoit = newKey[1];   // 신규 분할 행 SHPOIT(원본 최대 +10 채번)
+                            // ★[INSERT SVBELN] 분할행의 SVBELN(SAP 납품문서번호)은 원본 TMS_SHPDI 에서
+                            //   DB 직조회한 newKey[2] 를 우선 사용(payload it.getSvbeln() 유실돼도 정확).
+                            if (newKey.length > 2 && !isBlank(newKey[2])) svbelnForInsert = newKey[2];
                         }
 
                         // ── [PR② SAP 납품분할 대상 수집 — 쓰기 트랜잭션 내부에서 직접] ──────────
@@ -1397,6 +1405,14 @@ public class PsDispatchService {
                         }
                     }
 
+                    // ★[INSERT SVBELN — 비분할행 보강] payload/분할분기에서 SVBELN 을 못 구했으면
+                    //   (대부분 비분할 일반행) 최종 확정된 shpoky(출하문서번호)로 TMS_SHPDI 를 조회해
+                    //   SVBELN(SAP 납품문서번호)을 채운다. SHPOKY당 SVBELN 1:1(운영 확인) 이므로 안전.
+                    //   ※ 조회 실패/미존재 시 공백 유지(기존 동작) — INSERT 는 그대로 진행.
+                    if (isBlank(svbelnForInsert) && !isBlank(shpoky)) {
+                        svbelnForInsert = lookupSvbelnByShpoky(shpoky);
+                    }
+
                     // TMS_PS_DISPATCH_D INSERT → MariaDB tmsEm
                     //  ★[중복 방어/정리] UK_PS_DISPATCH_D(DISPATCH_NO,SHPOKY,SHPOIT) 유니크 위반(ORA-00001)
                     //    등 INSERT 오류가 나면, 이 차량(dispatchNo)에 '부분 저장된' TMS_PS_DISPATCH_D/H 를
@@ -1406,26 +1422,27 @@ public class PsDispatchService {
                     try {
                         tmsEm.createNativeQuery("""
                             INSERT INTO KNRAWMS.TMS_PS_DISPATCH_D
-                              (DISPATCH_NO,SEQ,SHPOKY,SHPOIT,SKUKEY,DESC01,
+                              (DISPATCH_NO,SEQ,SHPOKY,SHPOIT,SVBELN,SKUKEY,DESC01,
                                QTSHPO,UOMKEY,DPTNKY,DPTNM,IS_SPLIT,ORG_SHPOKY,ORG_SHPOIT,
                                GRSWGT,KG_WEIGHT)
-                            VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+                            VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
                             """)
                           .setParameter(1,  dispatchNo)
                           .setParameter(2,  seq++)
                           .setParameter(3,  shpoky)
                           .setParameter(4,  shpoit)
-                          .setParameter(5,  it.getSkukey())
-                          .setParameter(6,  it.getDesc01())
-                          .setParameter(7,  it.getQtshpo() == null ? 0.0 : it.getQtshpo())
-                          .setParameter(8,  it.getUomkey() == null ? "KG" : it.getUomkey())
-                          .setParameter(9,  it.getDptnky())
-                          .setParameter(10, clipBytes(it.getDptnm(), 100))   // DPTNM=VARCHAR2(100 BYTE) 초과 방지(ORA-12899)
-                          .setParameter(11, it.getIsSplit() == null ? 0 : it.getIsSplit())
-                          .setParameter(12, it.getOrgShpoky())
-                          .setParameter(13, it.getOrgShpoit())
-                          .setParameter(14, it.getGrswgt() == null ? 0.0 : it.getGrswgt())
-                          .setParameter(15, it.getKgWeight() == null ? 0.0 : it.getKgWeight())
+                          .setParameter(5,  svbelnForInsert)   // ★SVBELN=SAP 납품문서번호(분할:newKey[2] / 비분할:TMS_SHPDI 조회)
+                          .setParameter(6,  it.getSkukey())
+                          .setParameter(7,  it.getDesc01())
+                          .setParameter(8,  it.getQtshpo() == null ? 0.0 : it.getQtshpo())
+                          .setParameter(9,  it.getUomkey() == null ? "KG" : it.getUomkey())
+                          .setParameter(10, it.getDptnky())
+                          .setParameter(11, clipBytes(it.getDptnm(), 100))   // DPTNM=VARCHAR2(100 BYTE) 초과 방지(ORA-12899)
+                          .setParameter(12, it.getIsSplit() == null ? 0 : it.getIsSplit())
+                          .setParameter(13, it.getOrgShpoky())
+                          .setParameter(14, it.getOrgShpoit())
+                          .setParameter(15, it.getGrswgt() == null ? 0.0 : it.getGrswgt())
+                          .setParameter(16, it.getKgWeight() == null ? 0.0 : it.getKgWeight())
                           .executeUpdate();
                     } catch (RuntimeException insEx) {
                         // 이 차량에 부분 저장된 D/H 정리(삭제) — 중복 쓰레기 레코드 잔존 방지
@@ -2328,6 +2345,32 @@ public class PsDispatchService {
             log.warn("[배차저장] INSERT 오류 정리 실패(무시, 트랜잭션 롤백으로 방어) — dispatchNo={}: {}",
                      dispatchNo, cleanEx.getMessage());
         }
+    }
+
+    /**
+     * ★[INSERT SVBELN — 비분할행 보강] 출하문서번호(SHPOKY)로 TMS_SHPDI 에서 SVBELN(SAP 납품문서번호)을 1건 조회한다.
+     *  · SHPOKY당 SVBELN = 1:1(운영 확인) 이므로 SHPOKY 단독 조회로 안전.
+     *  · 공백('')/미존재/조회오류 시에는 공백("")을 반환(호출측에서 기존대로 공백 저장).
+     *    ※ 진단 SELECT 예외가 트랜잭션을 오염(rollback-only)시키는 전례가 있어, 조회 실패는
+     *      삼켜서(catch) 공백 반환하고 저장 흐름에 영향을 주지 않도록 한다.
+     */
+    private String lookupSvbelnByShpoky(String shpoky) {
+        if (isBlank(shpoky)) return "";
+        try {
+            List<?> rows = tmsEm.createNativeQuery(
+                    "SELECT TRIM(COALESCE(SVBELN,'')) FROM KNRAWMS.TMS_SHPDI " +
+                    " WHERE SHPOKY=? AND TRIM(COALESCE(SVBELN,'')) <> '' " +
+                    " FETCH FIRST 1 ROWS ONLY")
+                .setParameter(1, shpoky.strip())
+                .getResultList();
+            if (!rows.isEmpty()) {
+                String svb = str(rows.get(0));
+                if (!isBlank(svb)) return svb.strip();
+            }
+        } catch (Exception e) {
+            log.warn("[PsDispatch] INSERT SVBELN 보강 조회 실패(SHPOKY={}) → 공백 저장: {}", shpoky, e.getMessage());
+        }
+        return "";
     }
 
     private String[] splitTmsShpdiRow(String orgShpoky, String orgShpoit, double splitQty, String linkMark) {
