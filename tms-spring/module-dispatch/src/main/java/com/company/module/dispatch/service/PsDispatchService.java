@@ -339,11 +339,17 @@ public class PsDispatchService {
         //   그런데 원본행(i.SVBELN=ORG_SVBELN)이 TMS_SHPDI 에 아직 살아있으면
         //   (원본행=배차됨) + (신규행=미배차)가 '동시 노출'되어 목록이 중복된다(사용자 보고).
         //   → 매핑에 원본(ORG)으로 등록된 TMS_SHPDI 행은 A측에서 제외한다(신규행만 남겨 배차상태 승계).
-        //   · ORG≠NEW(자기참조 제외) 매핑만 대상. SVBELN/SPOSNR 로 매칭(Oracle 공백안전 TRIM).
+        //   · ORG≠NEW(자기참조 제외) 매핑만 대상. ORG_SVBELN(SAP 납품문서번호) 단독 매칭(Oracle 공백안전 TRIM).
+        //   ★[버그수정 — 중복 25건 노출] 과거엔 'AND sp.ORG_SPOSNR = i.SPOSNR' 조건을 함께 걸었으나,
+        //     로컬 분할(splitTmsShpdiRow)이 1개 원본 SVBELN 을 여러 SHPOIT 행으로 복제하면서
+        //     각 행의 i.SPOSNR 과 매핑의 ORG_SPOSNR 이 N:M 으로 어긋나, 원본행 일부가 숨겨지지 않고
+        //     SAP 신규행과 '동시 노출'되는 중복이 발생했다(쿼리 실증: ORG_STILL_SHOWN=25건).
+        //     분할 원본 SVBELN 은 '그 SVBELN 전체가 신규문서로 대체된 원본'이므로, SPOSNR 무관하게
+        //     해당 ORG_SVBELN 의 모든 물리행을 숨기는 것이 정확하다 → ORG_SPOSNR 조건 제거.
+        //     (SVBELN=SAP 납품문서번호, 분할 신규문서는 1 SVBELN=1 문서로 유니크 → 안전)
         "   AND NOT EXISTS (" +
         "       SELECT 1 FROM KNRAWMS.TMS_PS_DISPATCH_SPLIT sp" +
         "        WHERE TRIM(sp.ORG_SVBELN) = TRIM(i.SVBELN)" +
-        "          AND TRIM(sp.ORG_SPOSNR) = TRIM(i.SPOSNR)" +
         "          AND TRIM(COALESCE(sp.ORG_SVBELN,'')) <> ''" +
         "          AND TRIM(COALESCE(sp.NEW_SVBELN,'')) <> TRIM(COALESCE(sp.ORG_SVBELN,'')))" +
         // ── (B) TEMP 분할조각 → 가상 납품문서 행 (원본 i 속성 상속 + 조각 SHPOIT/수량) ──
