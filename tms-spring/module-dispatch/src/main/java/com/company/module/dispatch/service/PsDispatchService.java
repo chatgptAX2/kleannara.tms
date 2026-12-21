@@ -639,9 +639,44 @@ public class PsDispatchService {
         //   배차완료 판정(isDisp)도 STDLNR 채번 여부로 행 단위 직접 판단한다.
         List<PsDispatchDocResponse> result = new ArrayList<>();
 
+        // ── [버그수정] 납품문서 컬럼에 출하문서번호(SHPOKY) 표시 문제 — SVBELN SHPOKY 단독 폴백 ──
+        //   [원인] 이 조회(하단 납품문서 패널)의 r[4]=TRIM(COALESCE(i.SVBELN,'')) 은 조회 SQL 이
+        //     해당 TMS_SHPDI 행을 SHPOIT 까지 정확히 집었을 때만 채워진다. WMS 역방향 I/F 신규
+        //     분할행은 SHPOIT=000010~ 로 재채번되어 SHPOIT 이 어긋나면 r[4]=빈값 → 프론트가
+        //     SHPOKY(출하문서번호)로 폴백 표시됨. (PR#737 은 getList(선적목록 상세)에만 폴백을
+        //     넣어 이 메서드엔 미적용이었음)
+        //   [수정] 조회결과 SHPOKY 목록으로 TMS_SHPDI.SVBELN 을 한 번에 조회해 SHPOKY→SVBELN
+        //     폴백 맵을 만든다. SHPOKY당 SVBELN 1:1(운영 확인) 이므로 안전. r[4] 가 비면 이 맵으로 보강.
+        Map<String, String> svbelnByShpokyFallback = new HashMap<>();
+        {
+            Set<String> fbShpokys = new LinkedHashSet<>();
+            for (Object[] r : rows) { String sko = str(r[0]); if (!sko.isEmpty()) fbShpokys.add(sko); }
+            if (!fbShpokys.isEmpty()) {
+                final int CHUNK = 1000;   // ORA-01795(IN 1000개 제한) 회피
+                List<String> skoList = new ArrayList<>(fbShpokys);
+                for (int from = 0; from < skoList.size(); from += CHUNK) {
+                    List<String> chunk = skoList.subList(from, Math.min(from + CHUNK, skoList.size()));
+                    String ph = chunk.stream().map(x -> "?").collect(Collectors.joining(","));
+                    var fbQ = em.createNativeQuery(
+                        "SELECT i.SHPOKY, i.SVBELN FROM KNRAWMS.TMS_SHPDI i WHERE i.SHPOKY IN (" + ph + ")");
+                    int pi = 1;
+                    for (String sko : chunk) fbQ.setParameter(pi++, sko);
+                    @SuppressWarnings("unchecked")
+                    List<Object[]> fbRows = fbQ.getResultList();
+                    for (Object[] fb : fbRows) {
+                        String sko = str(fb[0]);
+                        String svb = str(fb[1]);
+                        if (!svb.isEmpty()) svbelnByShpokyFallback.putIfAbsent(sko, svb);
+                    }
+                }
+            }
+        }
+
         for (Object[] r : rows) {
             String sk      = str(r[2]);
             String svbeln  = str(r[4]);
+            // SVBELN 이 비면(조회 SQL 이 SHPOIT 불일치로 못 집음) SHPOKY 단독 폴백으로 보강.
+            if (svbeln.isEmpty()) svbeln = svbelnByShpokyFallback.getOrDefault(str(r[0]), "");
             String uomkey  = str(r[5]).strip();
             double qtshpo  = toDouble(r[6]);
             double grswgt  = toDouble(r[14]);
