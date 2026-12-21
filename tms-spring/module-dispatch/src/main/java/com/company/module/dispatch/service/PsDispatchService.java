@@ -1910,7 +1910,8 @@ public class PsDispatchService {
             //     SVBELN 은 TMS_SHPDI(SHPOKY+SHPOIT)의 별개 컬럼이므로 여기서 복원한다.
             //   ※ 로컬 분할행(IS_SPLIT=1)은 splitTmsShpdiRow 가 신규 SHPOIT 로 TMS_SHPDI 에
             //     원본 SVBELN 을 복제 INSERT 하므로, 저장된 SHPOKY+SHPOIT 로 동일하게 조회된다.
-            Map<String, String> svbelnMap = new HashMap<>();   // key = SHPOKY|SHPOIT
+            Map<String, String> svbelnMap = new HashMap<>();   // key = SHPOKY|SHPOIT (정확 매칭)
+            Map<String, String> svbelnByShpoky = new HashMap<>(); // key = SHPOKY (폴백: SHPOKY당 SVBELN 1:1 확인됨)
             if (!details.isEmpty()) {
                 Set<String> shpokys = new LinkedHashSet<>();
                 for (Object[] d : details) {
@@ -1933,8 +1934,13 @@ public class PsDispatchService {
                         @SuppressWarnings("unchecked")
                         List<Object[]> svRows = svQ.getResultList();
                         for (Object[] sv : svRows) {
-                            String key = str(sv[0]) + "|" + str(sv[1]);
-                            svbelnMap.put(key, str(sv[2]));
+                            String sko2 = str(sv[0]);
+                            String svb  = str(sv[2]);
+                            String key = sko2 + "|" + str(sv[1]);
+                            svbelnMap.put(key, svb);
+                            // SHPOKY 단독 폴백 맵: SHPOKY당 SVBELN 1:1(운영 쿼리 확인)이므로 값 있는 것으로 채움.
+                            //   (저장행 SHPOIT 와 TMS_SHPDI SHPOIT 가 어긋나 정확 키 매칭이 실패할 때 사용)
+                            if (!svb.isEmpty()) svbelnByShpoky.putIfAbsent(sko2, svb);
                         }
                     }
                 }
@@ -1961,7 +1967,14 @@ public class PsDispatchService {
                     .itemId(toLong(d[0]))
                     .seq(toInt(d[1]))
                     .shpoky(str(d[2]))
-                    .svbeln(svbelnMap.getOrDefault(str(d[2]) + "|" + str(d[3]), ""))   // TMS_SHPDI.SVBELN 복원
+                    // TMS_SHPDI.SVBELN 복원: ①SHPOKY|SHPOIT 정확 매칭 우선, ②실패 시 SHPOKY 단독 폴백.
+                    //   [버그수정] 저장행(TMS_PS_DISPATCH_D) SHPOIT 와 TMS_SHPDI SHPOIT 가 어긋나(WMS 역방향
+                    //   I/F로 신규행 SHPOIT=000010~ 재채번) 정확 키 매칭이 실패 → 빈값 → 프론트가 SHPOKY(출하
+                    //   문서번호)로 폴백 표시되던 문제. SHPOKY당 SVBELN 1:1(운영 확인) 이므로 SHPOKY 폴백 안전.
+                    .svbeln(
+                        !svbelnMap.getOrDefault(str(d[2]) + "|" + str(d[3]), "").isEmpty()
+                            ? svbelnMap.get(str(d[2]) + "|" + str(d[3]))
+                            : svbelnByShpoky.getOrDefault(str(d[2]), ""))
                     .shpoit(str(d[3]))
                     .skukey(sk)
                     .desc01(str(d[5]))
