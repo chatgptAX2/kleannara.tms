@@ -2300,47 +2300,55 @@ public class SapRfcService {
                     //     SHPOIT=NEW_SHPOIT 로 '이 배차의, 이 출하문서의, 이 고유 SHPOIT' 단 1행만
                     //     정확히 특정 → UK 충돌/오매칭 동시 해소.
                     //   · SHPOKY 는 NUMBER 일 수 있어 TO_CHAR 로 비교(ORA-00932 방지).
+                    // ★[컬럼 오매핑 근본수정] SHPOKY(출하문서번호 컬럼)에는 SVBELN(납품문서번호)을
+                    //   넣지 않는다. SAP 채번 납품문서번호(svbelnO)는 SVBELN 컬럼에만 반영하고,
+                    //   SHPOKY 는 원본 출하문서번호(NEW_SHPOKY) 그대로 유지한다.
+                    //   (과거: SET SHPOKY=svbelnO 로 출하문서번호 자리에 0824... 가 저장되는 버그)
+                    //   재갱신 방지 조건도 SHPOKY→SVBELN 기준으로 교정(멱등성 유지).
                     nPd = tmsJdbc.update(
                         "UPDATE KNRAWMS.TMS_PS_DISPATCH_D " +
-                        "   SET SHPOKY=?, SVBELN=? " +
+                        "   SET SVBELN=? " +                            // ★SVBELN 컬럼에만 납품문서번호 반영
                         " WHERE DISPATCH_NO=? AND IS_SPLIT=1 " +
                         "   AND SHPOIT=? " +                            // ★조각 고유 SHPOIT
                         "   AND TRIM(COALESCE(TO_CHAR(SHPOKY),''))=? " +     // ★조각 고유 SHPOKY(=원본 출하문서번호)로 1행 특정
-                        "   AND (SVBELN IS NULL OR SVBELN=?) " +         // 아직 원본 SVBELN 인 분할행만
-                        "   AND (SHPOKY IS NULL OR SHPOKY <> ?)",        // 이미 신규번호면 재갱신 방지
-                        svbelnO, svbelnO, dispatchNo, newShpoit, newShpoky, orgSvbeln, svbelnO);
+                        "   AND (SVBELN IS NULL OR SVBELN=?) " +         // 아직 원본 SVBELN(또는 공백)인 분할행만
+                        "   AND (SVBELN IS NULL OR SVBELN <> ?)",       // 이미 신규 SVBELN 이면 재갱신 방지
+                        svbelnO, dispatchNo, newShpoit, newShpoky, orgSvbeln, svbelnO);
                 } else if (!dispatchNo.isBlank() && !newShpoit.isBlank()) {
                     // [정확 경로 폴백] NEW_SHPOKY 가 없을 때(구 프론트) — SHPOIT 고유키만으로 매칭.
                     //   과거 동작(PR#731 직후)과 동일. NEW_SHPOKY 가 오면 위 v3 경로가 우선.
+                    // ★[컬럼 오매핑 근본수정] SHPOKY 유지, SVBELN 컬럼에만 납품문서번호 반영.
                     nPd = tmsJdbc.update(
                         "UPDATE KNRAWMS.TMS_PS_DISPATCH_D " +
-                        "   SET SHPOKY=?, SVBELN=? " +
+                        "   SET SVBELN=? " +
                         " WHERE DISPATCH_NO=? AND IS_SPLIT=1 " +
                         "   AND SHPOIT=? " +
                         "   AND (SVBELN IS NULL OR SVBELN=?) " +
-                        "   AND (SHPOKY IS NULL OR SHPOKY <> ?)",
-                        svbelnO, svbelnO, dispatchNo, newShpoit, orgSvbeln, svbelnO);
+                        "   AND (SVBELN IS NULL OR SVBELN <> ?)",
+                        svbelnO, dispatchNo, newShpoit, orgSvbeln, svbelnO);
                 } else if (!dispatchNo.isBlank()) {
                     // [폴백] NEW_SHPOIT 미전달(구 프론트/직접 호출) — 기존 ORG_SHPOIT 매칭 유지(하위호환).
                     //   과거 1:1 분할 케이스에서는 충돌이 없으므로 기존 동작을 보존한다.
+                    // ★[컬럼 오매핑 근본수정] SHPOKY 유지, SVBELN 컬럼에만 납품문서번호 반영.
                     nPd = tmsJdbc.update(
                         "UPDATE KNRAWMS.TMS_PS_DISPATCH_D " +
-                        "   SET SHPOKY=?, SVBELN=? " +
+                        "   SET SVBELN=? " +
                         " WHERE DISPATCH_NO=? AND IS_SPLIT=1 " +
                         "   AND ORG_SHPOIT=? " +
                         "   AND (SVBELN IS NULL OR SVBELN=?) " +
-                        "   AND (SHPOKY IS NULL OR SHPOKY <> ?)",
-                        svbelnO, svbelnO, dispatchNo, posnr, orgSvbeln, svbelnO);
+                        "   AND (SVBELN IS NULL OR SVBELN <> ?)",
+                        svbelnO, dispatchNo, posnr, orgSvbeln, svbelnO);
                 } else {
                     // 가선적번호 미전달(구 프론트/직접 호출): 원본문서+원본순번 기준으로만 갱신
+                    // ★[컬럼 오매핑 근본수정] SHPOKY 유지, SVBELN 컬럼에만 납품문서번호 반영.
                     nPd = tmsJdbc.update(
                         "UPDATE KNRAWMS.TMS_PS_DISPATCH_D " +
-                        "   SET SHPOKY=?, SVBELN=? " +
+                        "   SET SVBELN=? " +
                         " WHERE ORG_SHPOKY=? AND IS_SPLIT=1 " +
                         "   AND ORG_SHPOIT=? " +
                         "   AND (SVBELN IS NULL OR SVBELN=?) " +
-                        "   AND (SHPOKY IS NULL OR SHPOKY <> ?)",
-                        svbelnO, svbelnO, orgSvbeln, posnr, orgSvbeln, svbelnO);
+                        "   AND (SVBELN IS NULL OR SVBELN <> ?)",
+                        svbelnO, orgSvbeln, posnr, orgSvbeln, svbelnO);
                 }
                 total += nPd;
                 // ── [분할 갱신 진단 — 59↔57 소실 재발 추적용] ─────────────────────────────
