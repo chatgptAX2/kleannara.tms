@@ -5916,7 +5916,8 @@ const PSOP_DOC_COL_LS_KEY = 'psop_doc_col_order_v3';
 /* 컬럼 정의: id / label(HTML) / w(기본너비px) / fixed(드래그 불가) */
 const _psopDocColDefs = [
   { id:'chk',     label:'',              w:28,  fixed:true },
-  { id:'shpoky',  label:'납품문서',       w:120 },
+  { id:'shpoky',  label:'출하문서번호',   w:120 },
+  { id:'svbeln',  label:'납품문서번호',   w:120 },
   { id:'shpoit',  label:'아이템',          w:78  },
   { id:'rqshpd',  label:'납품일',         w:76  },
   { id:'dptnky',  label:'납품처코드',     w:90  },
@@ -19141,7 +19142,8 @@ function psopRenderDocTable(filterText) {
     /* 컬럼별 TD 셀 맵 — 전체 font-size:11px / font-weight:400 통일 */
     const cellMap = {
       chk:     `<td class="drag-handle-cell psop-chk-cell" onclick="event.stopPropagation()" onmousedown="psopDragSelStart('${key}',event)" onmouseenter="psopDragSelEnter('${key}',event)" ondragstart="if(psopState._dragSel.pending||psopState._dragSel.active){event.preventDefault();return false;}" title="드래그하여 여러 행 체크/해제"><input type="checkbox" class="psd-doc-chk" data-key="${key}" ${sel?'checked':''} onclick="event.stopPropagation()" onchange="psopChkDoc('${key}',this.checked)"></td>`,
-      shpoky:  `<td style="color:var(--primary);font-weight:600">${r.SVBELN||r.SHPOKY}${splitBadge}${linkBadge}</td>`,
+      shpoky:  `<td style="color:var(--primary);font-weight:600" title="출하문서번호(SHPOKY)">${r.SHPOKY||''}${splitBadge}${linkBadge}</td>`,
+      svbeln:  `<td style="font-family:monospace;color:var(--text2)" title="납품문서번호(SVBELN)">${r.SVBELN||'-'}</td>`,
       shpoit:  `<td style="text-align:center">${r.SHPOIT}</td>`,
       rqshpd:  `<td style="text-align:center;white-space:nowrap;color:var(--primary);font-weight:500">${psopFmtDate(r.RQSHPD)}</td>`,
       dptnky:  `<td title="${r.DPTNKY||''}">${r.DPTNKY||''}</td>`,
