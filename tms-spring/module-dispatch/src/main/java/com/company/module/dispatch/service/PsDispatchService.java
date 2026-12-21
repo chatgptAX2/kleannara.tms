@@ -1906,7 +1906,8 @@ public class PsDispatchService {
                 SELECT d.ITEM_ID, d.SEQ, d.SHPOKY, d.SHPOIT, d.SKUKEY, d.DESC01,
                        d.QTSHPO, d.UOMKEY, d.DPTNKY, d.DPTNM,
                        d.IS_SPLIT, d.ORG_SHPOKY, d.ORG_SHPOIT,
-                       COALESCE(d.GRSWGT,0), COALESCE(d.KG_WEIGHT,0)
+                       COALESCE(d.GRSWGT,0), COALESCE(d.KG_WEIGHT,0),
+                       TRIM(COALESCE(d.SVBELN,'')) AS SVBELN
                 FROM KNRAWMS.TMS_PS_DISPATCH_D d
                 WHERE d.DISPATCH_NO = ?
                 ORDER BY d.SEQ
@@ -2019,14 +2020,19 @@ public class PsDispatchService {
                     .itemId(toLong(d[0]))
                     .seq(toInt(d[1]))
                     .shpoky(str(d[2]))
-                    // TMS_SHPDI.SVBELN 복원: ①SHPOKY|SHPOIT 정확 매칭 우선, ②실패 시 SHPOKY 단독 폴백.
-                    //   [버그수정] 저장행(TMS_PS_DISPATCH_D) SHPOIT 와 TMS_SHPDI SHPOIT 가 어긋나(WMS 역방향
-                    //   I/F로 신규행 SHPOIT=000010~ 재채번) 정확 키 매칭이 실패 → 빈값 → 프론트가 SHPOKY(출하
-                    //   문서번호)로 폴백 표시되던 문제. SHPOKY당 SVBELN 1:1(운영 확인) 이므로 SHPOKY 폴백 안전.
+                    // SVBELN(납품문서번호) 복원 우선순위:
+                    //   ★① 저장값 d.SVBELN(TMS_PS_DISPATCH_D.SVBELN, d[15]) — INSERT 시점에 채워진 값(PR#740~).
+                    //       저장 테이블이 1차 진실원본이므로 가장 신뢰 가능(TMS_SHPDI 재조회 불필요/실패 무관).
+                    //   ② SHPOKY|SHPOIT 정확 매칭(svbelnMap) — 구버전 저장분(d.SVBELN 공백) 폴백.
+                    //   ③ SHPOKY 단독 폴백(svbelnByShpoky) — SHPOIT 어긋남(WMS 재채번) 대비. SHPOKY당 SVBELN 1:1(운영 확인).
+                    //   [버그수정] 과거엔 저장된 d.SVBELN 을 안 읽고 TMS_SHPDI 재조회에만 의존 → 매핑 실패 시
+                    //     납품문서번호 컬럼이 '-'(빈값)로 표시되던 문제. 저장값 1순위로 근본 해결.
                     .svbeln(
-                        !svbelnMap.getOrDefault(str(d[2]) + "|" + str(d[3]), "").isEmpty()
-                            ? svbelnMap.get(str(d[2]) + "|" + str(d[3]))
-                            : svbelnByShpoky.getOrDefault(str(d[2]), ""))
+                        !str(d.length > 15 ? d[15] : "").isEmpty()
+                            ? str(d[15])
+                            : (!svbelnMap.getOrDefault(str(d[2]) + "|" + str(d[3]), "").isEmpty()
+                                ? svbelnMap.get(str(d[2]) + "|" + str(d[3]))
+                                : svbelnByShpoky.getOrDefault(str(d[2]), "")))
                     .shpoit(str(d[3]))
                     .skukey(sk)
                     .desc01(str(d[5]))
