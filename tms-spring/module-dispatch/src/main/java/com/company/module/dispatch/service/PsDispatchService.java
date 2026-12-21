@@ -2154,6 +2154,7 @@ public class PsDispatchService {
                 for (PsDispatchListResponse.ItemDetail it : h.getItems()) {
                     Map<String, Object> im = new LinkedHashMap<>();
                     im.put("SHPOKY",     it.getShpoky());
+                    im.put("SVBELN",     it.getSvbeln());   // ★납품문서번호(SAP) — 선적목록 납품문서 패널 '납품문서번호' 컬럼 표시용(누락 시 화면 '-')
                     im.put("SHPOIT",     it.getShpoit());
                     im.put("SKUKEY",     it.getSkukey());
                     im.put("DESC01",     it.getDesc01());
@@ -2172,6 +2173,7 @@ public class PsDispatchService {
                     // search_rows (미배차 문서 테이블 동기화용)
                     Map<String, Object> sr = new LinkedHashMap<>();
                     sr.put("SHPOKY",     it.getShpoky());
+                    sr.put("SVBELN",     it.getSvbeln());   // ★납품문서번호(SAP) — 미배차 문서 동기화 행에도 보존(화면 '-' 방지)
                     sr.put("SHPOIT",     it.getShpoit());
                     sr.put("SKUKEY",     it.getSkukey());
                     sr.put("DESC01",     it.getDesc01());
