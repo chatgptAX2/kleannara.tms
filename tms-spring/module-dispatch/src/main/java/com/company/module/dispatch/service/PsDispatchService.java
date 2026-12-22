@@ -2576,6 +2576,40 @@ public class PsDispatchService {
             tmsEm.flush();   // 이후 같은 트랜잭션의 MAX(SHPOIT)/조회에 이관 결과가 반영되도록
             log.info("[PsDispatch] 분할 선처리(전량이관) — 원본({}/{}, {}) → 신규SHPOIT({}/{}) UPDATE={}건, SVBELN={}",
                      realShpoky, realShpoit, orgQty, realShpoky, newShpoit, renamed, realSvbeln);
+            // ───────────────────────────────────────────────────────────────────
+            // [진단-전량이관생존] 전량이관으로 만든 신규행(realShpoky/newShpoit)이 방금 DB에
+            //   실제로 존재하는지(이관 성공 직후) + 같은 SHPOKY 의 전체 SHPOIT 분포를 즉시 확인.
+            //   목적: 'WMS 수신 RFC 이전, TMS 분할 처리 단계'에서 전량이관행이 소멸/덮어쓰기
+            //   되는지(= 59→58 근원) 를 각 전량이관 시점에 포착. SELECT 전용(데이터 불변).
+            //   원인 확정 후 제거 예정(진단 전용).
+            // ───────────────────────────────────────────────────────────────────
+            try {
+                Object survCnt = tmsEm.createNativeQuery(
+                        "SELECT COUNT(*) FROM KNRAWMS.TMS_SHPDI WHERE SHPOKY=? AND SHPOIT=?")
+                    .setParameter(1, realShpoky.strip())
+                    .setParameter(2, newShpoit)
+                    .getSingleResult();
+                @SuppressWarnings("unchecked")
+                java.util.List<Object[]> dist = tmsEm.createNativeQuery(
+                        "SELECT SHPOIT, TO_CHAR(STDLNR), SVBELN, SPOSNR, STATIT, QTSHPO " +
+                        "  FROM KNRAWMS.TMS_SHPDI WHERE SHPOKY=? ORDER BY SHPOIT")
+                    .setParameter(1, realShpoky.strip())
+                    .getResultList();
+                StringBuilder sb = new StringBuilder();
+                for (Object[] r : dist) {
+                    sb.append("\n    SHPOIT=").append(str(r[0]))
+                      .append(" STDLNR=").append(str(r[1]))
+                      .append(" SVBELN=").append(str(r[2]))
+                      .append(" SPOSNR=").append(str(r[3]))
+                      .append(" STATIT=").append(str(r[4]))
+                      .append(" QTSHPO=").append(str(r[5]));
+                }
+                log.info("[진단-전량이관생존] 전량이관 직후 신규행({}/{}) 존재={}건. "
+                        + "같은 SHPOKY({}) 전체 SHPOIT 분포({}행):{}",
+                        realShpoky, newShpoit, str(survCnt), realShpoky, dist.size(), sb.toString());
+            } catch (Exception diagEx) {
+                log.warn("[진단-전량이관생존] 생존검증 SELECT 실패(무해): {}", diagEx.getMessage());
+            }
             if (renamed == 0) return null;   // 이관 실패 시 원본키 fallback(기존 동작)
             // ★[SAP 분할 제외 마커] 4번째 요소 "WHOLE" = '전량이관 조각(=원본 문서 자체)'.
             //   SAP 납품분할(Z_TMS_DELIVERY_SPLIT)은 'N조각이면 N-1개만 분할, 마지막 1개(원본
