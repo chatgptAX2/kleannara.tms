@@ -130,11 +130,21 @@ public class PsDispatchService {
         String yymmdd = dt.length() == 8 ? dt.substring(2) : (dt.length() >= 6 ? dt.substring(dt.length() - 6) : dt);
         String prefix = yymmdd;
         Optional<String> maxOpt = dispatchHRepo.findMaxDispatchNoByPrefix(prefix);
+        // ★[버그수정 — 1000번째 채번 충돌] 과거엔 length()==10 + substring(6,9)(3자리 고정)로
+        //   파싱해, 하루 배차가 1000건을 넘으면(예:2608061000T, 11자리) 조건 불충족→seq=1 리셋→
+        //   이미 존재하는 번호를 재채번→UK_PS_DISPATCH_H_NO 위반(저장 실패)이 발생했다.
+        //   → 접두(yymmdd) 제거 + 끝 'T' 제거한 '가운데 숫자부'를 자릿수 무관하게 파싱한다.
+        //   (MAX 조회도 숫자 기준으로 수정됨 → '999T>1000T' 문자열 역전 문제 동시 해소)
         int seq = 1;
-        if (maxOpt.isPresent() && maxOpt.get() != null && maxOpt.get().length() == 10) {
-            try { seq = Integer.parseInt(maxOpt.get().substring(6, 9)) + 1; }
-            catch (Exception ignored) {}
+        if (maxOpt.isPresent() && maxOpt.get() != null) {
+            String mx = maxOpt.get().trim();
+            if (mx.startsWith(yymmdd) && mx.endsWith("T") && mx.length() > yymmdd.length() + 1) {
+                String mid = mx.substring(yymmdd.length(), mx.length() - 1);   // 가운데 숫자부(자릿수 무관)
+                try { seq = Integer.parseInt(mid) + 1; }
+                catch (Exception ignored) {}
+            }
         }
+        // %03d 는 '최소 3자리'이므로 seq>=1000 이면 자동으로 4자리(1000)로 확장된다.
         return String.format("%s%03dT", yymmdd, seq);
     }
 
