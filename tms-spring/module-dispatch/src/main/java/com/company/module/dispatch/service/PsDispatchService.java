@@ -505,6 +505,91 @@ public class PsDispatchService {
             log.warn("[배차진단-지연승계] 진단 SELECT 실패(무시, 조회 흐름 유지): {}", dex.getMessage());
         }
 
+        // ── [증상2 진단 — SAP 신규행 '미배차 노출' / 원본행 '중복 노출' 실측] (SELECT 전용, UPDATE 없음) ──
+        //   [목적] '분할 가선적 납품문서가 실제 생성 납품문서로 대체 안 됨(실제 문서가 미배차로 존재)' 증상을
+        //     조회 로직(searchDocs 승계/숨김) 기준으로 '지금' 몇 건이 그러한지 핀포인트한다.
+        //   · NEW_SHOWN_NO_STDLNR : SAP 신규행(NEW_SVBELN)이 TMS_SHPDI 에 살아있는데 i.STDLNR 공백이고,
+        //       매핑으로도 STDLNR 승계가 안 돼(= 승계 서브쿼리 0건) 화면에 '미배차'로 뜨는 신규행 수.
+        //       >0 이면 '실제 생성 납품문서가 미배차로 노출' 증상의 실제 건수.
+        //   · ORG_STILL_SHOWN : 분할 원본행(ORG_SVBELN)이 숨김 로직(PR#745, ORG_SVBELN 단독)으로도
+        //       안 숨겨지고 노출되는 수. >0 이면 '임시분할행이 아직 남아 중복' 증상.
+        //   (진단 전용 — try/catch 로 격리해 조회 흐름/트랜잭션에 영향 없음)
+        try {
+            @SuppressWarnings("unchecked")
+            List<Object[]> symRows = tmsEm.createNativeQuery(
+                "SELECT " +
+                "  (SELECT COUNT(*) FROM KNRAWMS.TMS_SHPDI i " +
+                "     JOIN KNRAWMS.TMS_SHPDH hh ON i.SHPOKY=hh.SHPOKY " +
+                "    WHERE i.STATIT NOT IN ('FCO','FCN') AND hh.STATDO<>'OCN' " +
+                "      AND TRIM(COALESCE(i.STDLNR,''))='' " +
+                "      AND EXISTS (SELECT 1 FROM KNRAWMS.TMS_PS_DISPATCH_SPLIT sp " +
+                "                   WHERE TRIM(sp.NEW_SVBELN)=TRIM(i.SVBELN) " +
+                "                     AND TRIM(COALESCE(sp.NEW_SVBELN,''))<>TRIM(COALESCE(sp.ORG_SVBELN,''))) " +
+                "      AND NOT EXISTS (SELECT 1 FROM KNRAWMS.TMS_PS_DISPATCH_SPLIT sp2 " +
+                "                   WHERE TRIM(sp2.NEW_SVBELN)=TRIM(i.SVBELN) " +
+                "                     AND TRIM(sp2.NEW_SPOSNR)=TRIM(i.SPOSNR) " +
+                "                     AND TRIM(COALESCE(sp2.NEW_SVBELN,''))<>TRIM(COALESCE(sp2.ORG_SVBELN,'')) " +
+                "                     AND TRIM(COALESCE(sp2.STDLNR,''))<>'')) AS NEW_SHOWN_NO_STDLNR, " +
+                "  (SELECT COUNT(*) FROM KNRAWMS.TMS_SHPDI i " +
+                "     JOIN KNRAWMS.TMS_SHPDH hh ON i.SHPOKY=hh.SHPOKY " +
+                "    WHERE i.STATIT NOT IN ('FCO','FCN') AND hh.STATDO<>'OCN' " +
+                "      AND EXISTS (SELECT 1 FROM KNRAWMS.TMS_PS_DISPATCH_SPLIT sp " +
+                "                   WHERE TRIM(sp.ORG_SVBELN)=TRIM(i.SVBELN) " +
+                "                     AND TRIM(COALESCE(sp.ORG_SVBELN,''))<>'' " +
+                "                     AND TRIM(COALESCE(sp.NEW_SVBELN,''))<>TRIM(COALESCE(sp.ORG_SVBELN,'')))) AS ORG_STILL_SHOWN " +
+                "FROM DUAL")
+                .getResultList();
+            if (symRows != null && !symRows.isEmpty()) {
+                Object[] r = symRows.get(0);
+                long newShownNoStdlnr = r[0] == null ? 0L : ((Number) r[0]).longValue();
+                long orgStillShown    = r[1] == null ? 0L : ((Number) r[1]).longValue();
+                log.info("[배차진단-증상2] 실제생성 납품문서 '미배차 노출'(NEW_SHOWN_NO_STDLNR)={}건, "
+                        + "분할 원본행 '중복 노출'(ORG_STILL_SHOWN)={}건 "
+                        + "(SELECT 전용). 둘 다 0이면 대체 정상, >0이면 그 수만큼 증상 발생.",
+                        newShownNoStdlnr, orgStillShown);
+                // 미배차로 뜨는 신규행 상세(최대 20건) — 어느 NEW_SVBELN 이 왜 승계 실패인지 핀포인트
+                if (newShownNoStdlnr > 0) {
+                    @SuppressWarnings("unchecked")
+                    List<Object[]> detail = tmsEm.createNativeQuery(
+                        "SELECT i.SVBELN, i.SHPOIT, i.SPOSNR, " +
+                        "       (SELECT MIN(sp.ORG_SVBELN) FROM KNRAWMS.TMS_PS_DISPATCH_SPLIT sp " +
+                        "         WHERE TRIM(sp.NEW_SVBELN)=TRIM(i.SVBELN) " +
+                        "           AND TRIM(COALESCE(sp.NEW_SVBELN,''))<>TRIM(COALESCE(sp.ORG_SVBELN,''))) AS ORG_SVBELN, " +
+                        "       (SELECT MIN(sp.NEW_SPOSNR) FROM KNRAWMS.TMS_PS_DISPATCH_SPLIT sp " +
+                        "         WHERE TRIM(sp.NEW_SVBELN)=TRIM(i.SVBELN) " +
+                        "           AND TRIM(COALESCE(sp.NEW_SVBELN,''))<>TRIM(COALESCE(sp.ORG_SVBELN,''))) AS MAP_NEW_SPOSNR, " +
+                        "       (SELECT MIN(sp.STDLNR) FROM KNRAWMS.TMS_PS_DISPATCH_SPLIT sp " +
+                        "         WHERE TRIM(sp.NEW_SVBELN)=TRIM(i.SVBELN) " +
+                        "           AND TRIM(COALESCE(sp.NEW_SVBELN,''))<>TRIM(COALESCE(sp.ORG_SVBELN,''))) AS MAP_STDLNR " +
+                        "  FROM KNRAWMS.TMS_SHPDI i " +
+                        "  JOIN KNRAWMS.TMS_SHPDH hh ON i.SHPOKY=hh.SHPOKY " +
+                        " WHERE i.STATIT NOT IN ('FCO','FCN') AND hh.STATDO<>'OCN' " +
+                        "   AND TRIM(COALESCE(i.STDLNR,''))='' " +
+                        "   AND EXISTS (SELECT 1 FROM KNRAWMS.TMS_PS_DISPATCH_SPLIT sp " +
+                        "                WHERE TRIM(sp.NEW_SVBELN)=TRIM(i.SVBELN) " +
+                        "                  AND TRIM(COALESCE(sp.NEW_SVBELN,''))<>TRIM(COALESCE(sp.ORG_SVBELN,''))) " +
+                        "   AND NOT EXISTS (SELECT 1 FROM KNRAWMS.TMS_PS_DISPATCH_SPLIT sp2 " +
+                        "                WHERE TRIM(sp2.NEW_SVBELN)=TRIM(i.SVBELN) " +
+                        "                  AND TRIM(sp2.NEW_SPOSNR)=TRIM(i.SPOSNR) " +
+                        "                  AND TRIM(COALESCE(sp2.NEW_SVBELN,''))<>TRIM(COALESCE(sp2.ORG_SVBELN,'')) " +
+                        "                  AND TRIM(COALESCE(sp2.STDLNR,''))<>'') " +
+                        " FETCH FIRST 20 ROWS ONLY")
+                        .getResultList();
+                    StringBuilder db = new StringBuilder();
+                    for (Object[] d : detail) {
+                        db.append("{NEW_SVBELN=").append(str(d[0]))
+                          .append(",SHPDI_SPOSNR=").append(str(d[2]))
+                          .append(",ORG_SVBELN=").append(str(d[3]))
+                          .append(",MAP_NEW_SPOSNR=").append(str(d[4]))
+                          .append(",MAP_STDLNR=").append(str(d[5])).append("} ");
+                    }
+                    log.warn("[배차진단-증상2] ★미배차 노출 신규행 상세(승계실패): {}", db.toString().trim());
+                }
+            }
+        } catch (Exception sx) {
+            log.warn("[배차진단-증상2] 진단 SELECT 실패(무시, 조회 흐름 유지): {}", sx.getMessage());
+        }
+
         // ── [중복진단-3안] 'TMS 원본분할행 ↔ SAP 신규행' 중복쌍 정밀 집계 (SELECT 전용, UPDATE 없음) ──
         //   [배경] 배차저장(saveDispatch)은 TMS_SHPDI 에 TMS 자체 분할행(ORG_SVBELN 유지, STDLNR 채번)을
         //     만들고, 이후 SAP 납품분할 결과를 WMS 가 '신규 SVBELN(NEW_SVBELN)' 행으로 TMS_SHPDI 에
