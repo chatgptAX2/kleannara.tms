@@ -19824,6 +19824,24 @@ function psopRenderVehicleArea() {
     _vehList = psopState.vehicles.filter(v => !v.STDLNR && v._tempNo);               // 임시배차만
   }
 
+  // [진단 — 59→57] 선적목록 '배차 N건' 최종 집계 직전. 전체 보유 vehicles 수와 배차상태필터(_fStat)
+  //   적용 후 화면표시 수(_vehList)를 함께 남겨, '서버 59대인데 화면 57대'의 차이가
+  //   ① vehicles 자체가 57대인지(병합/저장 단계 누락) ② 필터로 2대가 빠지는지(상태필터) 구분한다.
+  //   필터로 제외된 차량의 식별정보(STDLNR/_tempNo/_origDispatchNo/납품처)도 함께 출력.
+  try {
+    const _all = psopState.vehicles.length;
+    const _shown = _vehList.length;
+    console.log(`[진단-선적집계] 전체 vehicles=${_all}대, 배차상태필터='${_fStat}' 적용 후 화면표시=${_shown}대`
+      + `${_all !== _shown ? ` ★필터로 ${_all - _shown}대 제외` : ''}`);
+    if (_all !== _shown) {
+      const _shownSet = new Set(_vehList.map(v => v._pendingId));
+      const _excluded = psopState.vehicles.filter(v => !_shownSet.has(v._pendingId))
+        .map(v => ({ pid: v._pendingId, STDLNR: v.STDLNR, _tempNo: v._tempNo,
+                     _origDispatchNo: v._origDispatchNo, dptnm: v.dptnm }));
+      console.warn('[진단-선적집계] ★필터 제외 차량 상세:', JSON.stringify(_excluded));
+    }
+  } catch(_e){}
+
   let totalKg=0, totalDoc=0;
   _vehList.forEach(v => {
     totalKg  += v.total_kg  || 0;
