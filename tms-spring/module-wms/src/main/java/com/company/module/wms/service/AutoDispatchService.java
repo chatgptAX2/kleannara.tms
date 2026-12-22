@@ -1443,6 +1443,8 @@ public class AutoDispatchService {
             vrow.put("spare_kg",      round2(cap - vehKg));
             vrow.put("fill_ratio",    round2(fill));
             vrow.put("overload",      rollOverload);   // 선정차량 한도 초과(과적) 여부
+            // [배차결과최소분할] 이 차량에 담긴 같은 납품문서 분할조각을 1건으로 병합(배차결과 기준).
+            b.items = mergeSplitChunksPerVehicle(b.items);
             vrow.put("items",         b.items);
             vrow.put("item_cnt",      b.items.size());
             // [HL 자동설정PLT] PLT 개수 = 적재 품목들의 납품수량(PLT) 합계 (PS 스코프는 0 → 무영향)
@@ -1863,6 +1865,8 @@ public class AutoDispatchService {
             vrow.put("load_cap",   cap);
             vrow.put("spare_kg",   round2(cap - vehKg));
             vrow.put("fill_ratio", round2(fill));
+            // [배차결과최소분할] 이 차량에 담긴 같은 납품문서 분할조각을 1건으로 병합(배차결과 기준).
+            vb.items = mergeSplitChunksPerVehicle(vb.items);
             vrow.put("items",      vb.items);
             vrow.put("item_cnt",   vb.items.size());
             // [HL 자동설정PLT] PLT 개수 = 적재 품목들의 납품수량(PLT) 합계 (PS 스코프는 0 → 무영향)
@@ -2215,6 +2219,8 @@ public class AutoDispatchService {
         vrow.put("load_cap",      cap);
         vrow.put("spare_kg",      round2(cap - unifiedKg));
         vrow.put("fill_ratio",    round2(fill));
+        // [배차결과최소분할] 이 차량에 담긴 같은 납품문서 분할조각을 1건으로 병합(배차결과 기준).
+        mergedItems = mergeSplitChunksPerVehicle(mergedItems);
         vrow.put("items",         mergedItems);
         vrow.put("item_cnt",      mergedItems.size());
         // [HL 자동설정PLT] PLT 개수 = 적재 품목들의 납품수량(PLT) 합계 (PS 스코프는 0 → 무영향)
@@ -2292,6 +2298,8 @@ public class AutoDispatchService {
         vrow.put("load_cap",      cap);
         vrow.put("spare_kg",      round2(cap - totalKg));
         vrow.put("fill_ratio",    round2(fill));
+        // [배차결과최소분할] 이 차량에 담긴 같은 납품문서 분할조각을 1건으로 병합(배차결과 기준).
+        otherItems = mergeSplitChunksPerVehicle(otherItems);
         vrow.put("items",         otherItems);
         vrow.put("item_cnt",      otherItems.size());
         // [HL 자동설정PLT] PLT 개수 = 적재 품목들의 납품수량(PLT) 합계 (PS 스코프는 0 → 무영향)
@@ -3849,6 +3857,78 @@ public class AutoDispatchService {
     }
     private static double round2(double v)  { return Math.round(v * 100.0)   / 100.0; }
     private static double round4(double v)  { return Math.round(v * 10000.0) / 10000.0; }
+
+    // ══════════════════════════════════════════════════════════════════════════
+    //  [배차결과 기준 최소 납품분할] 차량 확정 후, 한 차량(items)에 담긴
+    //    '같은 납품문서+원본품목'의 분할조각(IS_SPLIT=1)을 1건으로 병합한다.
+    //  ─ 배경: 벌크 판지는 PLT(1PLT=PLT_PER_UNIT 연) 경계로 사전 분할되어
+    //    1PLT=여러 조각으로 쪼개진다. 이 조각들이 '한 차량'에 여러 개 담기면,
+    //    SAP 납품분할(Z_TMS_DELIVERY_SPLIT)이 PLT 조각 수만큼(예:9R+9R=2건) 과도하게
+    //    일어나, '배차결과(차량당 18R)'와 분할문서 수가 어긋난다(미리보기 59↔저장 57).
+    //  ─ 요구(사용자 확정): PLT 단위 '적재'는 유지하되, SAP '분할'은 배차결과(차량에
+    //    실제 실린 수량)대로 '최소'로 한다. 차량1=2PLT(18R) → 18R 1건 분할,
+    //    차량2=1PLT(9R) → 9R 1건 분할. 혼적도 그 차량 실적재량만 합산한다.
+    //  ─ 동작: 같은 (SVBELN + SPOSNR) 분할조각의 QTSHPO/KG_WEIGHT/SPLIT_QTY/BOARD_CBM 를
+    //    합산해 1조각으로 만든다(_SPLIT_IDX 재부여). 비분할(IS_SPLIT≠1)/키 불명 조각은
+    //    그대로 보존한다. 예외 시 원본 리스트를 그대로 반환(기존 동작 보존).
+    //  ─ 적용: 각 경로의 vrow.put("items", ...) 직전에 호출(원지/판지/혼적/기타 공통).
+    //    적재 계산(빈패킹/3D)은 이미 끝난 뒤이므로 적재 로직에는 영향 없음.
+    // ══════════════════════════════════════════════════════════════════════════
+    private List<Map<String, Object>> mergeSplitChunksPerVehicle(List<Map<String, Object>> items) {
+        if (items == null || items.size() < 2) return items;
+        try {
+            List<Map<String, Object>> out = new ArrayList<>();
+            // 병합키(SVBELN|SPOSNR) → out 안의 대표(병합) 조각
+            Map<String, Map<String, Object>> mergedByKey = new LinkedHashMap<>();
+            int mergedCnt = 0;
+            for (Map<String, Object> it : items) {
+                boolean isSplit = (toInt(it.get("IS_SPLIT")) != null && toInt(it.get("IS_SPLIT")) == 1);
+                String svbeln = str(it.get("SVBELN"));
+                String sposnr = str(it.get("SPOSNR"));
+                // 분할조각이 아니거나 키가 불완전하면 병합 대상 제외(그대로 보존)
+                if (!isSplit || svbeln.isEmpty() || sposnr.isEmpty()) {
+                    out.add(it);
+                    continue;
+                }
+                String mk = svbeln + "|" + sposnr;
+                Map<String, Object> rep = mergedByKey.get(mk);
+                if (rep == null) {
+                    mergedByKey.put(mk, it);
+                    out.add(it);
+                } else {
+                    // 대표 조각에 수량/중량/CBM 합산 (배차결과=차량 실적재량 기준 1건으로)
+                    double q  = dbl(rep.get("QTSHPO"))   + dbl(it.get("QTSHPO"));
+                    double kg = dbl(rep.get("KG_WEIGHT"))+ dbl(it.get("KG_WEIGHT"));
+                    double sq = dbl(rep.get("SPLIT_QTY"))+ dbl(it.get("SPLIT_QTY"));
+                    rep.put("QTSHPO",    round4(q));
+                    rep.put("KG_WEIGHT", round4(kg));
+                    rep.put("SPLIT_QTY", round4(sq));
+                    if (rep.get("BOARD_CBM") != null || it.get("BOARD_CBM") != null) {
+                        rep.put("BOARD_CBM", round4(dbl(rep.get("BOARD_CBM")) + dbl(it.get("BOARD_CBM"))));
+                    }
+                    mergedCnt++;
+                }
+            }
+            if (mergedCnt == 0) return items;   // 병합 없음 → 원본 유지(불필요한 재생성 방지)
+            // _SPLIT_IDX 재부여 (SVBELN 단위로 1,2,3... — 가독/추적용. 분할 로직엔 무관)
+            Map<String, Integer> idxBySv = new LinkedHashMap<>();
+            for (Map<String, Object> it : out) {
+                boolean isSplit = (toInt(it.get("IS_SPLIT")) != null && toInt(it.get("IS_SPLIT")) == 1);
+                if (!isSplit) continue;
+                String sv = str(it.get("SVBELN"));
+                if (sv.isEmpty()) continue;
+                int n = idxBySv.merge(sv, 1, Integer::sum);
+                it.put("_SPLIT_IDX", n);
+            }
+            log.info("[배차결과최소분할] 차량 내 분할조각 병합 {}건 ({}조각 → {}조각). "
+                   + "SAP 납품분할이 배차결과(차량 실적재량) 기준으로 최소화됨.",
+                   mergedCnt, items.size(), out.size());
+            return out;
+        } catch (Exception e) {
+            log.warn("[배차결과최소분할] 병합 중 예외(무시하고 원본 유지): {}", e.getMessage());
+            return items;   // 안전: 실패 시 기존 동작
+        }
+    }
 
     // ── [HL 전용] 자동설정PLT 배차: 차량 적재 품목들의 '납품수량(PLT)'(ORD_PLTQTY) 합계 ──
     //   출고예정정보 '납품수량(PLT)'(SZF_GET_CONVERT_QTY PAL 환산, QTYORG 기준)을 품목 단위로 합산.
