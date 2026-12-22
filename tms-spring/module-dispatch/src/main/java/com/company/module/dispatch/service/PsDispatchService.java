@@ -228,7 +228,14 @@ public class PsDispatchService {
         "                  WHERE TRIM(sp.NEW_SVBELN)=TRIM(i.SVBELN)" +
         "                    AND TRIM(sp.NEW_SPOSNR)=TRIM(i.SPOSNR)" +
         "                    AND TRIM(COALESCE(sp.NEW_SVBELN,'')) <> TRIM(COALESCE(sp.ORG_SVBELN,''))" +
-        "                    AND TRIM(COALESCE(sp.STDLNR,'')) <> ''))" +
+        // ★[Oracle 빈문자열=NULL 버그 수정] 과거 'AND TRIM(COALESCE(sp.STDLNR,'')) <> '''' 는
+        //   Oracle 이 빈 문자열('')을 NULL 로 취급 → 'X <> NULL' = UNKNOWN(거짓) 이 되어
+        //   STDLNR 이 '260806958T' 처럼 멀쩡히 있어도 이 조건이 '항상 거짓'이 되었다.
+        //   그 결과 SAP 분할 신규행(i.STDLNR 공백)의 PENDING 매핑 STDLNR 을 '전혀 승계하지 못해'
+        //   신규행이 '미배차'로 노출되는 좌/우 집계 불일치(8건)가 발생했다(DUAL 실측:
+        //   TRIM('260806958T') <> '' → N, IS NOT NULL → Y, LENGTH>0 → Y 로 확정).
+        //   → 'IS NOT NULL AND LENGTH(TRIM(...))>0' 로 교정해 '값 있음'을 정확히 판정한다.
+        "                    AND sp.STDLNR IS NOT NULL AND LENGTH(TRIM(sp.STDLNR)) > 0))" +
         "         AS STDLNR," +
         "       TRIM(COALESCE(i.STKNUM,'')) AS STKNUM," +
         // ── [3D 일치] 적재뷰(3D) 계산 필드를 sapItems(배차확정 탭) 와 '동일 산식'으로 제공 ──
@@ -320,7 +327,10 @@ public class PsDispatchService {
         "          WHERE TRIM(sp2.NEW_SVBELN)=TRIM(i.SVBELN)" +
         "            AND TRIM(sp2.NEW_SPOSNR)=TRIM(i.SPOSNR)" +
         "            AND TRIM(COALESCE(sp2.NEW_SVBELN,'')) <> TRIM(COALESCE(sp2.ORG_SVBELN,''))" +
-        "            AND TRIM(COALESCE(sp2.STDLNR,'')) <> ''))" +
+        // ★[Oracle 빈문자열=NULL 버그 수정] 위 STDLNR 승계식(L231)과 동일한 교정.
+        //   pd(차량정보) 조인의 승계 STDLNR 계산도 '<> '''' 가 항상 UNKNOWN(거짓)이 되어
+        //   신규 분할행에 차량번호/고정/차단 정보가 안 채워졌다. 동일하게 'IS NOT NULL + LENGTH>0' 로 교정.
+        "            AND sp2.STDLNR IS NOT NULL AND LENGTH(TRIM(sp2.STDLNR)) > 0))" +
         // [PR-B22] VHCMA 조인도 pd.NOTE(배차단위)로만 매칭 → bleed 원천 차단. NOTE 공백이면 조인 대상 없음(FIX_YN 공백).
         " LEFT JOIN KNRAWMS.VHCMA vh ON TRIM(vh.VEHICLE_NO) = TRIM(pd.NOTE)" +
         "       AND TRIM(COALESCE(pd.NOTE,'')) <> ''" +
