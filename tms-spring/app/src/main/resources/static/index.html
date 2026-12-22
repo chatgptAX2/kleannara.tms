@@ -21920,6 +21920,46 @@ async function psopAutoDispatch(offline) {
        ※ 시각화(미리보기 적재뷰) 전용 — 배차 로직/저장 payload 에는 영향 없음. */
     const _autoMetaPsop = { method:'AUTO', constraints: data.applied_constraints || null };
     (data.vehicles || []).forEach(v => { if (v && !v._autoMeta) v._autoMeta = _autoMetaPsop; });
+    /* ───────────────────────────────────────────────────────────────────────
+       [진단-엔진출력] 자동배차 엔진(runAuto)이 반환한 미리보기 차량 리스트 원본 덤프.
+         · 목적: '미리보기 59대 vs 저장후 57대' 불일치의 근원이 엔진 출력 단계에 있는지
+           확정하기 위함. 저장/WMS flush 이전(DB 불변) 시점의 엔진 원본 결과를 콘솔에 남긴다.
+         · 순수 콘솔 로그(읽기 전용) — 배차 로직/저장 payload/데이터에 일절 영향 없음.
+         · 원인 확정 후 제거 예정(진단 전용).
+       ─────────────────────────────────────────────────────────────────────── */
+    try {
+      const _vs = data.vehicles || [];
+      console.log('[진단-엔진출력] 엔진 반환 총 ' + _vs.length + '대 (total_vehicles='
+        + (data.total_vehicles != null ? data.total_vehicles : '?') + ', has_split='
+        + data.has_split + ', split_targets=' + ((data.split_targets||[]).length) + '건)');
+      console.table(_vs.map((v, i) => {
+        const its = v.items || [];
+        const shpokySet = Array.from(new Set(its.map(it => it && it.SHPOKY).filter(Boolean)));
+        const splitCnt = its.filter(it => it && Number(it.IS_SPLIT) === 1).length;
+        return {
+          idx: i,
+          tempNo: v._tempNo || v.DISPATCH_NO || v.dispatchNo || '',
+          dptnm: v.dptnm || v.DPTNM || '',
+          거래처키: v.dptnky || v.DPTNKY || '',
+          cartype: v.cartype || v.CARTYPE || '',
+          품목수: its.length,
+          분할품목수: splitCnt,
+          SHPOKY수: shpokySet.length,
+          SHPOKY목록: shpokySet.join(','),
+          총KG: Math.round(its.reduce((s, it) => s + (Number(it.KG_WEIGHT) || Number(it.QTSHPO) || 0), 0))
+        };
+      }));
+      console.log('[진단-엔진출력-RAW] ' + JSON.stringify(_vs.map(v => ({
+        tempNo: v._tempNo || v.DISPATCH_NO || v.dispatchNo || '',
+        dptnm: v.dptnm || v.DPTNM || '',
+        dptnky: v.dptnky || v.DPTNKY || '',
+        items: (v.items || []).map(it => ({
+          SHPOKY: it.SHPOKY, SHPOIT: it.SHPOIT, SVBELN: it.SVBELN, SPOSNR: it.SPOSNR,
+          IS_SPLIT: it.IS_SPLIT, QTSHPO: it.QTSHPO, KG_WEIGHT: it.KG_WEIGHT,
+          SPLIT_QTY: it.SPLIT_QTY, _SPLIT_IDX: it._SPLIT_IDX, _SPLIT_ROLLS: it._SPLIT_ROLLS
+        }))
+      }))));
+    } catch (_eDiag) { console.warn('[진단-엔진출력] 덤프 실패:', _eDiag); }
     psopShowAutoResultModal(data.vehicles || [], objNm, isPartial ? targets.length : null, autoMeta);
   } catch(e) {
     if (statusEl) statusEl.textContent = '';
