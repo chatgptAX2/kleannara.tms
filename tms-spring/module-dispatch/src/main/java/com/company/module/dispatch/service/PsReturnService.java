@@ -290,10 +290,17 @@ public class PsReturnService {
                       : (dt.length() >= 6 ? dt.substring(dt.length() - 6) : dt);
         String prefix = yymmdd;
         Optional<String> maxOpt = dispatchHRepo.findMaxDispatchNoByPrefix(prefix);
+        // ★[버그수정 — 1000번째 채번 충돌] PsDispatchService.nextDispatchNo 와 동일 수정.
+        //   하루 1000건 초과 시(2608061000T, 11자리) length==10/substring(6,9) 가 깨져 seq=1
+        //   리셋→재채번 중복(UK 위반). 접두+끝 'T' 제거한 가운데 숫자부를 자릿수 무관 파싱한다.
         int seq = 1;
-        if (maxOpt.isPresent() && maxOpt.get() != null && maxOpt.get().length() == 10) {
-            try { seq = Integer.parseInt(maxOpt.get().substring(6, 9)) + 1; }
-            catch (Exception ignored) {}
+        if (maxOpt.isPresent() && maxOpt.get() != null) {
+            String mx = maxOpt.get().trim();
+            if (mx.startsWith(yymmdd) && mx.endsWith("T") && mx.length() > yymmdd.length() + 1) {
+                String mid = mx.substring(yymmdd.length(), mx.length() - 1);
+                try { seq = Integer.parseInt(mid) + 1; }
+                catch (Exception ignored) {}
+            }
         }
         return String.format("%s%03dT", yymmdd, seq);
     }
