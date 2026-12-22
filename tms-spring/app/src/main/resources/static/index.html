@@ -21713,13 +21713,27 @@ function psopMergeSavedVehicles(vehicles, searchRows, markAutoBySel) {
   });
 
   // 2. vehicles 추가 (STDLNR 유지 = 저장 완료 상태)
+  // [진단 — 59→57 중복드롭] 입력/스킵/병합 건수 추적. 스킵된 차량의 식별정보를 콘솔에 남겨
+  //   '서버는 59대인데 화면 57대'의 드롭 2대가 어느 배차인지, 무엇과 충돌해 스킵되는지 포착.
+  const _mergeDiag = { inCnt: (vehicles || []).length, skipped: [], added: 0,
+                       before: psopState.vehicles.length };
   (vehicles || []).forEach(v => {
     const dispatchNo = v.STDLNR ?? v.stdlnr ?? v.DISPATCH_NO ?? v.dispatchNo;
     // 이미 같은 배차번호가 목록에 있으면 스킵 (중복 방지)
-    const alreadyExists = psopState.vehicles.some(
+    const _hit = psopState.vehicles.find(
       ev => ev.STDLNR === dispatchNo || ev._origDispatchNo === dispatchNo
     );
-    if (alreadyExists) return;
+    const alreadyExists = !!_hit;
+    if (alreadyExists) {
+      // [진단] 어떤 기존 차량과 충돌해 스킵되는지 기록(STDLNR/_origDispatchNo/pid/납품처)
+      _mergeDiag.skipped.push({
+        drop_dispatchNo: dispatchNo, drop_dptnm: (v.dptnm ?? v.DPTNM ?? ''),
+        hit_STDLNR: _hit.STDLNR, hit_origDispatchNo: _hit._origDispatchNo,
+        hit_pid: _hit._pendingId, hit_dptnm: _hit.dptnm
+      });
+      return;
+    }
+    _mergeDiag.added++;
 
     psopState._pendingSeq = (psopState._pendingSeq || 0) + 1;
     const pid = `_saved_${psopState._pendingSeq}`;
@@ -21763,6 +21777,16 @@ function psopMergeSavedVehicles(vehicles, searchRows, markAutoBySel) {
       items:            items,
     });
   });
+
+  // [진단 — 59→57 중복드롭] 입력 대비 스킵/병합 결과 요약. 스킵 건이 있으면 그 상세를 함께 출력.
+  //   예상: 서버 59대 반환인데 skipped>0 이면 그 수만큼 화면에서 누락(57=59-2) → drop_dispatchNo 로 범인 특정.
+  try {
+    console.log(`[진단-선적병합] psopMergeSavedVehicles 입력=${_mergeDiag.inCnt}대, 병합추가=${_mergeDiag.added}대, `
+      + `중복스킵=${_mergeDiag.skipped.length}대, (병합전 보유=${_mergeDiag.before}, 병합후 총=${psopState.vehicles.length})`);
+    if (_mergeDiag.skipped.length) {
+      console.warn('[진단-선적병합] ★중복스킵된 차량 상세(드롭 원인):', JSON.stringify(_mergeDiag.skipped));
+    }
+  } catch(_e){}
 
   psopLoadVehicles();
   psopRenderDocTable();
