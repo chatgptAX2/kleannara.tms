@@ -2773,4 +2773,41 @@ public class PsDispatchService {
         if (hasBoard && !hasRoll) return "BOARD";
         return "OTHER";   // 혼재 또는 미상
     }
+
+    // ────────────────────────────────────────────────────────────────────────
+    // [A안] SAP 납품분할 '반영 중' 건수 조회 (조회 흐름/데이터 불변 — SELECT 전용)
+    //   [목적] 배차저장 후 SAP 납품분할(Z_TMS_DELIVERY_SPLIT)은 성공했으나, 신규 분할문서를
+    //     WMS 가 TMS_SHPDI 에 '비동기'로 반영(신규행 INSERT + 원본행 정리)하는 동안에는
+    //     좌측 납품문서목록/우측 선적목록의 '문서수·차량대수'가 조회 시점마다 달라 보인다
+    //     (진단 확정: SAP 2중분할 + WMS 비동기 반영의 과도기 중간상태. 데이터 손상 아님).
+    //   [판정] TMS_PS_DISPATCH_SPLIT 의 STATUS='PENDING' 매핑 중, 아직 '원본행(ORG_SVBELN)과
+    //     신규행(NEW_SVBELN)이 TMS_SHPDI 에 동시 생존'하는 분할 건수 = '반영 중' 건수로 본다.
+    //     (동시생존이 없으면 WMS 반영이 끝난 것이므로 0 → 배지 미표시)
+    //   [안전] SELECT 만 수행하고 try/catch 로 격리 — 실패해도 0 을 반환해 조회 화면에 영향 없음.
+    //   [반환] 반영 중(과도기) 분할 쌍 건수. 0 이면 좌/우 수치가 확정된 상태.
+    public int countSplitPending(String dateFromRaw, String dateToRaw) {
+        try {
+            // 날짜는 참고용(현재 TMS_PS_DISPATCH_SPLIT 에 RQSHPD 가 없어 전역 PENDING 기준).
+            //   과대표시 방지: 원본·신규가 '둘 다 TMS_SHPDI 에 생존'하는 PENDING 쌍만 집계.
+            Object cnt = tmsEm.createNativeQuery(
+                "SELECT COUNT(*) FROM KNRAWMS.TMS_PS_DISPATCH_SPLIT s " +
+                "  JOIN KNRAWMS.TMS_SHPDI oi " +
+                "    ON TRIM(oi.SVBELN)=TRIM(s.ORG_SVBELN) AND TRIM(oi.SPOSNR)=TRIM(s.ORG_SPOSNR) " +
+                "   AND oi.STATIT NOT IN ('FCO','FCN') " +
+                "  JOIN KNRAWMS.TMS_SHPDI ni " +
+                "    ON TRIM(ni.SVBELN)=TRIM(s.NEW_SVBELN) AND TRIM(ni.SPOSNR)=TRIM(s.NEW_SPOSNR) " +
+                "   AND ni.STATIT NOT IN ('FCO','FCN') " +
+                " WHERE TRIM(COALESCE(s.STATUS,''))='PENDING' " +
+                "   AND TRIM(COALESCE(s.ORG_SVBELN,'')) <> TRIM(COALESCE(s.NEW_SVBELN,''))")
+                .getSingleResult();
+            int n = (cnt == null) ? 0 : ((Number) cnt).intValue();
+            log.info("[A안-반영중건수] countSplitPending(dateFrom={}, dateTo={}) = {}건 "
+                    + "(원본↔신규 동시생존 PENDING 쌍; 0이면 좌/우 수치 확정 상태)",
+                    dateFromRaw, dateToRaw, n);
+            return n;
+        } catch (Exception e) {
+            log.warn("[A안-반영중건수] 조회 실패(무시, 0 반환 — 화면 영향 없음): {}", e.getMessage());
+            return 0;
+        }
+    }
 }

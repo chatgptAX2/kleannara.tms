@@ -61,6 +61,29 @@ public class PsDispatchController {
     }
 
     /**
+     * [A안] SAP 납품분할 '반영 중' 건수 조회 (경량 SELECT 전용 API)
+     *   배차저장 후 SAP 납품분할은 성공했으나 WMS 가 신규 분할문서를 TMS_SHPDI 에
+     *   '비동기'로 반영하는 과도기 동안, 좌/우 문서수·차량대수가 조회 시점마다 달라 보인다.
+     *   이 API 가 반환하는 '반영 중 건수'(>0)를 근거로 프런트가 "⏳ SAP 분할 반영 중" 배지를
+     *   표시해 사용자가 수치 변동을 '오류'로 오해하지 않도록 한다. 0 이면 좌/우 수치 확정 상태.
+     *   ※ searchDocs 응답 구조(List)는 그대로 두고 별도 경량 엔드포인트로 분리 → 기존 기능 무영향.
+     */
+    @GetMapping("/split-pending-count")
+    public ResponseEntity<ApiResponse<Integer>> splitPendingCount(
+            @RequestParam(name = "dateFrom",  required = false) String dateFrom,
+            @RequestParam(name = "date_from", required = false) String dateFromAlt,
+            @RequestParam(name = "dateTo",    required = false) String dateTo,
+            @RequestParam(name = "date_to",   required = false) String dateToAlt) {
+
+        int cnt = psDispatchService.countSplitPending(
+                dateFrom != null ? dateFrom : dateFromAlt,
+                dateTo   != null ? dateTo   : dateToAlt);
+        return ResponseEntity.ok()
+                .cacheControl(CacheControl.noStore())
+                .body(ApiResponse.success(cnt));
+    }
+
+    /**
      * 배차 저장 (자동/수기/드래그 공통)
      * Flask: POST /api/ps-dispatch/save
      */

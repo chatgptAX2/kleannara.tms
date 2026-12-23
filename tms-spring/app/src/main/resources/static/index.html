@@ -18374,7 +18374,15 @@ async function renderPsDispatchOpt(scope) {
             <span class="stat-item">배차완료: <span class="stat-val" id="psop-stat-dp">0</span></span>
             <span class="stat-item" title="배차저장 완료(가선적번호 부여) 건수">배차저장: <span class="stat-val" style="color:#000000" id="psop-stat-saved">0</span></span>
             <span class="stat-item">선택: <span class="stat-val" id="psop-stat-sel">0</span></span>
-            <span id="psop-stat-summary" style="display:none;margin-left:8px;padding:2px 10px;background:var(--surface2);border:1px solid var(--border);border-radius:8px;font-size:11px;color:var(--text2);"></span>
+            <!-- [A안] SAP 납품분할 '반영 중' 안내 배지 — PENDING 분할(원본↔신규 동시생존)이 있을 때만 노출.
+                 WMS 비동기 반영 과도기에 문서수·차량대수가 조회 시점마다 달라 보이는 것을 '오류'로
+                 오해하지 않도록 사용자에게 인지시킨다. 반영 완료(0건) 시 자동 숨김(좌/우 수치 확정). -->
+            <span id="psop-split-pending-badge" style="display:none;margin-left:8px;padding:2px 10px;
+                  background:#fef3c7;border:1px solid #fcd34d;border-radius:8px;font-size:11px;
+                  font-weight:600;color:#92400e;"
+                  title="SAP 납품분할이 WMS 에 반영되는 중입니다. 반영 완료 후 조회하면 문서수·차량대수가 확정됩니다.">
+              ⏳ SAP 분할 반영 중 <span id="psop-split-pending-cnt">0</span>건 — 잠시 후 조회 시 수치 확정
+            </span>
             <!-- 하단부 우측: 엑셀 다운로드 / 합계 -->
             <span style="margin-left:auto;display:inline-flex;gap:6px;">
               <button onclick="psopDocExcelDownload()" title="납품문서 목록을 엑셀(CSV)로 저장"
@@ -18888,6 +18896,8 @@ async function psopSearch() {
     psopLoadVehicles();
     psopRenderDocTable();
     psopUpdateToolbar();
+    // [A안] 조회 완료 후 'SAP 분할 반영 중' 배지 갱신(비동기, 실패해도 무해).
+    psopUpdateSplitPendingBadge(dateFrom, dateTo);
   } catch(e) {
     const _cc2 = _psopGetColOrder().length;
     tbody.innerHTML = `<tr><td colspan="${_cc2}" style="color:var(--danger);text-align:center;padding:20px">❌ 조회 실패: ${e.message}</td></tr>`;
@@ -19764,6 +19774,34 @@ function psopUpdateToolbar() {
 }
 
 /* ── 배차 목록 렌더 (인메모리 psopState.vehicles 기준) ─── */
+/* ── [A안] SAP 납품분할 '반영 중' 배지 갱신 ─────────────────────────────────
+   조회(psopSearch) 완료 후 /api/ps-dispatch/split-pending-count 를 호출해,
+   원본↔신규가 TMS_SHPDI 에 동시 생존하는 PENDING 분할(WMS 반영 과도기)이 있으면
+   좌측 통계바에 "⏳ SAP 분할 반영 중 N건" 배지를 노출한다. 0건이면 숨김(좌/우 수치 확정).
+   ※ SELECT 전용 경량 API — 실패해도 배지만 숨기고 조회 화면에는 영향 없음(기존 기능 유지). */
+async function psopUpdateSplitPendingBadge(dateFrom, dateTo) {
+  const badge = document.getElementById('psop-split-pending-badge');
+  const cntEl = document.getElementById('psop-split-pending-cnt');
+  if (!badge || !cntEl) return;
+  try {
+    const qs = new URLSearchParams({ date_from: dateFrom || '', date_to: dateTo || '' });
+    const res = await fetch(`/api/ps-dispatch/split-pending-count?${qs}`, { cache: 'no-store' });
+    const data = await res.json();
+    // ApiResponse.success(Integer) → {success:true, data:N} 형태
+    const n = Number((data && (data.data ?? data.result ?? data)) || 0) || 0;
+    if (n > 0) {
+      cntEl.textContent = n.toLocaleString();
+      badge.style.display = '';
+    } else {
+      badge.style.display = 'none';
+    }
+  } catch (e) {
+    // 조회 실패 시 배지만 숨김(화면 영향 없음)
+    badge.style.display = 'none';
+    console.warn('[A안] 분할 반영중 배지 조회 실패(무시):', e);
+  }
+}
+
 function psopLoadVehicles() {
   // 선택 상태 동기화 (유효하지 않은 ID 제거)
   const validIds = new Set(psopState.vehicles.map(v => v._pendingId));
