@@ -376,10 +376,21 @@ public class PsDispatchService {
         //     분할 원본 SVBELN 은 '그 SVBELN 전체가 신규문서로 대체된 원본'이므로, SPOSNR 무관하게
         //     해당 ORG_SVBELN 의 모든 물리행을 숨기는 것이 정확하다 → ORG_SPOSNR 조건 제거.
         //     (SVBELN=SAP 납품문서번호, 분할 신규문서는 1 SVBELN=1 문서로 유니크 → 안전)
+        // ★[Oracle 빈문자열=NULL 버그 수정 — 분할 원본 중복노출 근본수정] 과거
+        //   'AND TRIM(COALESCE(sp.ORG_SVBELN,'')) <> '''' 는 Oracle 이 빈 문자열('')을 NULL 로
+        //   취급 → 'X <> NULL' = UNKNOWN(거짓) 이 되어, 이 가드 조건이 '항상 거짓'이 되었다.
+        //   그 결과 NOT EXISTS 서브쿼리가 '항상 0건'을 반환 → NOT EXISTS=참 처럼 보였으나,
+        //   실제로는 '분할 원본(ORG_SVBELN)을 숨기는 EXISTS 매칭 자체가 전혀 성립하지 못해'
+        //   원본행이 숨겨지지 않고 SAP 신규행과 '동시 노출'되는 중복이 발생했다.
+        //   (실DB 실증: 매핑 ORG_SVBELN=[0824066669] 정상 저장돼 있는데도 숨김판정이 '노출N' →
+        //    066669 원본 + 066676 신규가 좌측에 동시 배차완료로 노출, 좌/우 집계 2건 차이.
+        //    같은 Oracle '<> '''' 함정을 PR#752 에서 승계 서브쿼리에 적용한 것과 동일 교정.)
+        //   → 'IS NOT NULL AND LENGTH(TRIM(...))>0' 으로 교정해 '값 있음'을 정확히 판정 →
+        //     분할 원본이 정상적으로 숨겨지고 신규행만 남아 좌/우 수치가 일치한다.
         "   AND NOT EXISTS (" +
         "       SELECT 1 FROM KNRAWMS.TMS_PS_DISPATCH_SPLIT sp" +
         "        WHERE TRIM(sp.ORG_SVBELN) = TRIM(i.SVBELN)" +
-        "          AND TRIM(COALESCE(sp.ORG_SVBELN,'')) <> ''" +
+        "          AND sp.ORG_SVBELN IS NOT NULL AND LENGTH(TRIM(sp.ORG_SVBELN)) > 0" +
         "          AND TRIM(COALESCE(sp.NEW_SVBELN,'')) <> TRIM(COALESCE(sp.ORG_SVBELN,'')))" +
         // ── (B) TEMP 분할조각 → 가상 납품문서 행 (원본 i 속성 상속 + 조각 SHPOIT/수량) ──
         //   · FROM TMS_PS_DISPATCH_D d (STATUS='TEMP', ORG_SHPOKY<>' ') → 원본 TMS_SHPDI i 조인.
