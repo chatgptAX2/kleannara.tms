@@ -381,6 +381,25 @@ public class PsDispatchService {
         "        WHERE TRIM(sp.ORG_SVBELN) = TRIM(i.SVBELN)" +
         "          AND TRIM(COALESCE(sp.ORG_SVBELN,'')) <> ''" +
         "          AND TRIM(COALESCE(sp.NEW_SVBELN,'')) <> TRIM(COALESCE(sp.ORG_SVBELN,'')))" +
+        // ── [좌/우 2 차이 수정] 'D가 신규 SVBELN으로 대체했는데 TMS_SHPDI는 구원본인 분할조각' 제외 ──
+        //   SAP 납품분할 후 흐름: TMS_PS_DISPATCH_D.SVBELN 은 신규(066676)로 갱신되지만
+        //   TMS_SHPDI.SVBELN 은 구원본(066669)으로 미갱신 → 같은 물리조각(SHPOKY+SHPOIT)이
+        //   좌측(SHPDI기반)엔 066669로, WMS가 신규 SHPOKY로 INSERT한 066676도 노출 = 중복(사용자 보고).
+        //   → D가 '같은 조각(SHPOKY+SHPOIT)'을 '다른(신규) SVBELN'으로 들고 있으면 구원본 SHPDI행을 숨긴다.
+        //   ★안전장치(PR#756 revert 교훈): 아래 조건으로 '유효 잔량문서/전량이관분'은 보존.
+        //     · i.STDLNR 존재(가선적 승계된 조각)만 대상 → 미승계 신규행은 영향 없음.
+        //     · d.IS_SPLIT=1 (분할조각만).
+        //     · d.SVBELN <> i.SVBELN (D가 신규로 대체한 경우만). 전량이관분은 D.SVBELN=구원본이라
+        //       이 조건에 안 걸려 '보존'된다(= 066669 9R 유효분 생존). ← PR#756과 결정적 차이.
+        //   실증(안전성 SQL): 정확히 5건(066531/566/633/646/669)만 매칭 → 전부 중복행, 9R·정상건 미포함.
+        "   AND NOT EXISTS (" +
+        "       SELECT 1 FROM KNRAWMS.TMS_PS_DISPATCH_D d" +
+        "        WHERE TRIM(TO_CHAR(d.SHPOKY)) = TRIM(TO_CHAR(i.SHPOKY))" +
+        "          AND TRIM(TO_CHAR(d.SHPOIT)) = TRIM(TO_CHAR(i.SHPOIT))" +
+        "          AND d.IS_SPLIT = 1" +
+        "          AND i.STDLNR IS NOT NULL AND LENGTH(TRIM(i.STDLNR)) > 0" +
+        "          AND TRIM(COALESCE(d.SVBELN,'')) <> TRIM(COALESCE(i.SVBELN,''))" +
+        "          AND LENGTH(TRIM(COALESCE(d.SVBELN,''))) > 0)" +
         // ── (B) TEMP 분할조각 → 가상 납품문서 행 (원본 i 속성 상속 + 조각 SHPOIT/수량) ──
         //   · FROM TMS_PS_DISPATCH_D d (STATUS='TEMP', ORG_SHPOKY<>' ') → 원본 TMS_SHPDI i 조인.
         //   · A측과 '동일 29컬럼·동일 별칭·동일 순서'. 단 SHPOIT/QTSHPO/KG_WEIGHT 는 조각값.
