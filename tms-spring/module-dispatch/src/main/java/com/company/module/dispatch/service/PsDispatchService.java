@@ -2789,6 +2789,15 @@ public class PsDispatchService {
         try {
             // 날짜는 참고용(현재 TMS_PS_DISPATCH_SPLIT 에 RQSHPD 가 없어 전역 PENDING 기준).
             //   과대표시 방지: 원본·신규가 '둘 다 TMS_SHPDI 에 생존'하는 PENDING 쌍만 집계.
+            // ★[전량이관 영구공존 제외 — 8건에서 안 줄어듦 수정] 전량이관(takeWholeRow) 조각은
+            //   원본행의 SHPOIT 만 rename 하고 '원본 SVBELN 을 그대로 유지'하므로, 원본 SVBELN 이
+            //   TMS_SHPDI 에 '영구 생존'한다. 같은 날 생성된 SAP 신규 분할문서와 영원히 '동시 생존'
+            //   하게 되어, 과거 쿼리는 이 정상(반영 완료) 상태를 '반영 중'으로 계속 세어
+            //   배지가 8건 등에서 더 줄지 않고 영구 노출됐다(로그 실증: 전량이관 원본 066346/484 등).
+            //   [판정 교정] '반영 중'의 본질은 '신규행(ni)이 아직 가선적(STDLNR)을 승계받지 못한
+            //     상태'다. 전량이관으로 공존하는 신규행은 이미 STDLNR 을 부여받았으므로, 신규행의
+            //     STDLNR 이 '아직 비어 있는'(미승계) 쌍만 '반영 중'으로 집계한다.
+            //     → 전량이관 영구공존은 ni.STDLNR 이 채워져 있어 자동 제외 → 반영 완료 시 0 수렴.
             Object cnt = tmsEm.createNativeQuery(
                 "SELECT COUNT(*) FROM KNRAWMS.TMS_PS_DISPATCH_SPLIT s " +
                 "  JOIN KNRAWMS.TMS_SHPDI oi " +
@@ -2798,7 +2807,10 @@ public class PsDispatchService {
                 "    ON TRIM(ni.SVBELN)=TRIM(s.NEW_SVBELN) AND TRIM(ni.SPOSNR)=TRIM(s.NEW_SPOSNR) " +
                 "   AND ni.STATIT NOT IN ('FCO','FCN') " +
                 " WHERE TRIM(COALESCE(s.STATUS,''))='PENDING' " +
-                "   AND TRIM(COALESCE(s.ORG_SVBELN,'')) <> TRIM(COALESCE(s.NEW_SVBELN,''))")
+                "   AND TRIM(COALESCE(s.ORG_SVBELN,'')) <> TRIM(COALESCE(s.NEW_SVBELN,'')) " +
+                // ★신규행이 아직 가선적(STDLNR) 미승계인 '진짜 반영 중' 쌍만 집계
+                //   (전량이관 영구공존은 ni.STDLNR 이 이미 채워져 있어 제외됨)
+                "   AND (ni.STDLNR IS NULL OR LENGTH(TRIM(ni.STDLNR))=0)")
                 .getSingleResult();
             int n = (cnt == null) ? 0 : ((Number) cnt).intValue();
             log.info("[A안-반영중건수] countSplitPending(dateFrom={}, dateTo={}) = {}건 "
