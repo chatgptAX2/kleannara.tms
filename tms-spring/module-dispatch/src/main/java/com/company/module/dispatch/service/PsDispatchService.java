@@ -226,7 +226,14 @@ public class PsDispatchService {
         "       COALESCE(NULLIF(TRIM(COALESCE(i.STDLNR,'')),'')," +
         "                (SELECT MAX(TRIM(sp.STDLNR)) FROM KNRAWMS.TMS_PS_DISPATCH_SPLIT sp" +
         "                  WHERE TRIM(sp.NEW_SVBELN)=TRIM(i.SVBELN)" +
-        "                    AND TRIM(sp.NEW_SPOSNR)=TRIM(i.SPOSNR)" +
+        // ★[SPOSNR 매칭 제거 — 다중품목 분할 미배차 수정] 과거 'AND NEW_SPOSNR=i.SPOSNR' 는
+        //   다중품목(SPOSNR 000010/000020/000030) 납품문서가 SAP 분할될 때, WMS 가 신규문서를
+        //   TMS_SHPDI 에 INSERT 하며 SPOSNR 을 '재부여'(예: 매핑 NEW_SPOSNR=000020 인데 실제
+        //   TMS_SHPDI 행은 SPOSNR=000010)해, SPOSNR 매칭이 어긋나 STDLNR 을 승계 못 받고
+        //   신규문서가 '미배차'로 노출됐다(실DB 확정: 066496 매핑=000020, TMS_SHPDI=000010 →
+        //   SPOSNR포함=공백 / SPOSNR제외=2608061049T). SAP 분할 신규문서는 '1 SVBELN=1 문서'로
+        //   유니크하고 매핑도 NEW_SVBELN 당 1건이므로, SVBELN 단독 매칭이 정확하고 안전하다
+        //   (원본 숨김 PR#745 가 동일 논리로 ORG_SPOSNR 조건을 제거한 것과 대칭).
         "                    AND TRIM(COALESCE(sp.NEW_SVBELN,'')) <> TRIM(COALESCE(sp.ORG_SVBELN,''))" +
         // ★[Oracle 빈문자열=NULL 버그 수정] 과거 'AND TRIM(COALESCE(sp.STDLNR,'')) <> '''' 는
         //   Oracle 이 빈 문자열('')을 NULL 로 취급 → 'X <> NULL' = UNKNOWN(거짓) 이 되어
@@ -325,7 +332,9 @@ public class PsDispatchService {
         "   ON pd.DISPATCH_NO = COALESCE(NULLIF(TRIM(COALESCE(i.STDLNR,'')),'')," +
         "        (SELECT MAX(TRIM(sp2.STDLNR)) FROM KNRAWMS.TMS_PS_DISPATCH_SPLIT sp2" +
         "          WHERE TRIM(sp2.NEW_SVBELN)=TRIM(i.SVBELN)" +
-        "            AND TRIM(sp2.NEW_SPOSNR)=TRIM(i.SPOSNR)" +
+        // ★[SPOSNR 매칭 제거 — 위 STDLNR 승계식(L229)과 동일 교정] pd(차량정보) 조인의 승계 STDLNR
+        //   계산도 다중품목 분할 시 SPOSNR 재부여로 매칭이 어긋나 차량번호/고정/차단 정보가 안 채워졌다.
+        //   신규 SVBELN 은 유니크하므로 SVBELN 단독 매칭이 정확·안전(동일 논리 대칭 적용).
         "            AND TRIM(COALESCE(sp2.NEW_SVBELN,'')) <> TRIM(COALESCE(sp2.ORG_SVBELN,''))" +
         // ★[Oracle 빈문자열=NULL 버그 수정] 위 STDLNR 승계식(L231)과 동일한 교정.
         //   pd(차량정보) 조인의 승계 STDLNR 계산도 '<> '''' 가 항상 UNKNOWN(거짓)이 되어
