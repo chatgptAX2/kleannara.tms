@@ -501,20 +501,31 @@ public class PsDispatchService {
         List<String> shpmtyList = req.getShpmty();
         String dispStat  = req.getStatus() == null ? "all" : req.getStatus();
 
-        // ── [PR-1 지연 승계 진단 — SELECT 만, UPDATE 없음] ───────────────────────────
+        // ── [PR-2 지연 승계 — 진단 + 실제 STDLNR UPDATE 승계] ────────────────────────
         //   [배경] SAP 납품분할 후 WMS 가 신규 분할문서(SVBELN_O)를 TMS_SHPDI 에 '비동기' INSERT
-        //     하는데, 그 신규행은 STDLNR(가선적번호)이 공백이라 납품문서목록에서 '미배차'로 뜬다.
+        //     하는데, 그 신규행은 STDLNR(가선적번호)이 공백이라 납품문서목록/배차확정(SAP선적)탭
+        //     에서 '미배차'로 빠진다(sapList 는 TMS_SHPDI.STDLNR 기준 GROUP BY → 신규행 누락).
         //     분할 응답 시점(updateTmsSplitDocNo)엔 신규행이 아직 없어 거기서 STDLNR 을 못 준다.
         //     → 분할 응답 시 TMS_PS_DISPATCH_SPLIT 에 매핑(NEW_SVBELN/NEW_SPOSNR→STDLNR, PENDING)을
         //       저장해 두고, 납품문서목록 조회(여기) 시점에 'WMS 가 이미 넣은 신규행'을 찾아
         //       STDLNR 을 지연 승계한다.
-        //   [PR-1] 이번엔 '실제 승계(UPDATE)'는 하지 않고, 매핑과 WMS 신규행이 정확히 1:1 로
-        //     잡히는지 '진단 SELECT 로그'만 남긴다. 운영 로그로 매칭 정확성 검증 후 PR-2 에서
-        //     실제 STDLNR 부여 UPDATE 를 추가한다. (지난 PR#685 의 성급한 UPDATE 로 인한 배차
-        //     소실 재발 방지 — 조회만 하므로 데이터 변경/위험 0)
+        //   [PR-2] PR-1(진단 전용)에서 매칭 정확성이 운영 로그로 검증되어, 이제 '실제 UPDATE 승계'를
+        //     수행한다. 단, 지난 PR#685 의 성급한 UPDATE 로 인한 배차 소실을 재발시키지 않기 위해
+        //     아래 '엄격 안전장치'를 모두 만족하는 쌍만 UPDATE 한다:
+        //       (가) 매핑 STATUS='PENDING' 且 매핑 STDLNR 이 실제로 값 있음
+        //            (Oracle 빈문자열=NULL 함정 교정: IS NOT NULL AND LENGTH(TRIM())>0)
+        //       (나) 그 (NEW_SVBELN,NEW_SPOSNR) 로 매칭되는 TMS_SHPDI 신규행이 '정확히 1건'(1:1)일 때만.
+        //            (2건 이상 모호 매칭은 어느 행에 줄지 불확실 → 건너뛰어 오염 방지)
+        //       (다) 대상 신규행의 STDLNR 이 '공백'일 때만(이미 배차된 행은 절대 덮어쓰지 않음).
+        //       (라) STATIT NOT IN ('FCO','FCN') (취소/완료행 제외).
+        //     UPDATE 성공 쌍은 매핑 STATUS 를 'DONE' 으로 전환해 재실행(중복 UPDATE)을 방지한다.
         try {
             // PENDING 매핑 × TMS_SHPDI 신규행(SVBELN=NEW_SVBELN, SPOSNR=NEW_SPOSNR, STDLNR 공백) 조인.
             //   → 승계 대상이 되는 (매핑, 실제행) 쌍을 몇 건 찾는지, 어떤 가선적으로 줄지 로그.
+            //   ★[Oracle 빈문자열=NULL 버그 수정] 과거 'AND TRIM(COALESCE(s.STDLNR,'')) <> '''' 는
+            //     Oracle 이 ''=NULL 로 취급 → 'X <> NULL'=UNKNOWN(거짓) → STDLNR 이 '260806419T' 처럼
+            //     멀쩡히 있어도 '항상 거짓' → 모든 PENDING 매핑이 탈락(진단이 늘 '0건'으로 오판)했다.
+            //     → searchDocs 승계식(L245)/countSplitPending 과 동일하게 'IS NOT NULL+LENGTH>0' 로 교정.
             @SuppressWarnings("unchecked")
             List<Object[]> diagRows = tmsEm.createNativeQuery(
                 "SELECT s.NEW_SVBELN, s.NEW_SPOSNR, s.STDLNR, " +
@@ -526,19 +537,67 @@ public class PsDispatchService {
                 "   AND (i.STDLNR IS NULL OR TRIM(i.STDLNR) = '') " +
                 "   AND i.STATIT NOT IN ('FCO','FCN') " +
                 " WHERE s.STATUS = 'PENDING' " +
-                "   AND TRIM(COALESCE(s.STDLNR,'')) <> '' " +
+                "   AND s.STDLNR IS NOT NULL AND LENGTH(TRIM(s.STDLNR)) > 0 " +
                 " GROUP BY s.NEW_SVBELN, s.NEW_SPOSNR, s.STDLNR " +
                 " ORDER BY s.NEW_SVBELN")
                 .getResultList();
             int pendingCnt = diagRows.size();
-            int matched = 0, unmatched = 0;
+            int matched = 0, unmatched = 0, ambiguous = 0;
+            int succeeded = 0;
             StringBuilder sb = new StringBuilder();
             for (Object[] r : diagRows) {
                 String newSvbeln = str(r[0]);
                 String newSposnr = str(r[1]);
                 String stdlnr    = str(r[2]);
                 long   cnt       = r[3] == null ? 0L : ((Number) r[3]).longValue();
-                if (cnt > 0) matched++; else unmatched++;
+                if (cnt == 0)      unmatched++;   // WMS 신규행 아직 미도착
+                else if (cnt == 1) matched++;     // 1:1 정확 매칭 → UPDATE 대상
+                else               ambiguous++;   // 2건 이상 모호 → 안전상 건너뜀
+
+                // ── [실제 승계 UPDATE] (가)~(라) 안전장치 모두 만족하는 1:1 쌍만 ──────────
+                //   · 대상: SVBELN=NEW_SVBELN AND SPOSNR=NEW_SPOSNR AND STDLNR 공백 AND STATIT NOT IN('FCO','FCN')
+                //   · 그 매칭행이 '정확히 1건'(cnt==1)일 때만 실행(2건 이상은 어느 행에 줄지 모호 → 제외).
+                //   · UPDATE 결과가 1건이면 매핑 STATUS='DONE' 전환(재실행 방지). 혹시 2건 이상 갱신되면
+                //     예상외 상황이므로 로그만 남기고 STATUS 는 그대로 둔다(다음 조회에서 재평가).
+                if (cnt == 1 && !isBlank(stdlnr) && !isBlank(newSvbeln)) {
+                    try {
+                        int upd = tmsEm.createNativeQuery(
+                            "UPDATE KNRAWMS.TMS_SHPDI " +
+                            "   SET STDLNR = ?, " +
+                            "       LMODAT = TO_CHAR(SYSDATE,'YYYYMMDD'), " +
+                            "       LMOTIM = TO_CHAR(SYSDATE,'HH24MISS'), " +
+                            "       LMOUSR = 'WEB' " +
+                            " WHERE SVBELN = ? AND SPOSNR = ? " +
+                            "   AND (STDLNR IS NULL OR TRIM(STDLNR) = '') " +   // ★이미 배차된 행 절대 불변
+                            "   AND STATIT NOT IN ('FCO','FCN')")
+                          .setParameter(1, stdlnr.strip())
+                          .setParameter(2, newSvbeln.strip())
+                          .setParameter(3, newSposnr == null ? null : newSposnr.strip())
+                          .executeUpdate();
+                        if (upd == 1) {
+                            // 매핑 STATUS='DONE' 전환(재실행 방지)
+                            tmsEm.createNativeQuery(
+                                "UPDATE KNRAWMS.TMS_PS_DISPATCH_SPLIT " +
+                                "   SET STATUS='DONE', CREDAT=CREDAT " +
+                                " WHERE STATUS='PENDING' " +
+                                "   AND TRIM(NEW_SVBELN)=TRIM(?) AND TRIM(NEW_SPOSNR)=TRIM(?) " +
+                                "   AND TRIM(STDLNR)=TRIM(?)")
+                              .setParameter(1, newSvbeln.strip())
+                              .setParameter(2, newSposnr == null ? "" : newSposnr.strip())
+                              .setParameter(3, stdlnr.strip())
+                              .executeUpdate();
+                            succeeded++;
+                        } else if (upd > 1) {
+                            log.warn("[배차진단-지연승계] ⚠️예상외 다중갱신 — NEW_SVBELN={}, SPOSNR={}, STDLNR={} → "
+                                    + "UPDATE={}건(기대 1건). 매핑 STATUS 유지(다음 조회 재평가).",
+                                    newSvbeln, newSposnr, stdlnr, upd);
+                        }
+                    } catch (Exception uex) {
+                        log.warn("[배차진단-지연승계] 승계 UPDATE 실패(무시, 조회 흐름 유지) — NEW_SVBELN={}, STDLNR={}: {}",
+                                newSvbeln, stdlnr, uex.getMessage());
+                    }
+                }
+
                 if (sb.length() < 2000) {
                     sb.append("{NEW_SVBELN=").append(newSvbeln)
                       .append(",SPOSNR=").append(newSposnr)
@@ -546,11 +605,11 @@ public class PsDispatchService {
                       .append(",WMS신규행=").append(cnt).append("} ");
                 }
             }
-            log.info("[배차진단-지연승계] PENDING 매핑 {}건 中 WMS신규행 매칭 {}건 / 미도착 {}건 "
-                    + "(PR-1 진단전용, UPDATE 미실행). 상세: {}",
-                    pendingCnt, matched, unmatched, sb.toString().trim());
+            log.info("[배차진단-지연승계] PENDING 매핑 {}건 中 1:1매칭 {}건 / 미도착 {}건 / 모호(2건+) {}건 "
+                    + "→ 실제 STDLNR 승계 UPDATE 성공 {}건(PR-2). 상세: {}",
+                    pendingCnt, matched, unmatched, ambiguous, succeeded, sb.toString().trim());
         } catch (Exception dex) {
-            log.warn("[배차진단-지연승계] 진단 SELECT 실패(무시, 조회 흐름 유지): {}", dex.getMessage());
+            log.warn("[배차진단-지연승계] 진단/승계 실패(무시, 조회 흐름 유지): {}", dex.getMessage());
         }
 
         // ── [증상2 진단 — SAP 신규행 '미배차 노출' / 원본행 '중복 노출' 실측] (SELECT 전용, UPDATE 없음) ──
