@@ -752,13 +752,54 @@ public class SapRfcService {
     //  선적 대상 납품문서 판정 (sapList 의 '유효 STDLNR' 과 같은 승계 규칙)
     // ════════════════════════════════════════════════════════════════
 
+    /**
+     * 분할 신규문서(NEW_SVBELN) → 가선적번호 승계 매핑.
+     * 배차삭제 후 가선적번호가 재사용되어도 옛 매핑은 남으므로, 지금 그 배차상세(D)에 실제로
+     * 담긴 문서만 유효하다. 취소·임시 배차는 제외한다.
+     */
+    private static final String SPLIT_MAP_SQL =
+        "SELECT TRIM(sp.NEW_SVBELN) AS NSVBELN, MAX(TRIM(sp.STDLNR)) AS MAP_STDLNR " +
+        "  FROM KNRAWMS.TMS_PS_DISPATCH_SPLIT sp " +
+        " WHERE TRIM(sp.NEW_SVBELN) <> TRIM(sp.ORG_SVBELN) " +
+        "   AND EXISTS (SELECT 1 FROM KNRAWMS.TMS_PS_DISPATCH_D md " +
+        "                 JOIN KNRAWMS.TMS_PS_DISPATCH_H mh ON mh.DISPATCH_NO = md.DISPATCH_NO " +
+        "                WHERE md.DISPATCH_NO = TRIM(sp.STDLNR) " +
+        "                  AND TRIM(md.SVBELN) = TRIM(sp.NEW_SVBELN) " +
+        "                  AND COALESCE(mh.STATUS,' ') NOT IN ('CANCELLED','TEMP')) " +
+        " GROUP BY TRIM(sp.NEW_SVBELN)";
+
+    /**
+     * 유효한 배차행(SI) 조건: 취소행과, SAP 신규문서로 대체된 구원본 조각을 제외한다.
+     * 구원본은 배차상세의 같은 조각이 신규번호를 들고 있고 분할 매핑에도 (원본→신규)로 있을 때만 제외한다.
+     */
+    private static final String LIVE_ROW_SQL =
+        "SI.STATIT NOT IN ('FCO','FCN') AND NOT EXISTS (" +
+        "SELECT 1 FROM KNRAWMS.TMS_PS_DISPATCH_D od " +
+        "  JOIN KNRAWMS.TMS_PS_DISPATCH_SPLIT os " +
+        "    ON TRIM(os.NEW_SVBELN) = TRIM(od.SVBELN) AND TRIM(os.STDLNR) = TRIM(od.DISPATCH_NO) " +
+        " WHERE od.DISPATCH_NO = SI.STDLNR AND od.IS_SPLIT = 1 " +
+        "   AND TRIM(TO_CHAR(od.SHPOKY)) = TRIM(TO_CHAR(SI.SHPOKY)) " +
+        "   AND TRIM(TO_CHAR(od.SHPOIT)) = TRIM(TO_CHAR(SI.SHPOIT)) " +
+        "   AND TRIM(os.ORG_SVBELN) = TRIM(SI.SVBELN) " +
+        "   AND TRIM(os.NEW_SVBELN) <> TRIM(os.ORG_SVBELN))";
+
+    /** 한 가선적번호에 속한 유효 배차행(SI) WHERE 조건. 바인드 값은 args 에 순서대로 추가한다. */
+    private String dispatchRowsWhere(String stdlnr, List<Object> args) {
+        args.add(stdlnr);
+        List<String> inherited = findInheritedSvbelns(stdlnr);
+        if (inherited.isEmpty()) return LIVE_ROW_SQL + " AND SI.STDLNR = ? ";
+        args.addAll(inherited);
+        return LIVE_ROW_SQL + " AND (SI.STDLNR = ? OR (TRIM(SI.STDLNR) IS NULL AND SI.SVBELN IN ("
+            + placeholders(inherited.size()) + "))) ";
+    }
+
     /** 한 가선적번호의 선적 대상 납품문서 */
     private static final class ShipDocs {
         /** TMS_SHPDI.STDLNR 이 직접 채번된 문서 */
         final List<String> direct = new ArrayList<>();
         /** STDLNR 은 공백이나 분할 매핑으로 이 가선적에 승계되는 문서 */
         final List<String> inherited = new ArrayList<>();
-        /** 신규문서로 대체되어 제외한 구원본 */
+        /** 신규문서로 대체된 구원본 또는 취소행이라 제외한 문서 */
         final List<String> superseded = new ArrayList<>();
         /** 배차상세에는 있으나 유효한 TMS_SHPDI 행이 없는 문서 */
         final List<String> missing = new ArrayList<>();
@@ -773,9 +814,8 @@ public class SapRfcService {
     /**
      * 가선적번호의 선적 대상 납품문서를 판정한다. (SELECT 전용)
      *
-     * <p>구원본 제외는 배차상세(D)의 같은 조각이 신규번호를 들고 있고, 그 신규번호가
-     * 분할 매핑에도 (이 가선적, 원본→신규)로 있을 때만 적용한다. splitSharedSvbelnForStdlnr 는
-     * TMS_SHPDI 만 갱신하고 D 는 두므로, 번호가 다르다는 것만으로 판정하면 정상 문서가 빠진다.</p>
+     * <p>구원본 판정은 {@link #LIVE_ROW_SQL} 을 따른다. splitSharedSvbelnForStdlnr 는 TMS_SHPDI 만
+     * 갱신하고 D 는 두므로, 번호가 다르다는 것만으로 판정하면 정상 문서가 빠진다.</p>
      */
     private ShipDocs resolveShipDocs(String stdlnr) {
         ShipDocs docs = new ShipDocs();
@@ -783,16 +823,7 @@ public class SapRfcService {
         // STATIT='NEW' 는 강제하지 않는다(배차저장은 STDLNR 만 갱신하므로 누락 발생).
         List<Map<String, Object>> rows = wmsJdbc.queryForList(
             "SELECT DISTINCT TRIM(SI.SVBELN) AS SVBELN, " +
-            "  CASE WHEN EXISTS (" +
-            "    SELECT 1 FROM KNRAWMS.TMS_PS_DISPATCH_D d " +
-            "      JOIN KNRAWMS.TMS_PS_DISPATCH_SPLIT sp " +
-            "        ON TRIM(sp.NEW_SVBELN) = TRIM(d.SVBELN) AND TRIM(sp.STDLNR) = TRIM(d.DISPATCH_NO) " +
-            "     WHERE d.DISPATCH_NO = SI.STDLNR AND d.IS_SPLIT = 1 " +
-            "       AND TRIM(TO_CHAR(d.SHPOKY)) = TRIM(TO_CHAR(SI.SHPOKY)) " +
-            "       AND TRIM(TO_CHAR(d.SHPOIT)) = TRIM(TO_CHAR(SI.SHPOIT)) " +
-            "       AND TRIM(sp.ORG_SVBELN) = TRIM(SI.SVBELN) " +
-            "       AND TRIM(sp.NEW_SVBELN) <> TRIM(sp.ORG_SVBELN)" +
-            "  ) THEN 1 ELSE 0 END AS SUPERSEDED " +
+            "  CASE WHEN " + LIVE_ROW_SQL + " THEN 0 ELSE 1 END AS SUPERSEDED " +
             "FROM KNRAWMS.TMS_SHPDI SI WHERE SI.STDLNR=? AND SI.SVBELN <> ' '",
             stdlnr);
         for (Map<String, Object> r : rows) {
@@ -824,7 +855,7 @@ public class SapRfcService {
         for (Map<String, Object> r : wmsJdbc.queryForList(
                 "SELECT DISTINCT TRIM(d.SVBELN) AS SVBELN, " +
                 "  CASE WHEN EXISTS (SELECT 1 FROM KNRAWMS.TMS_SHPDI si " +
-                "     WHERE si.STDLNR = d.DISPATCH_NO " +
+                "     WHERE si.STDLNR = d.DISPATCH_NO AND si.STATIT NOT IN ('FCO','FCN') " +
                 "       AND TRIM(TO_CHAR(si.SHPOKY)) = TRIM(TO_CHAR(d.SHPOKY)) " +
                 "       AND TRIM(TO_CHAR(si.SHPOIT)) = TRIM(TO_CHAR(d.SHPOIT))) THEN 1 ELSE 0 END AS ALIVE " +
                 "FROM KNRAWMS.TMS_PS_DISPATCH_D d WHERE d.DISPATCH_NO=? AND TRIM(d.SVBELN) IS NOT NULL",
@@ -839,14 +870,7 @@ public class SapRfcService {
     /** 분할 매핑상 이 가선적번호로 승계되는 신규 납품문서번호. sapList 와 같이 문서당 MAX(STDLNR) 1건. */
     private List<String> findInheritedSvbelns(String stdlnr) {
         return wmsJdbc.queryForList(
-            "SELECT TRIM(sp.NEW_SVBELN) FROM KNRAWMS.TMS_PS_DISPATCH_SPLIT sp " +
-            "WHERE TRIM(sp.NEW_SVBELN) IN (SELECT TRIM(s2.NEW_SVBELN) " +
-            "        FROM KNRAWMS.TMS_PS_DISPATCH_SPLIT s2 WHERE TRIM(s2.STDLNR)=?) " +
-            "  AND TRIM(sp.NEW_SVBELN) <> TRIM(sp.ORG_SVBELN) " +
-            "  AND EXISTS (SELECT 1 FROM KNRAWMS.TMS_PS_DISPATCH_H ph " +
-            "               WHERE TRIM(ph.DISPATCH_NO) = TRIM(sp.STDLNR)) " +
-            "GROUP BY TRIM(sp.NEW_SVBELN) HAVING MAX(TRIM(sp.STDLNR)) = ?",
-            String.class, stdlnr, stdlnr);
+            "SELECT NSVBELN FROM (" + SPLIT_MAP_SQL + ") WHERE MAP_STDLNR = ?", String.class, stdlnr);
     }
 
     private static String placeholders(int n) {
@@ -1279,7 +1303,7 @@ public class SapRfcService {
             //   요청: stknum 파라미터로 SAP선적번호(STKNUM) 또는 가선적번호(STDLNR) 정확 일치 검색.
             //     (SI.STKNUM = ? OR SI.STDLNR = ?)
             if (!stknum.isEmpty()) {
-                where.add("(SI.STKNUM = ? OR SI.STDLNR = ?)");
+                where.add("(SI.STKNUM = ? OR COALESCE(NULLIF(TRIM(COALESCE(SI.STDLNR,'')),''), SM.MAP_STDLNR) = ?)");
                 args.add(stknum);
                 args.add(stknum);
             }
@@ -1320,30 +1344,8 @@ public class SapRfcService {
             //     · NEW≠ORG(자기참조 제외), STDLNR 채번된 행만. Oracle 빈문자열=NULL 안전 판정.
             //   [ORA-22818 안전] EFF_STDLNR 은 인라인 뷰 V 의 '컬럼'이므로 바깥 GROUP BY/HAVING/
             //     ORDER BY 에서 서브쿼리 없이 사용된다.
-            //   ★[322 과다 수정 — 진단 D1~D4 로 확정된 유령 매핑 제거] ───────────────────
-            //     [진단결과(20260806)] D4 원본STDLNR만=54(과거 정상), D2 ORIG=54/SUCC_ONLY=284,
-            //       D3 승계전용 그룹의 배차헤더 실존여부: NOT_PH=263 / IN_PH=21.
-            //       즉 322 = 진짜54 + 승계284 인데, 승계 284 중 263 이 'TMS_PS_DISPATCH_H 에
-            //       존재하지 않는 유령 STDLNR'(STATUS 는 전부 PENDING 이라 STATUS 로는 못 거름).
-            //     [근본] SPLIT 매핑은 '누적 전체(3759건)'인데, 그 STDLNR 이 실제 배차(DISPATCH_H)에
-            //       없는데도 승계 그룹을 만들어 과다(유령 263)가 발생. 배차탭(getList)은 DISPATCH_H
-            //       기준이라 애초에 유령이 없다 → 양 탭 정합을 위해 '배차헤더 실존 매핑'만 승계한다.
-            //     [수정] 승계 STDLNR 이 TMS_PS_DISPATCH_H.DISPATCH_NO 로 '실존'하는 매핑만 남긴다
-            //       (EXISTS). 이로써 유령 263 제거 → 54(ORIG)+21(IN_PH 유효승계)=75 로 축소되고,
-            //       실제 배차에 연결된 신규 분할문서만 정상 승계된다.
-            //     ※ 데이터 UNCHANGED(방향 A+ 유지): 여전히 조회 시점 계산, UPDATE 없음.
-            final String SPLIT_MAP_CTE =
-                "SPLIT_MAP AS (" +
-                "  SELECT TRIM(sp.NEW_SVBELN) AS NSVBELN, MAX(TRIM(sp.STDLNR)) AS MAP_STDLNR " +
-                "  FROM KNRAWMS.TMS_PS_DISPATCH_SPLIT sp " +
-                "  WHERE TRIM(COALESCE(sp.NEW_SVBELN,'')) <> TRIM(COALESCE(sp.ORG_SVBELN,'')) " +
-                "    AND sp.STDLNR IS NOT NULL AND LENGTH(TRIM(sp.STDLNR)) > 0 " +
-                "    AND sp.NEW_SVBELN IS NOT NULL AND LENGTH(TRIM(sp.NEW_SVBELN)) > 0 " +
-                //   ★[유령 제거] 승계 STDLNR 이 실제 배차헤더(DISPATCH_H)에 존재하는 매핑만.
-                "    AND EXISTS (SELECT 1 FROM KNRAWMS.TMS_PS_DISPATCH_H ph2 " +
-                "                 WHERE TRIM(ph2.DISPATCH_NO) = TRIM(sp.STDLNR)) " +
-                "  GROUP BY TRIM(sp.NEW_SVBELN)" +
-                ")";
+            //   매핑 유효 조건은 SPLIT_MAP_SQL 참고(재사용된 가선적번호의 옛 매핑 제외).
+            final String SPLIT_MAP_CTE = "SPLIT_MAP AS (" + SPLIT_MAP_SQL + ")";
 
             // EFF_STDLNR: 서브쿼리 제거, SPLIT_MAP 조인 컬럼(SM.MAP_STDLNR)으로 승계.
             final String EFF_STDLNR =
@@ -1381,7 +1383,7 @@ public class SapRfcService {
                 //   PH.NOTE 가 공백이면 조인 대상 없음 → FIX_YN 공백(무영향).
                 "LEFT JOIN KNRAWMS.VHCMA VH ON TRIM(VH.VEHICLE_NO) = TRIM(PH.NOTE) " +
                 "     AND TRIM(COALESCE(PH.NOTE,'')) <> '' " +
-                "WHERE " + whereSql;
+                "WHERE " + LIVE_ROW_SQL + " AND " + whereSql;
 
             String sql =
                 "WITH " + SPLIT_MAP_CTE + " " +
@@ -1394,27 +1396,6 @@ public class SapRfcService {
                 //   TMS_SHPDI 는 STDLNR 당 여러 행 → MAX 집계 (GROUP BY EFF_STDLNR 유지)
                 "  NULLIF(TRIM(COALESCE(MAX(V.SI_STKNUM), '')), '') AS SAP_STKNUM, " +
                 "  COUNT(DISTINCT V.SI_SVBELN) AS SVBELN_CNT, " +
-                // [문서수 고유합계] 선적 간 중복 제거한 '고유 납품문서 수'를 프런트 합계에서
-                //   산출할 수 있도록, 이 선적(STDLNR)에 속한 DISTINCT SVBELN 목록을 쉼표로 제공.
-                //   프런트는 선택/전체 행들의 SVBELN 을 Set 으로 합쳐 중복 없는 고유 개수를 센다.
-                //   ★[ORA-01489 수정] LISTAGG 는 결과가 VARCHAR2 상한(4000 byte)을 넘으면
-                //     'ORA-01489: 문자열 연결의 결과가 너무 깁니다' 오류가 난다(선적당 SVBELN 이
-                //     많으면 10자리×N 이 상한 초과). ON OVERFLOW TRUNCATE 로 자르면 목록이 잘려
-                //     프런트 고유 집계가 부정확해지므로, 길이 제한이 없는 CLOB 연결(XMLAGG)로
-                //     전체 목록을 안전하게 반환한다. DISTINCT 는 서브쿼리에서 미리 제거한다.
-                //   ★[방향 A+] 목록 기준도 '유효 STDLNR(EFF_STDLNR)' 로 통일한다. 신규 분할문서는
-                //     DI.STDLNR 공백이라 'DI.STDLNR=SI.STDLNR' 로는 안 잡히므로, 매핑(NEW_SVBELN)으로
-                //     이 그룹(EFF_STDLNR)에 속하는 SVBELN 도 포함해 고유 문서수가 정확해지도록 한다.
-                //     이 상관 서브쿼리는 SELECT 절이므로 EFF_STDLNR 서브쿼리 사용이 합법이다.
-                //     ★[성능] 중첩 SPLIT 서브쿼리를 제거하고 SPLIT_MAP CTE 를 재사용(LEFT JOIN).
-                //       DI 의 유효 STDLNR = COALESCE(NULLIF(TRIM(DI.STDLNR),''), SM2.MAP_STDLNR).
-                "  (SELECT RTRIM(XMLAGG(XMLELEMENT(E, D.SVBELN || ',') " +
-                "                        ORDER BY D.SVBELN).EXTRACT('//text()').GETCLOBVAL(), ',') " +
-                "     FROM (SELECT DISTINCT DI.SVBELN FROM KNRAWMS.TMS_SHPDI DI " +
-                "            LEFT JOIN SPLIT_MAP SM2 ON SM2.NSVBELN = TRIM(DI.SVBELN) " +
-                "            WHERE COALESCE(NULLIF(TRIM(COALESCE(DI.STDLNR,'')),''), SM2.MAP_STDLNR)"
-              + "                  = V.EFF_STDLNR"
-              + "              AND DI.SVBELN <> ' ') D) AS SVBELN_LIST, " +
                 "  COUNT(DISTINCT V.SI_SHPOKY) AS SHPOKY_CNT, " +
                 "  COUNT(*) AS ITEM_CNT, " +
                 // 납품수량: 선적(STDLNR) 내 전체 아이템 출고수량 합계
@@ -1468,7 +1449,23 @@ public class SapRfcService {
             log.info("[SAP-list] ==== SQL ====\n{}\nargs={}", sql, args);
 
             List<Map<String, Object>> rows = wmsJdbc.queryForList(sql, args.toArray());
-            log.info("[SAP-list] 조회 결과: {}건", rows.size());
+
+            // 합계 버튼의 고유 납품문서 수 집계용 목록. 목록 행과 같은 조건에서 뽑아 건수가 어긋나지 않게 한다.
+            Map<String, java.util.TreeSet<String>> docsByStdlnr = new HashMap<>();
+            for (Map<String, Object> r : wmsJdbc.queryForList(
+                    "WITH " + SPLIT_MAP_CTE + " SELECT DISTINCT V.EFF_STDLNR, TRIM(V.SI_SVBELN) AS SVBELN " +
+                    "FROM (" + innerSql + ") V WHERE V.EFF_STDLNR IS NOT NULL", args.toArray())) {
+                String sv = str(r.get("SVBELN"));
+                if (!sv.isEmpty()) docsByStdlnr
+                    .computeIfAbsent(str(r.get("EFF_STDLNR")), k -> new java.util.TreeSet<>()).add(sv);
+            }
+            long itemSum = 0;
+            for (Map<String, Object> r : rows) {
+                r.put("SVBELN_LIST", String.join(",",
+                    docsByStdlnr.getOrDefault(str(r.get("STDLNR")), new java.util.TreeSet<>())));
+                itemSum += toLongOr0(r.get("ITEM_CNT"));
+            }
+            log.info("[SAP-list] 조회 결과: 차량 {}건, 납품문서 행 {}건", rows.size(), itemSum);
 
             // ── 차량유형 코드/명칭 정규화 (Flask 로직 이식) ──
             for (Map<String, Object> d : rows) {
@@ -1559,6 +1556,8 @@ public class SapRfcService {
         String stknum = str(body.get("stknum"));
         if (!stknum.isEmpty()) {
             try {
+                List<Object> rowArgs = new ArrayList<>();
+                String rowsWhere = dispatchRowsWhere(stknum, rowArgs);
                 String sql =
                     "SELECT SI.SHPOKY, SI.SHPOIT, SI.SKUKEY, SI.DESC01, " +
                     "  SI.QTSHPO, SI.UOMKEY, " +
@@ -1611,12 +1610,12 @@ public class SapRfcService {
                     "FROM KNRAWMS.TMS_SHPDI SI " +
                     "JOIN KNRAWMS.TMS_SHPDH SH ON SI.SHPOKY = SH.SHPOKY " +
                     "LEFT JOIN KNRAWMS.SKUMA M  ON M.SKUKEY  = SI.SKUKEY " +
-                    "LEFT JOIN KNRAWMS.BZPTN CT ON CT.PTNRKY = SH.DPTNKY " +
+                    "LEFT JOIN KNRAWMS.BZPTN CT ON CT.PTNRKY = SH.DPTNKY AND CT.PTNRTY = 'CT' " +
                     // ※ STATIT='NEW' 제거: 배차저장은 STDLNR 만 갱신하므로 STATIT='NEW' 를
                     //   강제하면 적재뷰 품목이 "품목 없음" 으로 누락된다. STDLNR 기준으로 통일.
-                    "WHERE SI.STDLNR = ? " +
+                    "WHERE " + rowsWhere +
                     "ORDER BY SI.SVBELN, SI.SHPOKY, CAST(SI.SHPOIT AS INTEGER)";
-                List<Map<String, Object>> items = wmsJdbc.queryForList(sql, stknum);
+                List<Map<String, Object>> items = wmsJdbc.queryForList(sql, rowArgs.toArray());
 
                 // 차량 제원(veh): cartype 기준 TMS_DS_VEHICLE(MariaDB) 1건
                 Map<String, Object> veh = null;
@@ -1707,6 +1706,8 @@ public class SapRfcService {
         String stknum = str(body.get("stknum"));   // UI에서 STKNUM 키로 전달 (= STDLNR 값)
         if (stknum.isEmpty()) return err("stknum 필수");
         try {
+            List<Object> rowArgs = new ArrayList<>();
+            String rowsWhere = dispatchRowsWhere(stknum, rowArgs);
             String sql =
                 "SELECT " +
                 "  SI.STDLNR AS STKNUM, " +
@@ -1720,12 +1721,13 @@ public class SapRfcService {
                 "FROM KNRAWMS.TMS_SHPDI SI " +
                 "JOIN KNRAWMS.TMS_SHPDH SH ON SI.SHPOKY = SH.SHPOKY " +
                 "LEFT JOIN KNRAWMS.SKUMA M  ON M.SKUKEY  = SI.SKUKEY " +
-                "LEFT JOIN KNRAWMS.BZPTN CT ON CT.PTNRKY = SH.DPTNKY " +
+                "LEFT JOIN KNRAWMS.BZPTN CT ON CT.PTNRKY = SH.DPTNKY AND CT.PTNRTY = 'CT' " +
                 // ※ STATIT='NEW' 제거: 배차저장은 STDLNR 만 갱신하므로 STATIT='NEW' 를
                 //   강제하면 납품문서 상세가 누락된다. STDLNR 기준으로 통일.
-                "WHERE SI.STDLNR = ? " +
+                "WHERE " + rowsWhere +
                 "ORDER BY SI.SVBELN, SI.SHPOKY, CAST(SI.SHPOIT AS INTEGER)";
-            List<Map<String, Object>> rows = wmsJdbc.queryForList(sql, stknum);
+            List<Map<String, Object>> rows = wmsJdbc.queryForList(sql, rowArgs.toArray());
+            for (Map<String, Object> r : rows) r.put("STKNUM", stknum);   // 승계행은 STDLNR 이 공백
             return Map.of("ok", true, "rows", rows, "total", rows.size());
         } catch (Exception e) { return errMap(e); }
     }
@@ -2410,9 +2412,10 @@ public class SapRfcService {
             if (repSvbelnO.isEmpty()) repSvbelnO = svbelnO;
             try {
                 int n = wmsJdbc.update(
-                    "UPDATE KNRAWMS.TMS_SHPDI SET SVBELN=?, LMODAT=?, LMOUSR='WEB' " +
+                    // 신규 문서의 품목번호도 맞춰야 WMS 가 같은 문서를 다시 INSERT 하지 않는다.
+                    "UPDATE KNRAWMS.TMS_SHPDI SET SVBELN=?, SPOSNR=?, LMODAT=?, LMOUSR='WEB' " +
                     "WHERE STDLNR=? AND SVBELN=? AND SHPOIT=?",
-                    svbelnO, today, stdlnr, orgSvbeln, shpoit);
+                    svbelnO, SPLIT_NEW_POSNR, today, stdlnr, orgSvbeln, shpoit);
                 updated += n;
                 stdoutLog("[shipment-create][자동납품분할][TMS갱신] stdlnr=" + stdlnr
                         + " SHPOIT(TMS)=" + shpoit + " SPOSNR(SAP)=" + posnr
@@ -2490,10 +2493,9 @@ public class SapRfcService {
                 //     별도 설계(예: WMS 역방향 I/F 후처리/배치, 또는 flush 이후 지연 재처리)로
                 //     분리해야 안전하다. 여기서는 '배차 소실을 멈추는 것'이 최우선이다.
                 //
-                //   유지: (b) TMS_PS_DISPATCH_D 의 분할 상세행 납품문서번호(SHPOKY/SVBELN)를
-                //         SAP 채번 신규번호(SVBELN_O)로 갱신하는 것만 수행한다. 이는 배차 상세의
-                //         '납품문서' 표기를 신규번호로 맞출 뿐, TMS_SHPDI.STDLNR(배차상태)이나
-                //         STATIT(노출여부)은 전혀 건드리지 않으므로 배차 소실 위험이 없다.
+                //   유지: (b) TMS_PS_DISPATCH_D 의 분할 상세행 SVBELN 을 신규번호(SVBELN_O)로 갱신.
+                //   추가: 같은 조각의 TMS_SHPDI 행 SVBELN 도 신규번호로 갱신(renumberSplitRow).
+                //         STDLNR(배차상태)/STATIT(노출여부)은 계속 건드리지 않는다.
                 // ═══════════════════════════════════════════════════════════════════
 
                 // ── 1) [진단] 처리 대상 현황 로그 ──────────────────────────────────
@@ -2592,7 +2594,7 @@ public class SapRfcService {
                     stdoutLog("[납품분할][TMS갱신][PS_DISPATCH_D] DISPATCH_NO=" + (dispatchNo.isBlank() ? "(없음)" : dispatchNo)
                             + ", ORG_SHPOIT=" + posnr + ", NEW_SHPOIT=" + (str(p.get("NEW_SHPOIT")).isBlank() ? "(없음)" : str(p.get("NEW_SHPOIT")))
                             + " SVBELN " + orgSvbeln + "→" + svbelnO + " (" + nPd + "건, 경로=" + _updPath + ")"
-                            + " ※TMS_SHPDI(STDLNR/STATIT) 미변경 — 배차상태/노출 유지");
+                            + " ※STDLNR/STATIT 미변경");
                 } else {
                     // nPd=0 : 매칭 실패 — 분할행이 신규 SVBELN_O 로 갱신되지 못함(소실 위험). 원인 추적용 경고.
                     stdoutLog("[납품분할][TMS갱신-경고] 갱신 0건 — 분할행 매칭 실패(소실 위험) "
@@ -2601,6 +2603,10 @@ public class SapRfcService {
                             + ", NEW_SHPOIT=" + (str(p.get("NEW_SHPOIT")).isBlank() ? "(없음)" : str(p.get("NEW_SHPOIT")))
                             + ", SVBELN_O=" + svbelnO + ", 경로=" + _updPath
                             + " — 해당 조각이 이미 갱신됐거나(재호출) 저장 전이면 정상, 그 외엔 분할행 키 불일치 점검 필요.");
+                }
+
+                if (!dispatchNo.isBlank() && !newShpoit.isBlank() && !newShpoky.isBlank()) {
+                    renumberSplitRow(newShpoky, newShpoit, dispatchNo, orgSvbeln, svbelnO);
                 }
 
                 // ── 3) [PR-1 매핑 저장] 분할 요청↔SAP 응답 매핑을 TMS_PS_DISPATCH_SPLIT 에 영속 기록 ──
@@ -2658,6 +2664,37 @@ public class SapRfcService {
             }
         }
         return total;
+    }
+
+    /** SAP 납품분할로 생긴 신규 문서의 품목번호. 요청 1행당 1품목 문서를 새로 만들므로 원본 품목번호와 무관하다. */
+    private static final String SPLIT_NEW_POSNR = "000010";
+
+    /**
+     * 배차저장이 만든 분할조각(TMS_SHPDI)의 납품문서번호를 SAP 신규번호로 바꾼다. 가선적번호는 그대로 둔다.
+     *
+     * <p>TMS_IFC3012 호출 전에 끝나야 한다. WMS(P_AIRWMS_IFTMS113_PROC)는 (SVBELN,SPOSNR) 로 행을 찾으므로
+     * <ul>
+     *   <li>신규번호 행이 이미 있으면 같은 문서를 다시 INSERT 하지 않고,</li>
+     *   <li>조각들이 원본번호를 공유하지 않으면 끝단의 중복제거가 원본 잔량 행을 DELETE 하지 않는다.</li>
+     * </ul>
+     * WMS 가 먼저 신규문서를 넣었다면 갱신하지 않고 분할 매핑 승계로 처리한다.</p>
+     */
+    private void renumberSplitRow(String shpoky, String shpoit, String stdlnr, String orgSvbeln, String newSvbeln) {
+        try {
+            int n = wmsJdbc.update(
+                "UPDATE KNRAWMS.TMS_SHPDI SET SVBELN=?, SPOSNR=?, SSORNU=?, SSORIT=?, LMODAT=?, LMOTIM=?, LMOUSR='WEB' " +
+                "WHERE SHPOKY=? AND SHPOIT=? AND STDLNR=? AND SVBELN=? " +
+                "  AND NOT EXISTS (SELECT 1 FROM KNRAWMS.TMS_SHPDI n WHERE n.SVBELN=?)",
+                newSvbeln, SPLIT_NEW_POSNR, newSvbeln, SPLIT_NEW_POSNR,
+                LocalDate.now().format(YMDFORMAT), java.time.LocalTime.now().format(HMSFORMAT),
+                shpoky, shpoit, stdlnr, orgSvbeln, newSvbeln);
+            stdoutLog("[납품분할][TMS_SHPDI갱신" + (n == 1 ? "" : "-경고") + "] STDLNR=" + stdlnr
+                + ", " + shpoky + "/" + shpoit + " SVBELN " + orgSvbeln + "→" + newSvbeln + " (" + n + "건)"
+                + (n == 1 ? "" : " — WMS 가 신규문서를 먼저 반영했거나 조각이 없음. 분할 매핑으로 승계합니다."));
+        } catch (Exception ex) {
+            stdoutLog("[납품분할][TMS_SHPDI갱신-오류] STDLNR=" + stdlnr + ", " + shpoky + "/" + shpoit
+                + " SVBELN " + orgSvbeln + "→" + newSvbeln + " → " + ex.getMessage());
+        }
     }
 
     /**

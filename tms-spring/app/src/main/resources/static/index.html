@@ -16282,7 +16282,7 @@ function sapLeftExcelDownload() {
     r.DPTNKY||'', r.DPTNKYNM||'', r.CARTYPE||r.CARCLASS_CD||'',
     r.CARNO||'', r.DRIVER||'', r.DRIVERCEL||'',
     (r.QTSHPO_SUM!=null?r.QTSHPO_SUM:''), r.UOMKEY||'',
-    (r.TOTAL_KG!=null?r.TOTAL_KG:''), (r.SVBELN_CNT!=null?r.SVBELN_CNT:'')
+    (r.TOTAL_KG!=null?r.TOTAL_KG:''), (r.ITEM_CNT!=null?r.ITEM_CNT:'')
   ]);
   const ts = new Date().toISOString().slice(0,10).replace(/-/g,'');
   _downloadCsv(`배차확정_선적번호목록_${ts}.csv`, header, body);
@@ -16303,10 +16303,10 @@ function sapLeftSumChecked() {
   //   각 선적 행의 SVBELN_LIST(쉼표구분 DISTINCT 목록)를 Set 에 합쳐 중복 없이 센다.
   //   SVBELN_LIST 가 없으면(구버전 응답 등) SVBELN_CNT 단순합으로 폴백.
   const svbelnSet = new Set();
-  let docsFallback = 0; let hasList = false;
+  let docsFallback = 0; let hasList = false; let items = 0;
   target.forEach(r => {
     qty += num(r.QTSHPO_SUM); kg += num(r.TOTAL_KG);
-    docsFallback += num(r.SVBELN_CNT);
+    docsFallback += num(r.SVBELN_CNT); items += num(r.ITEM_CNT);
     const list = (r.SVBELN_LIST ?? '').toString();
     if (list) {
       hasList = true;
@@ -16317,10 +16317,10 @@ function sapLeftSumChecked() {
   const fmt = n => (Math.round(n*1000)/1000).toLocaleString(undefined,{maximumFractionDigits:3});
   const scope = (checked && checked.size) ? `선택 ${target.length}건` : `전체 ${target.length}건`;
   const html = `${scope} · 납품수량 <b style="color:var(--primary)">${fmt(qty)}</b> · `
-    + `총중량 <b style="color:#d97706">${fmt(kg)}</b> kg · 문서수 <b style="color:var(--primary)">${fmt(docs)}</b>`;
+    + `총중량 <b style="color:#d97706">${fmt(kg)}</b> kg · 문서수 <b style="color:var(--primary)">${fmt(items)}</b> (SAP 납품문서 ${fmt(docs)})`;
   const el = document.getElementById('sap-left-sum-result');
   if (el) el.innerHTML = html;
-  showToast(`Σ ${scope} — 납품수량 ${fmt(qty)} · 총중량 ${fmt(kg)}kg · 문서수 ${fmt(docs)}`);
+  showToast(`Σ ${scope} — 납품수량 ${fmt(qty)} · 총중량 ${fmt(kg)}kg · 문서수 ${fmt(items)}`);
 }
 
 async function _sapRenderLeft() {
@@ -16415,7 +16415,7 @@ async function _sapRenderLeft() {
       qtshpo:   `<td class="num" style="white-space:nowrap">${qtyTxt}</td>`,
       uomkey:   `<td class="center" style="white-space:nowrap">${uomTxt}</td>`,
       totalkg:  `<td class="num" style="white-space:nowrap">${kg}</td>`,
-      svbeln:   `<td class="center"><span class="psd-car-badge" style="background:#37474f;color:#b0bec5">${r.SVBELN_CNT}건</span></td>`,
+      svbeln:   `<td class="center"><span class="psd-car-badge" style="background:#37474f;color:#b0bec5" title="SAP 납품문서 ${r.SVBELN_CNT}건">${r.ITEM_CNT}건</span></td>`,
       loadview: `<td class="center"><button class="psd-img-btn" title="적재 3D 시각화"
           onclick="event.stopPropagation();_sapShowLoadImage('${r.STDLNR}','${cartype}','${carclassCd}')">🖼 3D보기</button></td>`,
     };
@@ -16429,7 +16429,6 @@ async function _sapRenderLeft() {
   // ── 합계 행(tfoot) 생성 ──
   const sumKg      = rows.reduce((s, r) => s + (Number(r.TOTAL_KG) || 0), 0);
   const sumItems   = rows.reduce((s, r) => s + (Number(r.ITEM_CNT) || 0), 0);
-  const sumSvbeln  = rows.reduce((s, r) => s + (Number(r.SVBELN_CNT) || 0), 0);
   const sumQty     = rows.reduce((s, r) => s + (Number(r.QTSHPO_SUM) || 0), 0);
   // ★ [틈 방지] 합계행 각 td 에 배경색을 인라인으로 직접 지정한다.
   //   sticky 셀은 배경이 불투명해야 스크롤 시 뒤 본문이 비치지 않는다(틈처럼 보임 방지).
@@ -16448,7 +16447,7 @@ async function _sapRenderLeft() {
     qtshpo:   `<td class="num" style="font-weight:700;${_sumBg}">${sumQty.toLocaleString(undefined,{maximumFractionDigits:3})}</td>`,
     uomkey:   `<td class="center" style="${_sumBg}">-</td>`,
     totalkg:  `<td class="num" style="${_sumBg}">${sumKg.toLocaleString(undefined,{maximumFractionDigits:1})} kg</td>`,
-    svbeln:   `<td class="center" style="font-weight:700;${_sumBg}">${sumSvbeln}건</td>`,
+    svbeln:   `<td class="center" style="font-weight:700;${_sumBg}">${sumItems}건</td>`,
     loadview: `<td style="${_sumBg}">-</td>`,
   };
   // ★ [합계 상단 고정] 합계행을 thead 2번째 행(sap-sum-row)으로 이동 → 헤더 바로 아래

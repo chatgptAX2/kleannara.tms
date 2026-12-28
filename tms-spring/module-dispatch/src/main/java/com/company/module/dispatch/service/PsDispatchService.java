@@ -244,7 +244,13 @@ public class PsDispatchService {
         //   신규행이 '미배차'로 노출되는 좌/우 집계 불일치(8건)가 발생했다(DUAL 실측:
         //   TRIM('260806958T') <> '' → N, IS NOT NULL → Y, LENGTH>0 → Y 로 확정).
         //   → 'IS NOT NULL AND LENGTH(TRIM(...))>0' 로 교정해 '값 있음'을 정확히 판정한다.
-        "                    AND sp.STDLNR IS NOT NULL AND LENGTH(TRIM(sp.STDLNR)) > 0))" +
+        "                    AND sp.STDLNR IS NOT NULL AND LENGTH(TRIM(sp.STDLNR)) > 0" +
+        // 배차삭제 후 번호가 재사용되면 옛 매핑이 남으므로, 현재 배차상세에 담긴 문서만 승계한다.
+        "                    AND EXISTS (SELECT 1 FROM KNRAWMS.TMS_PS_DISPATCH_D md" +
+        "                          JOIN KNRAWMS.TMS_PS_DISPATCH_H mh ON mh.DISPATCH_NO = md.DISPATCH_NO" +
+        "                         WHERE md.DISPATCH_NO = TRIM(sp.STDLNR)" +
+        "                           AND TRIM(md.SVBELN) = TRIM(sp.NEW_SVBELN)" +
+        "                           AND COALESCE(mh.STATUS,' ') NOT IN ('CANCELLED','TEMP'))))" +
         "         AS STDLNR," +
         "       TRIM(COALESCE(i.STKNUM,'')) AS STKNUM," +
         // ── [3D 일치] 적재뷰(3D) 계산 필드를 sapItems(배차확정 탭) 와 '동일 산식'으로 제공 ──
@@ -341,7 +347,13 @@ public class PsDispatchService {
         // ★[Oracle 빈문자열=NULL 버그 수정] 위 STDLNR 승계식(L231)과 동일한 교정.
         //   pd(차량정보) 조인의 승계 STDLNR 계산도 '<> '''' 가 항상 UNKNOWN(거짓)이 되어
         //   신규 분할행에 차량번호/고정/차단 정보가 안 채워졌다. 동일하게 'IS NOT NULL + LENGTH>0' 로 교정.
-        "            AND sp2.STDLNR IS NOT NULL AND LENGTH(TRIM(sp2.STDLNR)) > 0))" +
+        "            AND sp2.STDLNR IS NOT NULL AND LENGTH(TRIM(sp2.STDLNR)) > 0" +
+        // 배차삭제 후 번호가 재사용되면 옛 매핑이 남으므로, 현재 배차상세에 담긴 문서만 승계한다.
+        "                    AND EXISTS (SELECT 1 FROM KNRAWMS.TMS_PS_DISPATCH_D md" +
+        "                          JOIN KNRAWMS.TMS_PS_DISPATCH_H mh ON mh.DISPATCH_NO = md.DISPATCH_NO" +
+        "                         WHERE md.DISPATCH_NO = TRIM(sp2.STDLNR)" +
+        "                           AND TRIM(md.SVBELN) = TRIM(sp2.NEW_SVBELN)" +
+        "                           AND COALESCE(mh.STATUS,' ') NOT IN ('CANCELLED','TEMP'))))" +
         // [PR-B22] VHCMA 조인도 pd.NOTE(배차단위)로만 매칭 → bleed 원천 차단. NOTE 공백이면 조인 대상 없음(FIX_YN 공백).
         " LEFT JOIN KNRAWMS.VHCMA vh ON TRIM(vh.VEHICLE_NO) = TRIM(pd.NOTE)" +
         "       AND TRIM(COALESCE(pd.NOTE,'')) <> ''" +
@@ -1501,7 +1513,7 @@ public class PsDispatchService {
                         //        ② it.getSvbeln() = 저장 payload 로 넘어온 SVBELN
                         //        ③ (폴백 금지) 출하문서번호(orgSk)는 SAP 에 보내면 100% 오류이므로
                         //           SVBELN 을 끝내 못 구하면 '대상에서 제외'하고 경고 로그만 남긴다.
-                        //   · SPOSNR   : 원본 품목순번(=ORG_SHPOIT)
+                        //   · SPOSNR   : 원본행의 SAP 품목번호(TMS_SHPDI.SPOSNR, 없으면 ORG_SHPOIT)
                         //   · SKUKEY   : 자재코드
                         //   · split_qty: 떼어낼 수량(KG) = 이 청크 QTSHPO (PR#569 로 KG 단위 정정)
                         // ★[SAP 분할 N-1 보장] 전량이관 조각(newKey[3]=="WHOLE")은 '원본 문서 자체'
@@ -1517,7 +1529,7 @@ public class PsDispatchService {
                             if (!isBlank(svbelnForSap)) {
                                 Map<String, Object> tgt = new LinkedHashMap<>();
                                 tgt.put("SVBELN",      svbelnForSap.strip());
-                                tgt.put("SPOSNR",      orgSi.strip());
+                                tgt.put("SPOSNR",      firstNonBlank(newKey[4], orgSi).strip());
                                 tgt.put("SKUKEY",      str(it.getSkukey()));
                                 tgt.put("split_qty",   toQty(it.getQtshpo()));
                                 tgt.put("dispatch_no", dispatchNo);
@@ -1550,7 +1562,7 @@ public class PsDispatchService {
                     //   SVBELN(SAP 납품문서번호)을 채운다. SHPOKY당 SVBELN 1:1(운영 확인) 이므로 안전.
                     //   ※ 조회 실패/미존재 시 공백 유지(기존 동작) — INSERT 는 그대로 진행.
                     if (isBlank(svbelnForInsert) && !isBlank(shpoky)) {
-                        svbelnForInsert = lookupSvbelnByShpoky(shpoky);
+                        svbelnForInsert = lookupSvbeln(shpoky, shpoit);
                     }
 
                     // TMS_PS_DISPATCH_D INSERT → MariaDB tmsEm
@@ -2502,14 +2514,13 @@ public class PsDispatchService {
      *    ※ 진단 SELECT 예외가 트랜잭션을 오염(rollback-only)시키는 전례가 있어, 조회 실패는
      *      삼켜서(catch) 공백 반환하고 저장 흐름에 영향을 주지 않도록 한다.
      */
-    private String lookupSvbelnByShpoky(String shpoky) {
-        if (isBlank(shpoky)) return "";
+    private String lookupSvbeln(String shpoky, String shpoit) {
+        if (isBlank(shpoky) || isBlank(shpoit)) return "";
         try {
+            // 납품분할 후에는 한 출하문서에 여러 납품문서번호가 있으므로 품목순번까지 맞춰 찾는다.
             List<?> rows = tmsEm.createNativeQuery(
-                    "SELECT TRIM(COALESCE(SVBELN,'')) FROM KNRAWMS.TMS_SHPDI " +
-                    " WHERE SHPOKY=? AND TRIM(COALESCE(SVBELN,'')) <> '' " +
-                    " FETCH FIRST 1 ROWS ONLY")
-                .setParameter(1, shpoky.strip())
+                    "SELECT TRIM(SVBELN) FROM KNRAWMS.TMS_SHPDI WHERE SHPOKY=? AND SHPOIT=?")
+                .setParameter(1, shpoky.strip()).setParameter(2, shpoit.strip())
                 .getResultList();
             if (!rows.isEmpty()) {
                 String svb = str(rows.get(0));
@@ -2539,12 +2550,12 @@ public class PsDispatchService {
         //    ※ SVBELN(SAP 납품문서번호)도 함께 조회 → 호출측 SAP 분할대상 SVBELN 보강용.
         //    ※ QTYORG(주문수량)도 조회 → 신규 분할행/원본 차감에 QTSHPO 와 동일하게 분할 반영.
         List<?> orgRows = tmsEm.createNativeQuery(
-                "SELECT SHPOKY, SHPOIT, QTSHPO, TRIM(COALESCE(SVBELN,'')), COALESCE(QTYORG,0) FROM KNRAWMS.TMS_SHPDI WHERE SHPOKY=? AND SHPOIT=?")
+                "SELECT SHPOKY, SHPOIT, QTSHPO, TRIM(COALESCE(SVBELN,'')), COALESCE(QTYORG,0), TRIM(SPOSNR) FROM KNRAWMS.TMS_SHPDI WHERE SHPOKY=? AND SHPOIT=?")
             .setParameter(1, shpokyT).setParameter(2, shpoitT)
             .getResultList();
         if (orgRows.isEmpty()) {
             orgRows = tmsEm.createNativeQuery(
-                    "SELECT SHPOKY, SHPOIT, QTSHPO, TRIM(COALESCE(SVBELN,'')), COALESCE(QTYORG,0) FROM KNRAWMS.TMS_SHPDI " +
+                    "SELECT SHPOKY, SHPOIT, QTSHPO, TRIM(COALESCE(SVBELN,'')), COALESCE(QTYORG,0), TRIM(SPOSNR) FROM KNRAWMS.TMS_SHPDI " +
                     " WHERE SHPOKY=? AND REGEXP_LIKE(SHPOIT,'^[0-9]+$') AND REGEXP_LIKE(?,'^[0-9]+$') " +
                     "   AND TO_NUMBER(SHPOIT)=TO_NUMBER(?)")
                 .setParameter(1, shpokyT).setParameter(2, shpoitT).setParameter(3, shpoitT)
@@ -2559,6 +2570,7 @@ public class PsDispatchService {
         String realShpoky = str(row[0]);
         String realShpoit = str(row[1]);
         String realSvbeln = row.length > 3 ? str(row[3]) : "";   // 원본 SVBELN(DB 직조회)
+        String sapPosnr   = isBlank(str(row[5])) ? realShpoit : str(row[5]);   // SAP 품목번호(SHPOIT 와 다를 수 있음)
         // 소수 수량(예: 13.2R)을 버리지 않는다. 버리면 그만큼 원본행에 미배차 잔량으로 남는다.
         BigDecimal orgQty    = toQty(row[2]);
         BigDecimal splitQtyD = toQty(splitQty);
@@ -2679,7 +2691,7 @@ public class PsDispatchService {
             //   한다. 포함하면 원본을 0으로 만드는 분할이 되어 마지막 건이 SAP 'E: 수량변경 실패'.
             //   (로그 검증: SVBELN 0824050682(27) 에 9+9+9 전량 분할 요청 → 3번째 E 실패.)
             //   호출측(saveDispatch)은 newKey[3]=="WHOLE" 이면 sapSplitTargetsOut 에 담지 않는다.
-            return new String[]{realShpoky, newShpoit, realSvbeln, "WHOLE"};
+            return new String[]{realShpoky, newShpoit, realSvbeln, "WHOLE", sapPosnr};
         }
 
         // 3) 신규 분할 행 INSERT (원본 행 복제 + SHPOIT 신규 / 분할수량 / STDLNR 공백 / 마커)
@@ -2744,7 +2756,8 @@ public class PsDispatchService {
         //   (실제 분할 INSERT/차감 로직은 위에서 그대로 수행 → 기능 무영향)
         if (ins == 0) return null;
         // index[2]=SVBELN(원본 TMS_SHPDI 의 SAP 납품문서번호) — 호출측 SAP 분할대상 SVBELN 보강용.
-        return new String[]{realShpoky, newShpoit, realSvbeln};
+        // index[4]=SAP 품목번호 — 이미 분할된 문서를 다시 나눌 때 SHPOIT 는 SAP 품목번호가 아니다.
+        return new String[]{realShpoky, newShpoit, realSvbeln, "", sapPosnr};
     }
 
     private double toDouble(Object o) {
