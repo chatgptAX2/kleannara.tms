@@ -1155,9 +1155,31 @@ public class SapRfcService {
             //   STDLNR 채번 그룹만 남기는 조건은 HAVING 으로 처리(아래).
             String whereSql = where.isEmpty() ? "1=1" : String.join(" AND ", where);
 
+            // ── [방향 A+ — 승계 STDLNR(EFF_STDLNR), 데이터 UNCHANGED] ───────────────────
+            //   [배경] SAP 납품분할 후 WMS 가 신규 분할문서(NEW_SVBELN)를 TMS_SHPDI 에 비동기
+            //     INSERT 하는데 그 신규행은 STDLNR(가선적번호) 공백 → 'GROUP BY SI.STDLNR +
+            //     HAVING 채번됨' 에서 탈락해 배차확정(SAP선적)탭에서 그 차량이 누락된다
+            //     (재현: 배차 59 → SAP 57). 신규행의 STDLNR 을 '물리 UPDATE' 하는 접근(PR#759)은
+            //     WMS 비동기 처리가 상태를 계속 바꿔 경합/누적/재조회변동으로 실패했다(revert).
+            //   [방향 A+] 데이터를 바꾸지 않고, 조회 시점에 '유효 STDLNR(EFF_STDLNR)'을 계산한다.
+            //     · i.STDLNR 이 값이 있으면 그대로.
+            //     · 공백이면 TMS_PS_DISPATCH_SPLIT 매핑에서 'NEW_SVBELN=이 행 SVBELN' 인
+            //       PENDING/DONE 쌍의 STDLNR 을 승계(= 그 분할문서가 속한 가선적번호).
+            //   [안전/정확성] searchDocs(L226~) 의 '검증된 승계식' 과 동일 패턴을 재사용한다.
+            //     · NEW≠ORG(자기참조 제외) 매핑만. SVBELN 단독 매칭(1 SVBELN=1 분할문서로 유니크,
+            //       매핑도 NEW_SVBELN 당 1건 → SPOSNR 매칭 불필요: searchDocs PR#755 와 동일 교훈).
+            //     · 매핑 STDLNR 은 Oracle 빈문자열=NULL 함정 피해 'IS NOT NULL+LENGTH>0' 로 판정.
+            //   ※ UPDATE 가 없으므로 동시 사용자/조회시점 차이에도 항상 일관되고 부작용이 없다.
+            final String EFF_STDLNR =
+                "COALESCE(NULLIF(TRIM(COALESCE(SI.STDLNR,'')),''),"
+              + " (SELECT MAX(TRIM(sp.STDLNR)) FROM KNRAWMS.TMS_PS_DISPATCH_SPLIT sp"
+              + "   WHERE TRIM(sp.NEW_SVBELN)=TRIM(SI.SVBELN)"
+              + "     AND TRIM(COALESCE(sp.NEW_SVBELN,'')) <> TRIM(COALESCE(sp.ORG_SVBELN,''))"
+              + "     AND sp.STDLNR IS NOT NULL AND LENGTH(TRIM(sp.STDLNR)) > 0))";
+
             String sql =
                 "SELECT " +
-                "  SI.STDLNR AS STDLNR, " +
+                "  " + EFF_STDLNR + " AS STDLNR, " +
                 // SAP 선적번호: RFC 선적생성 후 TMS_SHPDI.STKNUM 에 저장된 E_TKNUM.
                 // ※ 운영 DB 의 TMS_PS_DISPATCH_H 에는 STKNUM 컬럼이 없어 PH.STKNUM 참조 시
                 //   ORA-00904(bad SQL grammar) 가 발생한다. 확실히 존재하는 TMS_SHPDI.STKNUM 을
@@ -1173,10 +1195,19 @@ public class SapRfcService {
                 //     많으면 10자리×N 이 상한 초과). ON OVERFLOW TRUNCATE 로 자르면 목록이 잘려
                 //     프런트 고유 집계가 부정확해지므로, 길이 제한이 없는 CLOB 연결(XMLAGG)로
                 //     전체 목록을 안전하게 반환한다. DISTINCT 는 서브쿼리에서 미리 제거한다.
+                //   ★[방향 A+] 목록 기준도 '유효 STDLNR(EFF_STDLNR)' 로 통일한다. 신규 분할문서는
+                //     DI.STDLNR 공백이라 'DI.STDLNR=SI.STDLNR' 로는 안 잡히므로, 매핑(NEW_SVBELN)으로
+                //     이 그룹(EFF_STDLNR)에 속하는 SVBELN 도 포함해 고유 문서수가 정확해지도록 한다.
                 "  (SELECT RTRIM(XMLAGG(XMLELEMENT(E, D.SVBELN || ',') " +
                 "                        ORDER BY D.SVBELN).EXTRACT('//text()').GETCLOBVAL(), ',') " +
                 "     FROM (SELECT DISTINCT DI.SVBELN FROM KNRAWMS.TMS_SHPDI DI " +
-                "            WHERE DI.STDLNR = SI.STDLNR AND DI.SVBELN <> ' ') D) AS SVBELN_LIST, " +
+                "            WHERE COALESCE(NULLIF(TRIM(COALESCE(DI.STDLNR,'')),''),"
+              + "                    (SELECT MAX(TRIM(sp2.STDLNR)) FROM KNRAWMS.TMS_PS_DISPATCH_SPLIT sp2"
+              + "                      WHERE TRIM(sp2.NEW_SVBELN)=TRIM(DI.SVBELN)"
+              + "                        AND TRIM(COALESCE(sp2.NEW_SVBELN,'')) <> TRIM(COALESCE(sp2.ORG_SVBELN,''))"
+              + "                        AND sp2.STDLNR IS NOT NULL AND LENGTH(TRIM(sp2.STDLNR)) > 0))"
+              + "                  = " + EFF_STDLNR +
+                "              AND DI.SVBELN <> ' ') D) AS SVBELN_LIST, " +
                 "  COUNT(DISTINCT SI.SHPOKY) AS SHPOKY_CNT, " +
                 "  COUNT(*) AS ITEM_CNT, " +
                 // 납품수량: 선적(STDLNR) 내 전체 아이템 출고수량 합계
@@ -1219,20 +1250,22 @@ public class SapRfcService {
                 "JOIN KNRAWMS.TMS_SHPDH SH ON SI.SHPOKY = SH.SHPOKY " +
                 "LEFT JOIN KNRAWMS.SKUMA M  ON M.SKUKEY  = SI.SKUKEY " +
                 "LEFT JOIN KNRAWMS.BZPTN CT ON CT.PTNRKY = SH.DPTNKY AND CT.PTNRTY = 'CT' " +
-                "LEFT JOIN KNRAWMS.TMS_PS_DISPATCH_H PH ON PH.DISPATCH_NO = SI.STDLNR " +
+                //   ★[방향 A+] PH(배차 헤더) 조인도 '유효 STDLNR' 로. 신규행은 SI.STDLNR 공백이라
+                //     원래 PH 와 안 붙어 차량번호/고정/적재중량이 비었는데, 승계 STDLNR 로 붙여 채운다.
+                "LEFT JOIN KNRAWMS.TMS_PS_DISPATCH_H PH ON PH.DISPATCH_NO = " + EFF_STDLNR + " " +
                 // ★[PR-B 고정차량] 배차단위 차량번호(PH.NOTE)로만 VHCMA 조인 → 고정차량여부(FIX_YN).
                 //   [PR-B22] SH.CARNO 폴백 제거 — SHPOKY 단위 폴백이 bleed(중복 표시)를 유발해 롤백.
                 //   PH.NOTE 가 공백이면 조인 대상 없음 → FIX_YN 공백(무영향).
                 "LEFT JOIN KNRAWMS.VHCMA VH ON TRIM(VH.VEHICLE_NO) = TRIM(PH.NOTE) " +
                 "     AND TRIM(COALESCE(PH.NOTE,'')) <> '' " +
                 "WHERE " + whereSql + " " +
-                "GROUP BY SI.STDLNR " +
-                // STDLNR 이 실제 채번된(공백/NULL 아님) 그룹만.
-                //   [버그수정] TRIM(COALESCE(SI.STDLNR,'')) <> '' 은 오라클에서 '' = NULL 이므로
-                //   '<> NULL' → 항상 UNKNOWN → 모든 그룹 탈락(0건)이 되는 함정이 있었다.
-                //   → 검증된 표현 'SI.STDLNR IS NOT NULL AND SI.STDLNR <> '' ''(공백1칸) 사용.
-                "HAVING SI.STDLNR IS NOT NULL AND SI.STDLNR <> ' ' " +
-                "ORDER BY MIN(SH.RQSHPD) DESC, SI.STDLNR";
+                //   ★[방향 A+] '유효 STDLNR(EFF_STDLNR)' 로 묶는다. 신규 분할문서(SI.STDLNR 공백)는
+                //     매핑으로 승계된 가선적번호 그룹에 합류 → 배차확정(SAP선적)탭에서 더 이상 누락되지 않음.
+                "GROUP BY " + EFF_STDLNR + " " +
+                // 유효 STDLNR 이 실제 채번된(공백/NULL 아님) 그룹만.
+                //   [Oracle 빈문자열=NULL 안전] 'IS NOT NULL AND LENGTH(TRIM())>0' 로 '값 있음' 판정.
+                "HAVING " + EFF_STDLNR + " IS NOT NULL AND LENGTH(TRIM(" + EFF_STDLNR + ")) > 0 " +
+                "ORDER BY MIN(SH.RQSHPD) DESC, " + EFF_STDLNR;
 
             log.info("[SAP-list] 조회 파라미터 rqFrom={} rqTo={} stknum={} dptnky={}",
                      rqFrom, rqTo, stknum, dptnky);
