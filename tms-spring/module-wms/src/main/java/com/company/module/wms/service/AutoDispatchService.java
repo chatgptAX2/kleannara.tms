@@ -1569,32 +1569,20 @@ public class AutoDispatchService {
                 if (bIsBulk && bPltPer > 0 && bQtyR > bPltPer + 1e-6) {
                     double bItKg  = boardKg(it, skumaMap);
                     double bItCbm = getItemCbm(it, skumaMap);
-                    int fullPlt   = (int) Math.floor(bQtyR / bPltPer);   // 온전 PLT 수
-                    double remR   = bQtyR - fullPlt * bPltPer;           // 자투리 연수(R)
+                    // 소수 연수(예: 13.2R = 4.4R×3)를 그대로 유지한다. 조각 합계는 항상 원본 수량과 같다.
+                    List<Double> pltQtys = splitQtyByUnit(bQtyR, bPltPer);
+                    int fullPlt = 0;
+                    double remR = 0;
                     int seq = 1;
-                    // 온전 PLT 청크들(각 pltPerUnit R = 1PLT)
-                    //  [버그수정] 1PLT 연수가 반올림 0 이면 청크를 만들지 않는다(QTSHPO=0 쓰레기 청크 방지).
-                    for (int p = 0; p < fullPlt; p++) {
-                        if (Math.round(bPltPer) <= 0) continue;
-                        bulkExpanded.add(_mkBulkPltChunk(it, bPltPer, bQtyR, bItKg, bItCbm, seq++, false));
-                    }
-                    // 자투리 PLT 청크(나머지 R, 1PLT 미만) — 표시 대상
-                    //  [버그수정] 자투리 R 이 반올림 시 0 이면 청크를 만들지 않는다. 과거엔 remR>1e-6 만
-                    //    검사해 remR=0.4R 같은 값이 QTSHPO=round(0.4)=0 인 '수량 0 청크'로 생성되어,
-                    //    같은 원본(SHPOKY+SHPOIT)에서 2개 이상 청크가 같은 차량에 들어가면
-                    //    배차저장 시 UK_PS_DISPATCH_D(DISPATCH_NO,SHPOKY,SHPOIT) 중복(ORA-00001)을 유발했다.
-                    if (remR > 1e-6 && Math.round(remR) > 0) {
-                        bulkExpanded.add(_mkBulkPltChunk(it, remR, bQtyR, bItKg, bItCbm, seq++, true));
-                    } else if (remR > 1e-6) {
-                        // 자투리가 0 으로 반올림(예: 0.4R) → 수량 0 청크 금지(별도 청크 생성 안 함).
-                        boardSplitNotes.add(String.format(
-                            "[벌크PLT분할] %s %s 자투리 %.2fR 은 반올림 0 → 별도 청크 생략(수량0 청크/중복키 방지)",
-                            str(it.get("SHPOKY")), bsk, remR));
+                    for (double q : pltQtys) {
+                        boolean remnant = q < round3(bPltPer);
+                        if (remnant) remR = q; else fullPlt++;
+                        bulkExpanded.add(_mkBulkPltChunk(it, q, bQtyR, bItKg, bItCbm, seq++, remnant));
                     }
                     boardSplitNotes.add(String.format(
-                        "[벌크PLT분할] %s %s %.0fR → 온전PLT %d개(각 %.0fR)%s (PLT당개수 %.0fR, 속분할 금지)",
-                        str(it.get("SHPOKY")), bsk, bQtyR, fullPlt, bPltPer,
-                        remR > 1e-6 ? String.format(" + 자투리PLT 1개(%.0fR)", remR) : "", bPltPer));
+                        "[벌크PLT분할] %s %s %sR → 온전PLT %d개(각 %sR)%s (PLT당개수 %sR, 속분할 금지)",
+                        str(it.get("SHPOKY")), bsk, qtyText(bQtyR), fullPlt, qtyText(bPltPer),
+                        remR > 0 ? " + 자투리PLT 1개(" + qtyText(remR) + "R)" : "", qtyText(bPltPer)));
                 } else {
                     bulkExpanded.add(it);
                 }
@@ -1606,7 +1594,7 @@ public class AutoDispatchService {
         for (Map<String, Object> it : boardItems) {
             double itKg  = boardKg(it, skumaMap);
             double itCbm = getItemCbm(it, skumaMap);
-            int    itQty = (int) dbl(it.get("QTSHPO"));
+            double itQty = round3(dbl(it.get("QTSHPO")));   // 소수 연수 유지
 
             // 이 아이템 1건이 단독으로 임계치를 넘는가? (중량 OR CBM, CBM 검증 토글 반영)
             boolean overKg  = capKgThreshold  > 0 && itKg  > capKgThreshold;
@@ -1616,16 +1604,16 @@ public class AutoDispatchService {
                 // 임계치를 넘지 않는 최대 번들 수 산출(중량·CBM 각각의 상한 중 더 작은 쪽).
                 double perQtyKg  = itQty > 0 ? itKg  / itQty : itKg;
                 double perQtyCbm = itQty > 0 ? itCbm / itQty : itCbm;
-                int qtyByKg  = perQtyKg  > 0 ? (int) Math.floor(capKgThreshold  / perQtyKg)  : itQty;
+                int qtyByKg  = perQtyKg  > 0 ? (int) Math.floor(capKgThreshold  / perQtyKg)  : (int) Math.ceil(itQty);
                 int qtyByCbm = (cp.boardCbmCheck && perQtyCbm > 0 && capCbmThreshold > 0)
-                               ? (int) Math.floor(capCbmThreshold / perQtyCbm) : itQty;
+                               ? (int) Math.floor(capCbmThreshold / perQtyCbm) : (int) Math.ceil(itQty);
                 int chunkQty = Math.max(1, Math.min(qtyByKg, qtyByCbm));
 
                 if (chunkQty < itQty) {
-                    int remain = itQty, idx = 1;
-                    while (remain > 0) {
-                        int cq = Math.min(chunkQty, remain);
-                        double frac  = itQty > 0 ? (double) cq / itQty : 1.0;
+                    List<Double> chunkQtys = splitQtyByUnit(itQty, chunkQty);
+                    int idx = 1;
+                    for (double cq : chunkQtys) {
+                        double frac  = itQty > 0 ? cq / itQty : 1.0;
                         Map<String, Object> chunk = new HashMap<>(it);
                         chunk.put("QTSHPO",    cq);
                         chunk.put("KG_WEIGHT", round4(itKg  * frac));
@@ -1644,24 +1632,10 @@ public class AutoDispatchService {
                         chunk.put("ORG_SHPOKY", str(it.get("SHPOKY")));
                         chunk.put("ORG_SHPOIT", str(it.get("SHPOIT")));
                         boardItemsSplit.add(chunk);
-                        remain -= cq; idx++;
+                        idx++;
                     }
                     boardSplitNotes.add("[납품분할-판지] " + str(it.get("SHPOKY")) + "#" + str(it.get("SHPOIT"))
-                        + " (" + itQty + " → " + chunkQty + "단위×" + ((itQty + chunkQty - 1) / chunkQty) + "차)");
-                    // ★[진단로그 — 판지 사전분할 수량배분] 원본 수량(itQty)이 chunk 합과 일치하는지 확인.
-                    //   chunk 는 remain 루프로 전량 분할하므로 합=itQty 여야 정상. (나머지 누락 여부 추적용)
-                    {
-                        int _chunkSum = 0, _chunkCnt = 0;
-                        for (Map<String, Object> _c : boardItemsSplit) {
-                            if (str(it.get("SHPOIT")).equals(str(_c.get("_SPLIT_FROM")))
-                                && str(it.get("SHPOKY")).equals(str(_c.get("ORG_SHPOKY")))) {
-                                _chunkSum += (int) dbl(_c.get("QTSHPO")); _chunkCnt++;
-                            }
-                        }
-                        log.info("[배차진단-판지분할] 원본({}/{}) 원수량={} → chunk {}개 합계={} (일치여부={})",
-                            str(it.get("SHPOKY")), str(it.get("SHPOIT")), itQty, _chunkCnt, _chunkSum,
-                            (_chunkSum == itQty ? "OK" : "★불일치 누락=" + (itQty - _chunkSum)));
-                    }
+                        + " (" + qtyText(itQty) + " → " + chunkQty + "단위×" + chunkQtys.size() + "차)");
                     continue;
                 }
             }
@@ -3614,7 +3588,7 @@ public class AutoDispatchService {
                                                 double totalKg, double totalCbm, int seq, boolean isRemnant) {
         double frac = totalR > 0 ? chunkR / totalR : 1.0;
         Map<String, Object> chunk = new HashMap<>(origIt);
-        chunk.put("QTSHPO",    (int) Math.round(chunkR));
+        chunk.put("QTSHPO",    round3(chunkR));
         chunk.put("KG_WEIGHT", round4(totalKg  * frac));
         chunk.put("BOARD_CBM", round4(totalCbm * frac));
         chunk.put("_SPLIT_FROM", origIt.get("SHPOIT"));
@@ -3627,7 +3601,7 @@ public class AutoDispatchService {
                                 ? str(origIt.get("SVBELN")) : str(origIt.get("SHPOKY")));
         chunk.put("SPOSNR",     str(origIt.get("SHPOIT")));
         chunk.put("SKUKEY",     str(origIt.get("SKUKEY")));
-        chunk.put("SPLIT_QTY",  (int) Math.round(chunkR));
+        chunk.put("SPLIT_QTY",  round3(chunkR));
         chunk.put("ORG_SHPOKY", str(origIt.get("SHPOKY")));
         chunk.put("ORG_SHPOIT", str(origIt.get("SHPOIT")));
         return chunk;
@@ -3856,6 +3830,27 @@ public class AutoDispatchService {
         try { return Integer.parseInt(v.toString()); } catch (Exception e) { return null; }
     }
     private static double round2(double v)  { return Math.round(v * 100.0)   / 100.0; }
+    /** 수량용 반올림 — SAP 납품수량(LFIMG)과 같은 소수 3자리. */
+    private static double round3(double v)  { return Math.round(v * 1000.0)  / 1000.0; }
+    private static String qtyText(double v) {
+        return java.math.BigDecimal.valueOf(round3(v)).stripTrailingZeros().toPlainString();
+    }
+
+    /** 수량을 unit 단위로 나눈다. 마지막 조각이 나머지를 가져 합계는 항상 원본 수량과 같다. */
+    static List<Double> splitQtyByUnit(double qty, double unit) {
+        long total = Math.round(qty * 1000.0), step = Math.round(unit * 1000.0);
+        List<Double> out = new ArrayList<>();
+        if (step <= 0) { out.add(total / 1000.0); return out; }
+        long remain = total;
+        while (remain > 0) {
+            // unit 이 무한소수(예: 4.3333)면 반올림 오차가 조각마다 쌓인다. 그 정도의 나머지는 마지막 조각에 합친다.
+            long take = remain - step <= out.size() + 1 ? remain : step;
+            out.add(take / 1000.0);
+            remain -= take;
+        }
+        return out;
+    }
+
     private static double round4(double v)  { return Math.round(v * 10000.0) / 10000.0; }
 
     // ══════════════════════════════════════════════════════════════════════════
@@ -4777,7 +4772,7 @@ public class AutoDispatchService {
             double reamsFb    = "R".equals(uom) ? Math.round(qtyR)
                                                 : Math.round(totalKg / Math.max(grswgt > 0 ? grswgt : 1.0, 1.0));
             // PLT(단) 개수 = CEIL(연수 / PLT당개수), 미조회 시 fallback
-            int    pltCnt     = pltPerUnit > 0 ? (int) Math.ceil(qtyR / pltPerUnit)
+            int    pltCnt     = pltPerUnit > 0 ? (int) Math.ceil(qtyR / pltPerUnit - 1e-6)
                                                : (int) Math.max(1, reamsFb);
             double danUnitR   = pltPerUnit > 0 ? pltPerUnit : Math.max(1, qtyR);  // 1단당 연수
 
@@ -4806,7 +4801,7 @@ public class AutoDispatchService {
             int danCount, sokCount;
             double hSokMm = hDanMm;
             if (isInner && pltPerUnit > 0 && sokPerR > 0) {
-                danCount      = (int) Math.floor(qtyR / pltPerUnit);         // 온전 파렛트
+                danCount      = (int) Math.floor(qtyR / pltPerUnit + 1e-6);         // 온전 파렛트
                 double remR   = qtyR - danCount * pltPerUnit;                // 잔여 연수
                 sokCount      = remR > 1e-6 ? Math.max(1, (int) Math.round(remR * sokPerR)) : 0;
                 double rPerSok = 1.0 / sokPerR;                              // 1속당 연수

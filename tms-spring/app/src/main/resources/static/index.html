@@ -12802,7 +12802,7 @@ function _lvComputePlacement(items, veh, ROLL_MAX_STACK, ROLL_MAX_HEIGHT_M, BOAR
     const reamsFb     = uom==='R' ? Math.round(qty) : Math.round(totalKg / Math.max(grswgt||1,1));
 
     // PLT 개수 = CEIL(연수 ÷ PLT당개수). PLT당개수 미조회 시 fallback.
-    const pltCnt      = pltPerUnit > 0 ? Math.ceil(qty / pltPerUnit) : Math.max(1, reamsFb);
+    const pltCnt      = pltPerUnit > 0 ? Math.ceil(qty / pltPerUnit - 1e-6) : Math.max(1, reamsFb);
     // 온전한 PLT(정수배) 여부 — 속포장 분할 판정 기준.
     const isWholePlt  = pltPerUnit > 0 && Math.abs(qty % pltPerUnit) < 1e-6;
 
@@ -12822,7 +12822,7 @@ function _lvComputePlacement(items, veh, ROLL_MAX_STACK, ROLL_MAX_HEIGHT_M, BOAR
     let danUnitR = pltPerUnit > 0 ? pltPerUnit : qty;  // 1단에 담기는 연수(R)
     if (isInner && pltPerUnit > 0 && sokPerR > 0) {
       // 속포장 + 메타 완비 → 단 + 속 혼합
-      danCount = Math.floor(qty / pltPerUnit);                 // 온전 파렛트 수
+      danCount = Math.floor(qty / pltPerUnit + 1e-6);          // 온전 파렛트 수 (소수 나눗셈 오차 보정)
       const remR = qty - danCount * pltPerUnit;                // 잔여 연수
       sokCount = remR > 1e-6 ? Math.max(1, Math.round(remR * sokPerR)) : 0;
     } else {

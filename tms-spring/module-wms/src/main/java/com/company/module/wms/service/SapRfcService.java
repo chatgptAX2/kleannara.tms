@@ -10,6 +10,8 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.io.IOException;
+import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
@@ -432,13 +434,13 @@ public class SapRfcService {
                     row.put("inherited_svbelns", docs.inherited);
                 }
 
-                // 배차에 실린 분할 신규문서가 아직 없으면 일부만 선적되므로 RFC 호출 전에 중단한다.
+                // 배차에 실린 문서가 하나라도 없으면 일부만 선적되므로 RFC 호출 전에 중단한다.
                 if (!docs.missing.isEmpty()) {
                     row.put("ok", false);
                     row.put("svbeln_cnt", vbelnList.size());
-                    row.put("message", "SAP 분할 납품문서 " + String.join(", ", docs.missing)
-                        + " 가 WMS 에서 아직 반영되지 않았거나 취소된 상태여서 선적생성을 중단했습니다. "
-                        + "WMS 반영을 확인한 뒤 다시 시도하세요.");
+                    row.put("message", "배차된 납품문서 " + String.join(", ", docs.missing)
+                        + " 가 WMS 에 아직 반영되지 않았거나 삭제·취소된 상태여서 선적생성을 중단했습니다. "
+                        + "WMS 상태를 확인한 뒤 다시 시도하세요.");
                     results.add(row);
                     continue;
                 }
@@ -758,7 +760,7 @@ public class SapRfcService {
         final List<String> inherited = new ArrayList<>();
         /** 신규문서로 대체되어 제외한 구원본 */
         final List<String> superseded = new ArrayList<>();
-        /** 배차상세에는 있으나 유효한 TMS_SHPDI 행이 없는 분할 신규문서 */
+        /** 배차상세에는 있으나 유효한 TMS_SHPDI 행이 없는 문서 */
         final List<String> missing = new ArrayList<>();
 
         List<String> all() {
@@ -799,27 +801,37 @@ public class SapRfcService {
             (toLongOr0(r.get("SUPERSEDED")) == 1L ? docs.superseded : docs.direct).add(sv);
         }
 
-        List<String> mapped = findInheritedSvbelns(stdlnr);
-        if (mapped.isEmpty()) return docs;
-
-        // 취소된 배차의 매핑은 남아 있어도 선적 대상이 아니다.
+        // 취소된 배차의 매핑/상세는 남아 있어도 선적 대상이 아니다.
         List<String> status = wmsJdbc.queryForList(
             "SELECT STATUS FROM KNRAWMS.TMS_PS_DISPATCH_H WHERE DISPATCH_NO=?", String.class, stdlnr);
         if (status.stream().anyMatch(st -> "CANCELLED".equals(str(st)))) return docs;
 
-        for (String sv : wmsJdbc.queryForList(
-                "SELECT DISTINCT TRIM(SVBELN) FROM KNRAWMS.TMS_SHPDI " +
-                "WHERE SVBELN IN (" + placeholders(mapped.size()) + ") " +
-                "AND TRIM(STDLNR) IS NULL AND STATIT NOT IN ('FCO','FCN')",
-                String.class, mapped.toArray())) {
-            docs.inherited.add(str(sv));
+        List<String> mapped = findInheritedSvbelns(stdlnr);
+        if (!mapped.isEmpty()) {
+            for (String sv : wmsJdbc.queryForList(
+                    "SELECT DISTINCT TRIM(SVBELN) FROM KNRAWMS.TMS_SHPDI " +
+                    "WHERE SVBELN IN (" + placeholders(mapped.size()) + ") " +
+                    "AND TRIM(STDLNR) IS NULL AND STATIT NOT IN ('FCO','FCN')",
+                    String.class, mapped.toArray())) {
+                docs.inherited.add(str(sv));
+            }
         }
 
+        // 배차상세에 담긴 문서가 선적 대상에 없으면 누락. 단, 같은 조각이 TMS_SHPDI 에 살아 있으면
+        // 선적 직전 자동분할로 번호만 바뀐 것이다(D 는 원본번호 유지). 매핑된 신규문서는 구원본 조각이
+        // 남아 있어도 신규행 자체가 있어야 하므로 이 예외를 적용하지 않는다.
         List<String> found = docs.all();
-        for (String sv : wmsJdbc.queryForList(
-                "SELECT DISTINCT TRIM(SVBELN) FROM KNRAWMS.TMS_PS_DISPATCH_D " +
-                "WHERE DISPATCH_NO=? AND TRIM(SVBELN) IS NOT NULL", String.class, stdlnr)) {
-            if (mapped.contains(str(sv)) && !found.contains(str(sv))) docs.missing.add(str(sv));
+        for (Map<String, Object> r : wmsJdbc.queryForList(
+                "SELECT DISTINCT TRIM(d.SVBELN) AS SVBELN, " +
+                "  CASE WHEN EXISTS (SELECT 1 FROM KNRAWMS.TMS_SHPDI si " +
+                "     WHERE si.STDLNR = d.DISPATCH_NO " +
+                "       AND TRIM(TO_CHAR(si.SHPOKY)) = TRIM(TO_CHAR(d.SHPOKY)) " +
+                "       AND TRIM(TO_CHAR(si.SHPOIT)) = TRIM(TO_CHAR(d.SHPOIT))) THEN 1 ELSE 0 END AS ALIVE " +
+                "FROM KNRAWMS.TMS_PS_DISPATCH_D d WHERE d.DISPATCH_NO=? AND TRIM(d.SVBELN) IS NOT NULL",
+                stdlnr)) {
+            String sv = str(r.get("SVBELN"));
+            if (found.contains(sv) || docs.missing.contains(sv)) continue;
+            if (mapped.contains(sv) || toLongOr0(r.get("ALIVE")) == 0L) docs.missing.add(sv);
         }
         return docs;
     }
@@ -1935,7 +1947,7 @@ public class SapRfcService {
             String sVbeln  = firstNonEmpty(str(s.get("SVBELN")), svbeln);
             String sPosnr  = str(s.get("SPOSNR"));
             String sSkukey = firstNonEmpty(str(s.get("SKUKEY")), str(s.get("skukey")));
-            long   splitQty = toLongOr0(s.get("split_qty") != null ? s.get("split_qty") : s.get("SPLIT_QTY"));
+            BigDecimal splitQty = toQty(s.get("split_qty") != null ? s.get("split_qty") : s.get("SPLIT_QTY"));
             // ★[SAP 분할 신규행 가선적 승계] 이 조각이 배차된 가선적번호(dispatch_no=STDLNR).
             //   프론트가 split 요청 splits[]에 dispatch_no 를 실어 보낸다(없으면 공백).
             //   updateTmsSplitDocNo 가 SAP 채번 신규 SVBELN_O 행의 STDLNR 부여/기존행 비노출에
@@ -2008,7 +2020,7 @@ public class SapRfcService {
             p.put("ORG_SHPOKY", orgVbeln);
             p.put("ORG_SHPOIT", posnr);
             p.put("SKUKEY",     str(p.get("SKUKEY")));
-            p.put("QTSHPO",     toLongOr0(p.get("SPLIT_QTY")));
+            p.put("QTSHPO",     toQty(p.get("SPLIT_QTY")));
             p.put("IS_SPLIT",   1);
         }
 
@@ -2144,8 +2156,8 @@ public class SapRfcService {
             // 원본 납품문서 식별: SHPOKY(원본 납품문서번호) + SHPOIT/SPOSNR(원본 품목순번)
             String orgShpoky = firstNonEmpty(str(s.get("SHPOKY")), firstNonEmpty(str(s.get("SVBELN")), svbeln));
             String orgShpoit = firstNonEmpty(str(s.get("SHPOIT")), str(s.get("SPOSNR")));
-            long   splitQty  = toLongOr0(s.get("split_qty") != null ? s.get("split_qty") : s.get("SPLIT_QTY"));
-            if (splitQty <= 0) continue;
+            BigDecimal splitQty = toQty(s.get("split_qty") != null ? s.get("split_qty") : s.get("SPLIT_QTY"));
+            if (splitQty.signum() <= 0) continue;
 
             // ── 1) 원본 TMS_SHPDI 행 SELECT (SHPOKY + SHPOIT 정확 매칭) ──
             //   [자료형] SHPOKY VARCHAR2(10), SHPOIT VARCHAR2(6) — 공백 패딩 없음.
@@ -2171,11 +2183,11 @@ public class SapRfcService {
                 continue;
             }
             Map<String, Object> org = orgRows.get(0);
-            long orgQty = toLongOr0(org.get("QTSHPO"));
+            BigDecimal orgQty = toQty(org.get("QTSHPO"));
             // 원본 실제 SHPOKY/SHPOIT (패딩 포함 원본값) — 이후 UPDATE/INSERT 의 정확 매칭에 사용
             String realShpoky = str(org.get("SHPOKY"));
             String realShpoit = str(org.get("SHPOIT"));
-            if (splitQty >= orgQty) {
+            if (splitQty.compareTo(orgQty) >= 0) {
                 stdoutLog("[납품분할][미연동] 분할수량(" + splitQty + ") >= 원수량(" + orgQty + ") → skip");
                 continue;
             }
@@ -2244,7 +2256,7 @@ public class SapRfcService {
 
             stdoutLog("[납품분할][미연동][결과] 원본(" + realShpoky + "/" + realShpoit + ", " + orgQty
                     + ") → 신규(" + realShpoky + "/" + newShpoit + ", " + splitQty
-                    + ") | INSERT=" + insCnt + "건, UPDATE=" + updCnt + "건, 원본잔량=" + (orgQty - splitQty));
+                    + ") | INSERT=" + insCnt + "건, UPDATE=" + updCnt + "건, 원본잔량=" + orgQty.subtract(splitQty));
 
             Map<String, Object> p = new LinkedHashMap<>();
             p.put("SVBELN",      realShpoky);      // 출하문서번호(원본 유지)
@@ -2356,7 +2368,7 @@ public class SapRfcService {
             p.put("SPOSNR",     sposnrSap);        // SAP 입력: 원본 품목순번
             p.put("SHPOIT_TMS", shpoitTms);        // TMS 갱신 매칭용 내부 고유키
             p.put("SKUKEY",     str(it.get("SKUKEY")));
-            p.put("SPLIT_QTY",  toLongOr0(it.get("QTSHPO")));
+            p.put("SPLIT_QTY",  toQty(it.get("QTSHPO")));
             rfcParams.add(p);
         }
         stdoutLog("[shipment-create][자동납품분할][REQ] stdlnr=" + stdlnr
@@ -2606,7 +2618,7 @@ public class SapRfcService {
                 if (!dispatchNo.isBlank()) {
                     try {
                         String skukey   = str(p.get("SKUKEY"));
-                        long   splitQty = toLongOr0(p.get("SPLIT_QTY"));
+                        BigDecimal splitQty = toQty(p.get("SPLIT_QTY"));
                         String splitKey = dispatchNo + "|" + svbelnO + "|" + posnr;   // PK(멱등)
                         // MERGE: 같은 (가선적|신규문서|순번) 재요청 시 중복 INSERT 방지(멱등)
                         // ★[버그수정] 바인드 파라미터 개수 일치 — SQL 의 '?' 는 총 11개
@@ -2689,7 +2701,7 @@ public class SapRfcService {
                 tData.setValue("SVBELN",    padVbeln10(str(p.get("SVBELN"))));
                 tData.setValue("SPOSNR",    str(p.get("SPOSNR")));
                 tData.setValue("SKUKEY",    str(p.get("SKUKEY")));
-                tData.setValue("SPLIT_QTY", String.valueOf(toLongOr0(p.get("SPLIT_QTY"))));
+                tData.setValue("SPLIT_QTY", toQty(p.get("SPLIT_QTY")).toPlainString());
             }
             logDeliverySplitRequest(rfcParams);
 
@@ -2786,7 +2798,7 @@ public class SapRfcService {
             sb.append("│   - SVBELN=").append(str(p.get("SVBELN")))
               .append(", SPOSNR=").append(str(p.get("SPOSNR")))
               .append(", SKUKEY=").append(str(p.get("SKUKEY")))
-              .append(", SPLIT_QTY=").append(toLongOr0(p.get("SPLIT_QTY"))).append(System.lineSeparator());
+              .append(", SPLIT_QTY=").append(toQty(p.get("SPLIT_QTY")).toPlainString()).append(System.lineSeparator());
         }
         sb.append("└────────────────────────────────────────────────────────────");
         stdoutLog(sb.toString());
@@ -2893,9 +2905,9 @@ public class SapRfcService {
             Map<String, Object> p = rfcParams.get(i);
             if (i > 0) items.append(",");
             items.append(String.format(
-                "{\"SVBELN\":\"%s\",\"SPOSNR\":\"%s\",\"SKUKEY\":\"%s\",\"SPLIT_QTY\":%d,\"SVBELN_O\":\"%s\"}",
+                "{\"SVBELN\":\"%s\",\"SPOSNR\":\"%s\",\"SKUKEY\":\"%s\",\"SPLIT_QTY\":%s,\"SVBELN_O\":\"%s\"}",
                 jsonEsc(str(p.get("SVBELN"))), jsonEsc(str(p.get("SPOSNR"))),
-                jsonEsc(str(p.get("SKUKEY"))), toLongOr0(p.get("SPLIT_QTY")),
+                jsonEsc(str(p.get("SKUKEY"))), toQty(p.get("SPLIT_QTY")).toPlainString(),
                 jsonEsc(str(p.get("SVBELN_O")))));
         }
         String payload = String.format(
@@ -2975,6 +2987,15 @@ public class SapRfcService {
     }
 
     /** null/비숫자 안전 long 변환 (0 기본값) */
+    /** 수량 변환 — 소수 유지(SAP 납품수량 LFIMG 와 같은 3자리). 변환 불가면 0. */
+    private static BigDecimal toQty(Object v) {
+        if (v == null) return BigDecimal.ZERO;
+        try {
+            BigDecimal q = new BigDecimal(v.toString().trim()).setScale(3, RoundingMode.HALF_UP).stripTrailingZeros();
+            return q.scale() < 0 ? q.setScale(0) : q;   // 1E+1 표기 방지
+        } catch (NumberFormatException e) { return BigDecimal.ZERO; }
+    }
+
     private long toLongOr0(Object v) {
         if (v == null) return 0L;
         if (v instanceof Number) return ((Number) v).longValue();

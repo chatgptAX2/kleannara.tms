@@ -12,6 +12,8 @@ import org.springframework.transaction.annotation.Transactional;
 
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.PersistenceContext;
+import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.time.LocalDate;
 import java.time.format.DateTimeFormatter;
 import java.util.*;
@@ -1517,8 +1519,7 @@ public class PsDispatchService {
                                 tgt.put("SVBELN",      svbelnForSap.strip());
                                 tgt.put("SPOSNR",      orgSi.strip());
                                 tgt.put("SKUKEY",      str(it.getSkukey()));
-                                tgt.put("split_qty",   it.getQtshpo() == null
-                                                       ? 0L : (long) Math.floor(it.getQtshpo()));
+                                tgt.put("split_qty",   toQty(it.getQtshpo()));
                                 tgt.put("dispatch_no", dispatchNo);
                                 // ★[분할 1:1 매칭 — ORA-00001(UK_PS_DISPATCH_D) 근본수정] 조각 고유키 전달.
                                 //   같은 원본(SVBELN/SPOSNR)이 N개로 분할되면 조각들은 SPOSNR(=ORG_SHPOIT)이
@@ -2520,6 +2521,15 @@ public class PsDispatchService {
         return "";
     }
 
+    /** 수량 최소단위 — SAP 납품수량(LFIMG)과 같은 소수 3자리. */
+    private static final BigDecimal QTY_UNIT = new BigDecimal("0.001");
+
+    private static BigDecimal toQty(Object v) {
+        if (v == null) return BigDecimal.ZERO;
+        BigDecimal q = new BigDecimal(v.toString().trim()).setScale(3, RoundingMode.HALF_UP).stripTrailingZeros();
+        return q.scale() < 0 ? q.setScale(0) : q;   // 1E+1 표기 방지
+    }
+
     private String[] splitTmsShpdiRow(String orgShpoky, String orgShpoit, double splitQty, String linkMark) {
         if (isBlank(orgShpoky) || isBlank(orgShpoit) || splitQty <= 0) return null;
         String shpokyT = orgShpoky.strip();
@@ -2549,8 +2559,10 @@ public class PsDispatchService {
         String realShpoky = str(row[0]);
         String realShpoit = str(row[1]);
         String realSvbeln = row.length > 3 ? str(row[3]) : "";   // 원본 SVBELN(DB 직조회)
-        long   orgQty     = row[2] == null ? 0L : (long) Math.floor(Double.parseDouble(row[2].toString()));
-        long   splitQtyL  = (long) Math.floor(splitQty);
+        // 소수 수량(예: 13.2R)을 버리지 않는다. 버리면 그만큼 원본행에 미배차 잔량으로 남는다.
+        BigDecimal orgQty    = toQty(row[2]);
+        BigDecimal splitQtyD = toQty(splitQty);
+        if (splitQtyD.signum() <= 0) return null;
         // ★★[근본수정 v2] 원본 전량을 이 차량이 가져가는 경우(splitQty>=원본잔량)
         //   과거엔 null 을 반환해 '원본행(원본 SHPOIT)을 그대로' STDLNR 대상으로 썼다.
         //   그러나 같은 원본 SHPOKY 를 여러 차량이 나눠 실으면, 각 차량의 '마지막(전량) 조각'이
@@ -2558,7 +2570,8 @@ public class PsDispatchService {
         //   ⇒ 전량 조각도 '원본행을 새 고유 SHPOIT 로 이관(rename)'하여 차량별 고유행으로 만든다.
         //     원본 SHPOIT 자체가 사라지므로 '미배차 원본잔량행' 문제도 동시에 해소된다.
         //     (수량 차감/신규 INSERT 가 아니라 '기존 원본행의 SHPOIT 만 신규번호로 UPDATE'.)
-        boolean takeWholeRow = (splitQtyL >= orgQty);
+        //   잔량이 최소단위(0.001) 이하면 반올림 오차이므로 전량으로 본다.
+        boolean takeWholeRow = orgQty.subtract(splitQtyD).compareTo(QTY_UNIT) <= 0;
 
         // 2) 신규 SHPOIT 채번: ★항상 같은 SHPOKY 내 MAX(SHPOIT) + 10 으로 채번한다.
         //   [버그수정] 과거엔 MAX 조회가 예외로 실패하면 maxItem=원본 SHPOIT(realShpoit)로
@@ -2681,7 +2694,7 @@ public class PsDispatchService {
         // ★[원본 데이터 유지] 신규 분할행이 원본의 쪼개기 데이터를 유지하도록 원본 컬럼을
         //   그대로 복제한다. 과거엔 일부 컬럼만 복제(나머지는 NOT NULL DEFAULT 0/공백으로 유입)
         //   하여 QTYORG(주문수량)/단위·중량·SAP참조 컬럼이 유실됐다.
-        //   · 수량 컬럼 QTSHPO, QTYORG : 분할수량(splitQtyL)으로 신규행 등록(원본은 아래서 차감)
+        //   · 수량 컬럼 QTSHPO, QTYORG : 분할수량(splitQtyD)으로 신규행 등록(원본은 아래서 차감)
         //     — HL(SKUG05='20') 품목은 납품수량 원천이 QTYORG 이므로 QTSHPO 와 동일하게 분할.
         //   · 나머지 원본 속성/단위/중량/SAP참조 컬럼(QTPUOM, DUOMKY, QTDUOM, ASKU04, SKUG01,
         //     GRSWGT, NETWGT, WGTUNT, LOTA06, LOTA17, AWMSNO, SEBELN, SEBELP, SSORNU, SSORIT,
@@ -2705,8 +2718,8 @@ public class PsDispatchService {
             .setParameter(1, newShpoit)
             .setParameter(2, realShpoit)            // SPOSNR 폴백값: 원본 품목순번
             .setParameter(3, linkMark)              // DESC02: OFFLINE/ONLINE
-            .setParameter(4, splitQtyL)             // QTSHPO = 분할수량
-            .setParameter(5, splitQtyL)             // QTYORG = 분할수량(원본 주문수량에서 분할 반영)
+            .setParameter(4, splitQtyD)             // QTSHPO = 분할수량
+            .setParameter(5, splitQtyD)             // QTYORG = 분할수량(원본 주문수량에서 분할 반영)
             .setParameter(6, realShpoky)
             .setParameter(7, realShpoit)
             .executeUpdate();
@@ -2717,14 +2730,14 @@ public class PsDispatchService {
                 "UPDATE KNRAWMS.TMS_SHPDI SET QTSHPO = QTSHPO - ?, " +
                 " QTYORG = GREATEST(COALESCE(QTYORG,0) - ?, 0), " +
                 " LMODAT=TO_CHAR(SYSDATE,'YYYYMMDD'), LMOUSR='WEB' WHERE SHPOKY=? AND SHPOIT=?")
-            .setParameter(1, splitQtyL)
-            .setParameter(2, splitQtyL)
+            .setParameter(1, splitQtyD)
+            .setParameter(2, splitQtyD)
             .setParameter(3, realShpoky)
             .setParameter(4, realShpoit)
             .executeUpdate();
 
         log.info("[PsDispatch] 분할 선처리 — 원본({}/{}, {}) → 신규({}/{}, {}) INSERT={}건, 원본잔량={}, SVBELN={}",
-                 realShpoky, realShpoit, orgQty, realShpoky, newShpoit, splitQtyL, ins, (orgQty - splitQtyL), realSvbeln);
+                 realShpoky, realShpoit, orgQty, realShpoky, newShpoit, splitQtyD, ins, orgQty.subtract(splitQtyD), realSvbeln);
         // [진단 로그 - Task5] (제거됨) 신규 분할행 저장확인 진단 SELECT. 식별 마커
         //   (CREUSR='WEB', STATIT='NEW', SPOSNR=원본순번 보존)는 이미 운영 로그로 확정됐고,
         //   진단 로그 전반이 반복적으로 트랜잭션을 오염시킨 전례가 있어 일관되게 제거한다.
