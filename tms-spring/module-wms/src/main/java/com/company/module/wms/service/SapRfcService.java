@@ -1170,21 +1170,37 @@ public class SapRfcService {
             //       매핑도 NEW_SVBELN 당 1건 → SPOSNR 매칭 불필요: searchDocs PR#755 와 동일 교훈).
             //     · 매핑 STDLNR 은 Oracle 빈문자열=NULL 함정 피해 'IS NOT NULL+LENGTH>0' 로 판정.
             //   ※ UPDATE 가 없으므로 동시 사용자/조회시점 차이에도 항상 일관되고 부작용이 없다.
-            final String EFF_STDLNR =
-                "COALESCE(NULLIF(TRIM(COALESCE(SI.STDLNR,'')),''),"
-              + " (SELECT MAX(TRIM(sp.STDLNR)) FROM KNRAWMS.TMS_PS_DISPATCH_SPLIT sp"
-              + "   WHERE TRIM(sp.NEW_SVBELN)=TRIM(SI.SVBELN)"
-              + "     AND TRIM(COALESCE(sp.NEW_SVBELN,'')) <> TRIM(COALESCE(sp.ORG_SVBELN,''))"
-              + "     AND sp.STDLNR IS NOT NULL AND LENGTH(TRIM(sp.STDLNR)) > 0))";
+            // ── [성능 재설계 — SPLIT_MAP 선집계 CTE] ─────────────────────────────────
+            //   [배경] 방향 A+ 의 'EFF_STDLNR 서브쿼리를 행 단위로 평가'하는 구조(PR#761/#762)는
+            //     운영 데이터량에서 ORA-01013(쿼리타임아웃 60s 초과, 강제취소)이 발생했다.
+            //     원인: TMS_SHPDI 상세행마다 TMS_PS_DISPATCH_SPLIT 를 스캔하는 스칼라 서브쿼리가
+            //     반복(상세행 × 서브쿼리)되고, PH 조인 ON 절·SVBELN_LIST 에서도 동일 서브쿼리가
+            //     중복 평가되어 비용이 폭증했다.
+            //   [재설계] NEW_SVBELN → STDLNR 매핑을 'SPLIT_MAP' CTE 로 단 1회 집계(GROUP BY)하고,
+            //     상세행에는 서브쿼리 대신 'LEFT JOIN SPLIT_MAP' 으로 붙인다(해시조인 1회).
+            //     · EFF_STDLNR = COALESCE(NULLIF(TRIM(SI.STDLNR),''), SM.MAP_STDLNR) → 서브쿼리 없음.
+            //     · 결과/의미는 기존과 동일(방향 A+ 데이터 UNCHANGED): SI.STDLNR 있으면 그대로,
+            //       공백이면 매핑 승계. 매핑은 NEW_SVBELN 당 MAX(STDLNR) 1건(기존 서브쿼리와 동일 규칙).
+            //     · NEW≠ORG(자기참조 제외), STDLNR 채번된 행만. Oracle 빈문자열=NULL 안전 판정.
+            //   [ORA-22818 안전] EFF_STDLNR 은 인라인 뷰 V 의 '컬럼'이므로 바깥 GROUP BY/HAVING/
+            //     ORDER BY 에서 서브쿼리 없이 사용된다.
+            final String SPLIT_MAP_CTE =
+                "SPLIT_MAP AS (" +
+                "  SELECT TRIM(sp.NEW_SVBELN) AS NSVBELN, MAX(TRIM(sp.STDLNR)) AS MAP_STDLNR " +
+                "  FROM KNRAWMS.TMS_PS_DISPATCH_SPLIT sp " +
+                "  WHERE TRIM(COALESCE(sp.NEW_SVBELN,'')) <> TRIM(COALESCE(sp.ORG_SVBELN,'')) " +
+                "    AND sp.STDLNR IS NOT NULL AND LENGTH(TRIM(sp.STDLNR)) > 0 " +
+                "    AND sp.NEW_SVBELN IS NOT NULL AND LENGTH(TRIM(sp.NEW_SVBELN)) > 0 " +
+                "  GROUP BY TRIM(sp.NEW_SVBELN)" +
+                ")";
 
-            // ── [ORA-22818 수정] EFF_STDLNR 은 스칼라 서브쿼리를 포함하는데, Oracle 은
-            //   GROUP BY / HAVING / ORDER BY 절에 '스칼라 서브쿼리를 직접' 쓰는 것을 금지한다
-            //   (ORA-22818: 하위 질의식이 여기에 허용되지 않습니다). 따라서 EFF_STDLNR 을
-            //   '내부 인라인 뷰(파생 테이블) V' 에서 행 단위 컬럼(EFF_STDLNR)으로 먼저 계산하고,
-            //   바깥 쿼리는 그 '컬럼명' 으로만 GROUP BY/HAVING/ORDER BY 한다(서브쿼리 미포함 → 합법).
-            //   · 데이터는 바꾸지 않는다(방향 A+ 원칙 유지): 인라인 뷰는 '조회 시점 계산'일 뿐이다.
-            //   · 집계에 필요한 원본 컬럼(SI/SH/M/PH/VH/CT)은 모두 V 에 노출해야 바깥에서 집계 가능.
-            //   · whereSql(SI/SH/CT 별칭 참조)과 PH/VH/CT/M 조인은 그대로 인라인 뷰 안으로 이동한다.
+            // EFF_STDLNR: 서브쿼리 제거, SPLIT_MAP 조인 컬럼(SM.MAP_STDLNR)으로 승계.
+            final String EFF_STDLNR =
+                "COALESCE(NULLIF(TRIM(COALESCE(SI.STDLNR,'')),''), SM.MAP_STDLNR)";
+
+            // ── 인라인 뷰 V: 상세행 + EFF_STDLNR(컬럼). SPLIT_MAP/PH/VH/CT/M 조인을 모두 포함.
+            //   · whereSql(SI/SH/CT 별칭 참조)은 그대로 V 안으로 이동.
+            //   · 집계에 필요한 원본 컬럼(SI/SH/M/PH/VH/CT)을 모두 노출.
             String innerSql =
                 "SELECT " +
                 "  " + EFF_STDLNR + " AS EFF_STDLNR, " +
@@ -1200,11 +1216,14 @@ public class SapRfcService {
                 "  CT.NAME01 AS CT_NAME01 " +
                 "FROM KNRAWMS.TMS_SHPDI SI " +
                 "JOIN KNRAWMS.TMS_SHPDH SH ON SI.SHPOKY = SH.SHPOKY " +
+                //   ★[성능] SPLIT 매핑을 서브쿼리 대신 LEFT JOIN(해시조인 1회)으로 붙인다.
+                //     SI.SVBELN 이 신규 분할문서(NEW_SVBELN)면 SM.MAP_STDLNR 에 승계 STDLNR 이 들어온다.
+                "LEFT JOIN SPLIT_MAP SM ON SM.NSVBELN = TRIM(SI.SVBELN) " +
                 "LEFT JOIN KNRAWMS.SKUMA M  ON M.SKUKEY  = SI.SKUKEY " +
                 "LEFT JOIN KNRAWMS.BZPTN CT ON CT.PTNRKY = SH.DPTNKY AND CT.PTNRTY = 'CT' " +
-                //   ★[방향 A+] PH(배차 헤더) 조인도 '유효 STDLNR' 로. 신규행은 SI.STDLNR 공백이라
-                //     원래 PH 와 안 붙어 차량번호/고정/적재중량이 비었는데, 승계 STDLNR 로 붙여 채운다.
-                //     (여기 JOIN 의 ON 절은 WHERE/GROUP BY 가 아니므로 서브쿼리 사용 합법 → ORA-22818 무관)
+                //   ★[방향 A+] PH(배차 헤더) 조인도 '유효 STDLNR(EFF_STDLNR)' 로. 신규행은 SI.STDLNR
+                //     공백이라 원래 PH 와 안 붙어 차량번호/고정/적재중량이 비었는데, 승계 STDLNR 로
+                //     붙여 채운다. EFF_STDLNR 은 이제 서브쿼리가 아닌 조인 컬럼식이라 가볍다.
                 "LEFT JOIN KNRAWMS.TMS_PS_DISPATCH_H PH ON PH.DISPATCH_NO = " + EFF_STDLNR + " " +
                 // ★[PR-B 고정차량] 배차단위 차량번호(PH.NOTE)로만 VHCMA 조인 → 고정차량여부(FIX_YN).
                 //   [PR-B22] SH.CARNO 폴백 제거 — SHPOKY 단위 폴백이 bleed(중복 표시)를 유발해 롤백.
@@ -1214,6 +1233,7 @@ public class SapRfcService {
                 "WHERE " + whereSql;
 
             String sql =
+                "WITH " + SPLIT_MAP_CTE + " " +
                 "SELECT " +
                 "  V.EFF_STDLNR AS STDLNR, " +
                 // SAP 선적번호: RFC 선적생성 후 TMS_SHPDI.STKNUM 에 저장된 E_TKNUM.
@@ -1235,14 +1255,13 @@ public class SapRfcService {
                 //     DI.STDLNR 공백이라 'DI.STDLNR=SI.STDLNR' 로는 안 잡히므로, 매핑(NEW_SVBELN)으로
                 //     이 그룹(EFF_STDLNR)에 속하는 SVBELN 도 포함해 고유 문서수가 정확해지도록 한다.
                 //     이 상관 서브쿼리는 SELECT 절이므로 EFF_STDLNR 서브쿼리 사용이 합법이다.
+                //     ★[성능] 중첩 SPLIT 서브쿼리를 제거하고 SPLIT_MAP CTE 를 재사용(LEFT JOIN).
+                //       DI 의 유효 STDLNR = COALESCE(NULLIF(TRIM(DI.STDLNR),''), SM2.MAP_STDLNR).
                 "  (SELECT RTRIM(XMLAGG(XMLELEMENT(E, D.SVBELN || ',') " +
                 "                        ORDER BY D.SVBELN).EXTRACT('//text()').GETCLOBVAL(), ',') " +
                 "     FROM (SELECT DISTINCT DI.SVBELN FROM KNRAWMS.TMS_SHPDI DI " +
-                "            WHERE COALESCE(NULLIF(TRIM(COALESCE(DI.STDLNR,'')),''),"
-              + "                    (SELECT MAX(TRIM(sp2.STDLNR)) FROM KNRAWMS.TMS_PS_DISPATCH_SPLIT sp2"
-              + "                      WHERE TRIM(sp2.NEW_SVBELN)=TRIM(DI.SVBELN)"
-              + "                        AND TRIM(COALESCE(sp2.NEW_SVBELN,'')) <> TRIM(COALESCE(sp2.ORG_SVBELN,''))"
-              + "                        AND sp2.STDLNR IS NOT NULL AND LENGTH(TRIM(sp2.STDLNR)) > 0))"
+                "            LEFT JOIN SPLIT_MAP SM2 ON SM2.NSVBELN = TRIM(DI.SVBELN) " +
+                "            WHERE COALESCE(NULLIF(TRIM(COALESCE(DI.STDLNR,'')),''), SM2.MAP_STDLNR)"
               + "                  = V.EFF_STDLNR"
               + "              AND DI.SVBELN <> ' ') D) AS SVBELN_LIST, " +
                 "  COUNT(DISTINCT V.SI_SHPOKY) AS SHPOKY_CNT, " +
