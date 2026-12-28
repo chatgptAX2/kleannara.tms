@@ -1184,6 +1184,18 @@ public class SapRfcService {
             //     · NEW≠ORG(자기참조 제외), STDLNR 채번된 행만. Oracle 빈문자열=NULL 안전 판정.
             //   [ORA-22818 안전] EFF_STDLNR 은 인라인 뷰 V 의 '컬럼'이므로 바깥 GROUP BY/HAVING/
             //     ORDER BY 에서 서브쿼리 없이 사용된다.
+            //   ★[322 과다 수정 — 진단 D1~D4 로 확정된 유령 매핑 제거] ───────────────────
+            //     [진단결과(20260806)] D4 원본STDLNR만=54(과거 정상), D2 ORIG=54/SUCC_ONLY=284,
+            //       D3 승계전용 그룹의 배차헤더 실존여부: NOT_PH=263 / IN_PH=21.
+            //       즉 322 = 진짜54 + 승계284 인데, 승계 284 중 263 이 'TMS_PS_DISPATCH_H 에
+            //       존재하지 않는 유령 STDLNR'(STATUS 는 전부 PENDING 이라 STATUS 로는 못 거름).
+            //     [근본] SPLIT 매핑은 '누적 전체(3759건)'인데, 그 STDLNR 이 실제 배차(DISPATCH_H)에
+            //       없는데도 승계 그룹을 만들어 과다(유령 263)가 발생. 배차탭(getList)은 DISPATCH_H
+            //       기준이라 애초에 유령이 없다 → 양 탭 정합을 위해 '배차헤더 실존 매핑'만 승계한다.
+            //     [수정] 승계 STDLNR 이 TMS_PS_DISPATCH_H.DISPATCH_NO 로 '실존'하는 매핑만 남긴다
+            //       (EXISTS). 이로써 유령 263 제거 → 54(ORIG)+21(IN_PH 유효승계)=75 로 축소되고,
+            //       실제 배차에 연결된 신규 분할문서만 정상 승계된다.
+            //     ※ 데이터 UNCHANGED(방향 A+ 유지): 여전히 조회 시점 계산, UPDATE 없음.
             final String SPLIT_MAP_CTE =
                 "SPLIT_MAP AS (" +
                 "  SELECT TRIM(sp.NEW_SVBELN) AS NSVBELN, MAX(TRIM(sp.STDLNR)) AS MAP_STDLNR " +
@@ -1191,6 +1203,9 @@ public class SapRfcService {
                 "  WHERE TRIM(COALESCE(sp.NEW_SVBELN,'')) <> TRIM(COALESCE(sp.ORG_SVBELN,'')) " +
                 "    AND sp.STDLNR IS NOT NULL AND LENGTH(TRIM(sp.STDLNR)) > 0 " +
                 "    AND sp.NEW_SVBELN IS NOT NULL AND LENGTH(TRIM(sp.NEW_SVBELN)) > 0 " +
+                //   ★[유령 제거] 승계 STDLNR 이 실제 배차헤더(DISPATCH_H)에 존재하는 매핑만.
+                "    AND EXISTS (SELECT 1 FROM KNRAWMS.TMS_PS_DISPATCH_H ph2 " +
+                "                 WHERE TRIM(ph2.DISPATCH_NO) = TRIM(sp.STDLNR)) " +
                 "  GROUP BY TRIM(sp.NEW_SVBELN)" +
                 ")";
 
