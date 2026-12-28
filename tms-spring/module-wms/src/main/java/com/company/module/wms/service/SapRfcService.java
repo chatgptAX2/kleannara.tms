@@ -1177,16 +1177,52 @@ public class SapRfcService {
               + "     AND TRIM(COALESCE(sp.NEW_SVBELN,'')) <> TRIM(COALESCE(sp.ORG_SVBELN,''))"
               + "     AND sp.STDLNR IS NOT NULL AND LENGTH(TRIM(sp.STDLNR)) > 0))";
 
+            // ── [ORA-22818 수정] EFF_STDLNR 은 스칼라 서브쿼리를 포함하는데, Oracle 은
+            //   GROUP BY / HAVING / ORDER BY 절에 '스칼라 서브쿼리를 직접' 쓰는 것을 금지한다
+            //   (ORA-22818: 하위 질의식이 여기에 허용되지 않습니다). 따라서 EFF_STDLNR 을
+            //   '내부 인라인 뷰(파생 테이블) V' 에서 행 단위 컬럼(EFF_STDLNR)으로 먼저 계산하고,
+            //   바깥 쿼리는 그 '컬럼명' 으로만 GROUP BY/HAVING/ORDER BY 한다(서브쿼리 미포함 → 합법).
+            //   · 데이터는 바꾸지 않는다(방향 A+ 원칙 유지): 인라인 뷰는 '조회 시점 계산'일 뿐이다.
+            //   · 집계에 필요한 원본 컬럼(SI/SH/M/PH/VH/CT)은 모두 V 에 노출해야 바깥에서 집계 가능.
+            //   · whereSql(SI/SH/CT 별칭 참조)과 PH/VH/CT/M 조인은 그대로 인라인 뷰 안으로 이동한다.
+            String innerSql =
+                "SELECT " +
+                "  " + EFF_STDLNR + " AS EFF_STDLNR, " +
+                "  SI.STKNUM AS SI_STKNUM, SI.SVBELN AS SI_SVBELN, SI.SHPOKY AS SI_SHPOKY, " +
+                "  SI.QTSHPO AS SI_QTSHPO, SI.UOMKEY AS SI_UOMKEY, " +
+                "  M.NETWGT AS M_NETWGT, " +
+                "  SH.RQSHPD AS SH_RQSHPD, SH.CARTON AS SH_CARTON, SH.VEHINO AS SH_VEHINO, " +
+                "  SH.DRIVER AS SH_DRIVER, SH.DRIVERCEL AS SH_DRIVERCEL, SH.TDLNR AS SH_TDLNR, " +
+                "  SH.LMODAT AS SH_LMODAT, SH.DPTNKY AS SH_DPTNKY, " +
+                "  PH.NOTE AS PH_NOTE, PH.FIX_YN AS PH_FIX_YN, PH.TOTAL_KG AS PH_TOTAL_KG, " +
+                "  PH.CARTYPE AS PH_CARTYPE, PH.STATUS AS PH_STATUS, " +
+                "  VH.FIX_YN AS VH_FIX_YN, " +
+                "  CT.NAME01 AS CT_NAME01 " +
+                "FROM KNRAWMS.TMS_SHPDI SI " +
+                "JOIN KNRAWMS.TMS_SHPDH SH ON SI.SHPOKY = SH.SHPOKY " +
+                "LEFT JOIN KNRAWMS.SKUMA M  ON M.SKUKEY  = SI.SKUKEY " +
+                "LEFT JOIN KNRAWMS.BZPTN CT ON CT.PTNRKY = SH.DPTNKY AND CT.PTNRTY = 'CT' " +
+                //   ★[방향 A+] PH(배차 헤더) 조인도 '유효 STDLNR' 로. 신규행은 SI.STDLNR 공백이라
+                //     원래 PH 와 안 붙어 차량번호/고정/적재중량이 비었는데, 승계 STDLNR 로 붙여 채운다.
+                //     (여기 JOIN 의 ON 절은 WHERE/GROUP BY 가 아니므로 서브쿼리 사용 합법 → ORA-22818 무관)
+                "LEFT JOIN KNRAWMS.TMS_PS_DISPATCH_H PH ON PH.DISPATCH_NO = " + EFF_STDLNR + " " +
+                // ★[PR-B 고정차량] 배차단위 차량번호(PH.NOTE)로만 VHCMA 조인 → 고정차량여부(FIX_YN).
+                //   [PR-B22] SH.CARNO 폴백 제거 — SHPOKY 단위 폴백이 bleed(중복 표시)를 유발해 롤백.
+                //   PH.NOTE 가 공백이면 조인 대상 없음 → FIX_YN 공백(무영향).
+                "LEFT JOIN KNRAWMS.VHCMA VH ON TRIM(VH.VEHICLE_NO) = TRIM(PH.NOTE) " +
+                "     AND TRIM(COALESCE(PH.NOTE,'')) <> '' " +
+                "WHERE " + whereSql;
+
             String sql =
                 "SELECT " +
-                "  " + EFF_STDLNR + " AS STDLNR, " +
+                "  V.EFF_STDLNR AS STDLNR, " +
                 // SAP 선적번호: RFC 선적생성 후 TMS_SHPDI.STKNUM 에 저장된 E_TKNUM.
                 // ※ 운영 DB 의 TMS_PS_DISPATCH_H 에는 STKNUM 컬럼이 없어 PH.STKNUM 참조 시
                 //   ORA-00904(bad SQL grammar) 가 발생한다. 확실히 존재하는 TMS_SHPDI.STKNUM 을
                 //   SAP 선적번호 저장소로 사용한다. (선적생성/삭제도 동일하게 TMS_SHPDI.STKNUM 갱신)
-                //   TMS_SHPDI 는 STDLNR 당 여러 행 → MAX 집계 (GROUP BY SI.STDLNR 유지)
-                "  NULLIF(TRIM(COALESCE(MAX(SI.STKNUM), '')), '') AS SAP_STKNUM, " +
-                "  COUNT(DISTINCT SI.SVBELN) AS SVBELN_CNT, " +
+                //   TMS_SHPDI 는 STDLNR 당 여러 행 → MAX 집계 (GROUP BY EFF_STDLNR 유지)
+                "  NULLIF(TRIM(COALESCE(MAX(V.SI_STKNUM), '')), '') AS SAP_STKNUM, " +
+                "  COUNT(DISTINCT V.SI_SVBELN) AS SVBELN_CNT, " +
                 // [문서수 고유합계] 선적 간 중복 제거한 '고유 납품문서 수'를 프런트 합계에서
                 //   산출할 수 있도록, 이 선적(STDLNR)에 속한 DISTINCT SVBELN 목록을 쉼표로 제공.
                 //   프런트는 선택/전체 행들의 SVBELN 을 Set 으로 합쳐 중복 없는 고유 개수를 센다.
@@ -1198,6 +1234,7 @@ public class SapRfcService {
                 //   ★[방향 A+] 목록 기준도 '유효 STDLNR(EFF_STDLNR)' 로 통일한다. 신규 분할문서는
                 //     DI.STDLNR 공백이라 'DI.STDLNR=SI.STDLNR' 로는 안 잡히므로, 매핑(NEW_SVBELN)으로
                 //     이 그룹(EFF_STDLNR)에 속하는 SVBELN 도 포함해 고유 문서수가 정확해지도록 한다.
+                //     이 상관 서브쿼리는 SELECT 절이므로 EFF_STDLNR 서브쿼리 사용이 합법이다.
                 "  (SELECT RTRIM(XMLAGG(XMLELEMENT(E, D.SVBELN || ',') " +
                 "                        ORDER BY D.SVBELN).EXTRACT('//text()').GETCLOBVAL(), ',') " +
                 "     FROM (SELECT DISTINCT DI.SVBELN FROM KNRAWMS.TMS_SHPDI DI " +
@@ -1206,66 +1243,55 @@ public class SapRfcService {
               + "                      WHERE TRIM(sp2.NEW_SVBELN)=TRIM(DI.SVBELN)"
               + "                        AND TRIM(COALESCE(sp2.NEW_SVBELN,'')) <> TRIM(COALESCE(sp2.ORG_SVBELN,''))"
               + "                        AND sp2.STDLNR IS NOT NULL AND LENGTH(TRIM(sp2.STDLNR)) > 0))"
-              + "                  = " + EFF_STDLNR +
-                "              AND DI.SVBELN <> ' ') D) AS SVBELN_LIST, " +
-                "  COUNT(DISTINCT SI.SHPOKY) AS SHPOKY_CNT, " +
+              + "                  = V.EFF_STDLNR"
+              + "              AND DI.SVBELN <> ' ') D) AS SVBELN_LIST, " +
+                "  COUNT(DISTINCT V.SI_SHPOKY) AS SHPOKY_CNT, " +
                 "  COUNT(*) AS ITEM_CNT, " +
                 // 납품수량: 선적(STDLNR) 내 전체 아이템 출고수량 합계
-                "  ROUND(SUM(COALESCE(SI.QTSHPO,0)),3) AS QTSHPO_SUM, " +
+                "  ROUND(SUM(COALESCE(V.SI_QTSHPO,0)),3) AS QTSHPO_SUM, " +
                 // 단위: 선적 내 단위가 단일이면 그 값, 복수면 '(혼합)' 표기
-                "  CASE WHEN COUNT(DISTINCT NULLIF(TRIM(SI.UOMKEY),'')) > 1 " +
+                "  CASE WHEN COUNT(DISTINCT NULLIF(TRIM(V.SI_UOMKEY),'')) > 1 " +
                 "       THEN '(혼합)' " +
-                "       ELSE MAX(NULLIF(TRIM(SI.UOMKEY),'')) END AS UOMKEY, " +
-                "  COALESCE(MAX(PH.TOTAL_KG), ROUND(SUM(SI.QTSHPO * COALESCE(M.NETWGT,0)),1)) AS TOTAL_KG, " +
-                "  MIN(SH.RQSHPD) AS RQSHPD_FROM, " +
-                "  MAX(SH.RQSHPD) AS RQSHPD_TO, " +
-                "  MAX(NULLIF(TRIM(SH.CARTON),'')) AS CARTON, " +
+                "       ELSE MAX(NULLIF(TRIM(V.SI_UOMKEY),'')) END AS UOMKEY, " +
+                "  COALESCE(MAX(V.PH_TOTAL_KG), ROUND(SUM(V.SI_QTSHPO * COALESCE(V.M_NETWGT,0)),1)) AS TOTAL_KG, " +
+                "  MIN(V.SH_RQSHPD) AS RQSHPD_FROM, " +
+                "  MAX(V.SH_RQSHPD) AS RQSHPD_TO, " +
+                "  MAX(NULLIF(TRIM(V.SH_CARTON),'')) AS CARTON, " +
                 // ★[PR-B 고정차량] 차량번호는 '배차(STDLNR) 단위'인 TMS_PS_DISPATCH_H.NOTE 만 사용한다.
                 //   PH 는 STDLNR 단위(DISPATCH_NO) 1행이라 MAX(PH.NOTE)=그 배차의 고유 차량번호 →
                 //   같은 납품처가 여러 배차(예:1.4톤+18톤)로 나뉘어도 번지지(bleed) 않는다.
                 //   [PR-B22] SH.CARNO 폴백 완전 제거 — SH.CARNO 는 SHPOKY 단위라 폴백 시 1.4톤 배차에
                 //   18톤 차량번호가 번져(bleed) 중복 표시되는 부작용이 재발했다(PR#524/#525 폴백 롤백).
                 //   레거시(NOTE 공백) 배차는 재배차 시 PH.NOTE 가 채워지며 정상화된다.
-                "  MAX(NULLIF(TRIM(PH.NOTE),'')) AS CARNO, " +
+                "  MAX(NULLIF(TRIM(V.PH_NOTE),'')) AS CARNO, " +
                 // ★[PR-D 고정차량 영구저장] 고정여부는 '저장값(PH.FIX_YN)' 우선 사용.
                 //   · 배차저장 시 TMS_PS_DISPATCH_H.FIX_YN 에 기록된 Y/N 이 1차 소스(수기 고정차량도 유지).
                 //   · 저장값이 Y/N 이 아닌(레거시) 경우만 기존 VHCMA 조인값(VH.FIX_YN)으로 폴백.
-                "  CASE WHEN MAX(CASE WHEN TRIM(COALESCE(PH.FIX_YN,'')) IN ('Y','N') THEN 1 ELSE 0 END) = 1 " +
-                "       THEN MAX(CASE WHEN TRIM(COALESCE(PH.FIX_YN,'')) = 'Y' THEN 'Y' ELSE 'N' END) " +
-                "       ELSE MAX(NULLIF(TRIM(VH.FIX_YN),'')) END AS FIX_YN, " +
-                "  MAX(NULLIF(TRIM(SH.VEHINO),'')) AS VEHINO, " +
-                "  MAX(NULLIF(TRIM(SH.DRIVER),'')) AS DRIVER, " +
-                "  MAX(NULLIF(TRIM(SH.DRIVERCEL),'')) AS DRIVERCEL, " +
-                "  MAX(NULLIF(TRIM(SH.TDLNR),'')) AS TDLNR, " +
-                "  MAX(SH.LMODAT) AS LMODAT, " +
-                "  MAX(PH.CARTYPE) AS PH_CARTYPE, " +
-                "  MAX(PH.STATUS)  AS PH_STATUS, " +
-                "  CASE WHEN COUNT(DISTINCT SH.DPTNKY) > 1 " +
-                "       THEN '(' || COUNT(DISTINCT SH.DPTNKY) || '개 납품처)' " +
-                "       ELSE MAX(SH.DPTNKY) END AS DPTNKY, " +
-                "  CASE WHEN COUNT(DISTINCT SH.DPTNKY) > 1 " +
-                "       THEN '(' || COUNT(DISTINCT SH.DPTNKY) || '개 납품처)' " +
-                "       ELSE MAX(COALESCE(CT.NAME01, SH.DPTNKY)) END AS DPTNKYNM " +
-                "FROM KNRAWMS.TMS_SHPDI SI " +
-                "JOIN KNRAWMS.TMS_SHPDH SH ON SI.SHPOKY = SH.SHPOKY " +
-                "LEFT JOIN KNRAWMS.SKUMA M  ON M.SKUKEY  = SI.SKUKEY " +
-                "LEFT JOIN KNRAWMS.BZPTN CT ON CT.PTNRKY = SH.DPTNKY AND CT.PTNRTY = 'CT' " +
-                //   ★[방향 A+] PH(배차 헤더) 조인도 '유효 STDLNR' 로. 신규행은 SI.STDLNR 공백이라
-                //     원래 PH 와 안 붙어 차량번호/고정/적재중량이 비었는데, 승계 STDLNR 로 붙여 채운다.
-                "LEFT JOIN KNRAWMS.TMS_PS_DISPATCH_H PH ON PH.DISPATCH_NO = " + EFF_STDLNR + " " +
-                // ★[PR-B 고정차량] 배차단위 차량번호(PH.NOTE)로만 VHCMA 조인 → 고정차량여부(FIX_YN).
-                //   [PR-B22] SH.CARNO 폴백 제거 — SHPOKY 단위 폴백이 bleed(중복 표시)를 유발해 롤백.
-                //   PH.NOTE 가 공백이면 조인 대상 없음 → FIX_YN 공백(무영향).
-                "LEFT JOIN KNRAWMS.VHCMA VH ON TRIM(VH.VEHICLE_NO) = TRIM(PH.NOTE) " +
-                "     AND TRIM(COALESCE(PH.NOTE,'')) <> '' " +
-                "WHERE " + whereSql + " " +
+                "  CASE WHEN MAX(CASE WHEN TRIM(COALESCE(V.PH_FIX_YN,'')) IN ('Y','N') THEN 1 ELSE 0 END) = 1 " +
+                "       THEN MAX(CASE WHEN TRIM(COALESCE(V.PH_FIX_YN,'')) = 'Y' THEN 'Y' ELSE 'N' END) " +
+                "       ELSE MAX(NULLIF(TRIM(V.VH_FIX_YN),'')) END AS FIX_YN, " +
+                "  MAX(NULLIF(TRIM(V.SH_VEHINO),'')) AS VEHINO, " +
+                "  MAX(NULLIF(TRIM(V.SH_DRIVER),'')) AS DRIVER, " +
+                "  MAX(NULLIF(TRIM(V.SH_DRIVERCEL),'')) AS DRIVERCEL, " +
+                "  MAX(NULLIF(TRIM(V.SH_TDLNR),'')) AS TDLNR, " +
+                "  MAX(V.SH_LMODAT) AS LMODAT, " +
+                "  MAX(V.PH_CARTYPE) AS PH_CARTYPE, " +
+                "  MAX(V.PH_STATUS)  AS PH_STATUS, " +
+                "  CASE WHEN COUNT(DISTINCT V.SH_DPTNKY) > 1 " +
+                "       THEN '(' || COUNT(DISTINCT V.SH_DPTNKY) || '개 납품처)' " +
+                "       ELSE MAX(V.SH_DPTNKY) END AS DPTNKY, " +
+                "  CASE WHEN COUNT(DISTINCT V.SH_DPTNKY) > 1 " +
+                "       THEN '(' || COUNT(DISTINCT V.SH_DPTNKY) || '개 납품처)' " +
+                "       ELSE MAX(COALESCE(V.CT_NAME01, V.SH_DPTNKY)) END AS DPTNKYNM " +
+                "FROM (" + innerSql + ") V " +
                 //   ★[방향 A+] '유효 STDLNR(EFF_STDLNR)' 로 묶는다. 신규 분할문서(SI.STDLNR 공백)는
                 //     매핑으로 승계된 가선적번호 그룹에 합류 → 배차확정(SAP선적)탭에서 더 이상 누락되지 않음.
-                "GROUP BY " + EFF_STDLNR + " " +
+                //   [ORA-22818 안전] V.EFF_STDLNR 은 '컬럼명'(서브쿼리 아님) → GROUP BY/HAVING/ORDER BY 합법.
+                "GROUP BY V.EFF_STDLNR " +
                 // 유효 STDLNR 이 실제 채번된(공백/NULL 아님) 그룹만.
                 //   [Oracle 빈문자열=NULL 안전] 'IS NOT NULL AND LENGTH(TRIM())>0' 로 '값 있음' 판정.
-                "HAVING " + EFF_STDLNR + " IS NOT NULL AND LENGTH(TRIM(" + EFF_STDLNR + ")) > 0 " +
-                "ORDER BY MIN(SH.RQSHPD) DESC, " + EFF_STDLNR;
+                "HAVING V.EFF_STDLNR IS NOT NULL AND LENGTH(TRIM(V.EFF_STDLNR)) > 0 " +
+                "ORDER BY MIN(V.SH_RQSHPD) DESC, V.EFF_STDLNR";
 
             log.info("[SAP-list] 조회 파라미터 rqFrom={} rqTo={} stknum={} dptnky={}",
                      rqFrom, rqTo, stknum, dptnky);
