@@ -332,7 +332,8 @@ public class SapRfcService {
                         ownerStdlnrs.add(sd);
                     }
                 }
-                if (ownerStdlnrs.size() <= 1) continue;   // 공유 아님 → 분할 불필요
+                // 한 대만 선택했어도 다른 차량·미배차 품목이 같은 문서에 있으면 분할해야 한다.
+                if (ownerStdlnrs.size() <= 1 && !heldOutside(sharedSv, ownerStdlnrs)) continue;
 
                 // 한 가선적은 원본번호(잔량)를 유지하고 나머지만 분할한다. 선택하지 않은 가선적·미배차 행이
                 // 같은 문서를 쓰면 원본은 그쪽에 남아야 하므로 선택한 가선적을 모두 분할한다.
@@ -847,22 +848,39 @@ public class SapRfcService {
         return docs;
     }
 
+    /** 납품문서를 나눠 가진 유효 품목행(STDLNR, POSNR). 취소·구원본·팔레트(STATIT 공백)·수량 0·생활용품은 제외한다. */
+    private List<Map<String, Object>> docHolderRows(String svbeln) {
+        return wmsJdbc.queryForList(
+            "SELECT SI.STDLNR, COALESCE(TRIM(SI.SPOSNR), TRIM(SI.SHPOIT)) AS POSNR FROM KNRAWMS.TMS_SHPDI SI " +
+            "WHERE SI.SVBELN=? AND " + LIVE_ROW_SQL + " AND TRIM(SI.STATIT) IS NOT NULL AND SI.QTSHPO > 0 " +
+            "  AND COALESCE(TRIM(SI.SKUG05),' ') <> '20'", svbeln);
+    }
+
+    /** owners 가 아닌 가선적 또는 미배차 품목이 이 납품문서에 남아 있는지 */
+    private boolean heldOutside(String svbeln, List<String> owners) {
+        for (Map<String, Object> r : docHolderRows(svbeln)) {
+            String no = str(r.get("STDLNR"));
+            if (owners.contains(no)) continue;
+            // STDLNR 이 비어 있어도 분할 매핑으로 owners 에 승계되는 신규문서는 미배차가 아니다.
+            if (no.isEmpty() && owners.stream().anyMatch(o -> findInheritedSvbelns(o).contains(svbeln))) continue;
+            return true;
+        }
+        return false;
+    }
+
     /**
      * 공유 납품문서의 원본번호를 유지할 가선적. 품목이 가장 많이 걸친 가선적이 유지해야 수량이 0이 되는
-     * 품목이 가장 적다. owners 밖에도 이 문서의 행이 있으면 null(원본은 그쪽에 남는다).
+     * 품목이 가장 적다. owners 밖에도 이 문서의 품목이 있으면 null(원본은 그쪽에 남는다).
      */
     private String chooseDocKeeper(String svbeln, List<String> owners) {
+        if (heldOutside(svbeln, owners)) return null;
         Map<String, java.util.Set<String>> items = new HashMap<>();
-        for (Map<String, Object> r : wmsJdbc.queryForList(
-                "SELECT STDLNR, COALESCE(TRIM(SPOSNR), TRIM(SHPOIT)) AS POSNR FROM KNRAWMS.TMS_SHPDI " +
-                "WHERE SVBELN=? AND STATIT NOT IN ('FCO','FCN')", svbeln)) {
-            String no = str(r.get("STDLNR"));
-            if (!owners.contains(no)) return null;
-            items.computeIfAbsent(no, k -> new java.util.HashSet<>()).add(str(r.get("POSNR")));
-        }
-        String keeper = null;
+        for (Map<String, Object> r : docHolderRows(svbeln))
+            items.computeIfAbsent(str(r.get("STDLNR")), k -> new java.util.HashSet<>()).add(str(r.get("POSNR")));
+        String keeper = owners.get(0);
         for (String no : owners)
-            if (items.containsKey(no) && (keeper == null || items.get(no).size() > items.get(keeper).size())) keeper = no;
+            if (items.getOrDefault(no, Collections.emptySet()).size()
+                    > items.getOrDefault(keeper, Collections.emptySet()).size()) keeper = no;
         return keeper;
     }
 
