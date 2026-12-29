@@ -15174,11 +15174,7 @@ async function psdSaveAutoResult(vehicles) {
 
 /* 자동배차 납품분할 대상(_psdAutoSplitTargets)에 대해 SAP RFC 납품분할 적용.
    원본 납품문서(SVBELN) 단위로 그룹핑하여 /api/ps-dispatch/split 을 호출한다.
-   [개선] 수기배차(psopApplySaveSapSplit)와 동일하게 '정상완료/오류중단/미처리'를 집계하고,
-     실패가 있으면 토스트가 아니라 상세 리포팅 모달(psopShowSapSplitReport)로 명확히
-     경고 + 재시도(배차확정 탭에서 이어서 처리) 안내한다. 과거엔 실패를 토스트로만 알려
-     사용자가 놓치고 'SAP 선적생성 시 납품분할 오류'로 뒤늦게 발견되는 문제가 있었다.
-   정책(수기배차와 동일): 롤백 없음 / 오류 발생 문서에서 중단 / 이후는 미처리로 수집. */
+   호출·실패 처리·결과 표시는 수기배차와 같은 psopRunSapSplits 를 쓴다. */
 async function psdApplyAutoSplitRfc() {
   const targets = _psdAutoSplitTargets || [];
   if (!targets.length) return;
@@ -15212,81 +15208,7 @@ async function psdApplyAutoSplitRfc() {
   _psdAutoSplitTargets = [];   // 1회 적용 후 초기화(재호출 방지)
   if (!svbelnList.length) return;
 
-  // 처리 결과 집계: 정상완료 / 오류중단 / 미처리(중단 이후) — 수기배차와 동일 구조
-  const report = { done: [], failed: null, pending: [] };
-  let stopped = false;
-  // ★[WMS I/F 1회 호출] 자동배차도 수기배차(psopApplySaveSapSplit)와 동일하게 각 SVBELN 의
-  //   SAP 납품분할을 skip_wms=true 로 호출(WMS I/F 보류)하고, 성공한 분할결과(splits)를 모았다가
-  //   '모든 납품분할 완료 후' WMS I/F(TMS_IFC3012)를 1회만 호출한다.
-  //   [배경] 과거엔 이 함수가 skip_wms 없이 SVBELN 마다 /split 을 호출 → shipmentSplit 이
-  //   매번 WMS I/F 를 즉시 호출(로그 검증: 18개 SVBELN → 18회)했다. 수기배차만 PR #678 로
-  //   1회 호출로 고쳐졌고 자동배차 경로가 누락되어 있었다. → 동일 패턴 이식으로 1회 호출 보장.
-  const wmsFlushSplits = [];   // 서버 응답 splits(SVBELN_O/ORG_SHPOKY 포함) 누적
-
-  for (let i = 0; i < svbelnList.length; i++) {
-    const svbeln = svbelnList[i];
-    const splits = bySvbeln.get(svbeln);
-
-    // 앞 문서에서 오류로 중단된 경우: 이후 문서는 호출하지 않고 '미처리'로 수집.
-    if (stopped) { report.pending.push({ svbeln, cnt: splits.length }); continue; }
-
-    let d = null, httpOk = false, errMsg = '';
-    try {
-      const res = await fetch('/api/ps-dispatch/split', {
-        method:'POST', headers:{'Content-Type':'application/json'},
-        body: JSON.stringify({ SVBELN: svbeln, splits, skip_wms: true })   // ★ WMS I/F 보류
-      });
-      httpOk = res.ok;
-      d = await res.json().catch(() => null);
-    } catch(e) {
-      errMsg = e.message || '네트워크 오류';
-    }
-
-    const okFlag = httpOk && d && (d.ok === true);
-    if (okFlag) {
-      report.done.push({ svbeln, cnt: splits.length });
-      // SAP 분할 성공분의 결과(splits)를 WMS flush 입력으로 누적(수기배차와 동일).
-      const respSplits = (d && Array.isArray(d.splits)) ? d.splits
-                        : (d && d.data && Array.isArray(d.data.splits)) ? d.data.splits : [];
-      respSplits.forEach(s => wmsFlushSplits.push(s));
-    } else {
-      const msg = (d && (d.error || d.rfc_msg || d.message))
-                  || errMsg || `HTTP ${httpOk ? '200(but ok=false)' : '오류'}`;
-      report.failed = { svbeln, cnt: splits.length, msg };
-      // SAP 에서 이미 성공한 품목은 WMS 반영이 필요하다.
-      if (d && d.partial) (d.splits || []).filter(s => s.MSGTY === 'S').forEach(s => wmsFlushSplits.push(s));
-      stopped = true;   // 이 문서에서 중단 — 이후 문서는 미처리로 수집
-    }
-  }
-
-  // ★[WMS I/F 1회 호출] 모든 SAP 납품분할이 끝난 뒤, 성공한 분할결과를 모아 WMS I/F 를 1회 호출.
-  //   (중단되었더라도 '이미 성공한 분할'은 WMS I/F 로 반영 — 롤백 없음 정책과 일치.)
-  let wmsFlushOk = true, wmsFlushErr = '';
-  if (wmsFlushSplits.length > 0) {
-    try {
-      const fres = await fetch('/api/ps-dispatch/split-flush-wms', {
-        method:'POST', headers:{'Content-Type':'application/json'},
-        body: JSON.stringify({ splits: wmsFlushSplits })
-      });
-      const fd = await fres.json().catch(() => null);
-      wmsFlushOk = fres.ok && fd && (fd.ok === true);
-      if (!wmsFlushOk) wmsFlushErr = (fd && (fd.error || fd.message)) || `HTTP ${fres.status}`;
-    } catch(e) {
-      wmsFlushOk = false; wmsFlushErr = e.message || '네트워크 오류';
-    }
-  }
-
-  // 전부 성공이면 토스트, 오류가 있으면 수기배차와 동일한 상세 리포팅 모달.
-  if (!report.failed) {
-    const totalCnt = report.done.reduce((s, x) => s + x.cnt, 0);
-    if (wmsFlushOk) {
-      showToast(`📦 SAP 납품분할 완료: 납품문서 ${report.done.length}건 / 품목 ${totalCnt}건 정상 처리 (WMS I/F 1회 반영)`);
-    } else {
-      showToast(`⚠️ SAP 납품분할은 완료(납품문서 ${report.done.length}건)됐으나 WMS I/F 반영 실패: ${wmsFlushErr}`);
-    }
-  } else {
-    psopShowSapSplitReport(report);
-  }
+  await psopRunSapSplits(bySvbeln);
 }
 
 /* ═══════════════════════════════════════════════════════════════════════════
@@ -15296,11 +15218,7 @@ async function psdApplyAutoSplitRfc() {
    원본 납품문서(SVBELN) 단위로 그룹핑하여 /api/ps-dispatch/split(Z_TMS_DELIVERY_SPLIT)
    을 '순차' 호출한다.
 
-   정책(사용자 확정):
-     · 롤백 없음 — 이미 성공한 납품분할은 되돌리지 않는다.
-     · 오류 발생 문서에서 '중단' — 그 문서 이후(미처리)는 진행하지 않는다.
-     · 어디까지 정상 처리됐고(✅) 어떤 문서에서 오류로 중단됐는지(❌),
-       무엇이 미처리로 남았는지(⏸️) 리포팅 모달로 명확히 보여준다.
+   한 문서가 실패해도 나머지는 계속 진행하고 실패한 문서만 모아 표시한다. (psopRunSapSplits)
    targets 각 항목: { SVBELN(원본 납품문서), SPOSNR, SKUKEY, split_qty, dispatch_no }
    ═══════════════════════════════════════════════════════════════════════════ */
 async function psopApplySaveSapSplit(targets) {
@@ -15340,142 +15258,100 @@ async function psopApplySaveSapSplit(targets) {
   const svbelnList = [...bySvbeln.keys()];
   if (!svbelnList.length) return;
 
-  // 처리 결과 집계: 정상완료 / 오류중단 / 미처리(중단 이후)
-  const report = { done: [], failed: null, pending: [] };
-  let stopped = false;
-  // ★[WMS I/F 1회 호출] 각 SVBELN 의 SAP 납품분할은 skip_wms=true 로 호출(WMS I/F 보류)하고,
-  //   성공한 분할결과(splits)를 모았다가 '모든 납품분할 완료 후' WMS I/F 를 1회만 호출한다.
-  //   [목적] WMS 가 SAP 분할문서를 역방향 I/F 하는 시점을 '분할 완료 이후'로 고정하여,
-  //   매 SVBELN 마다 즉시 I/F 하던 과거 동작에서 생길 수 있던 배차저장 데이터와의
-  //   충돌/누락/유실 위험을 제거한다.
-  const wmsFlushSplits = [];   // 서버 응답 splits(SVBELN_O/ORG_SHPOKY 포함) 누적
+  await psopRunSapSplits(bySvbeln);
+}
 
-  for (let i = 0; i < svbelnList.length; i++) {
-    const svbeln = svbelnList[i];
-    const splits = bySvbeln.get(svbeln);
+/* 납품문서(SVBELN)별로 SAP 납품분할을 순차 호출한다. (자동배차·수기배차 저장 공통)
+   · 문서끼리 영향이 없으므로 한 문서가 실패해도 나머지는 계속 진행한다. 롤백은 없다.
+   · WMS I/F(TMS_IFC3012)는 모든 분할이 끝난 뒤 성공분이 있을 때 1회만 호출한다.
+   · 실패한 문서는 모아서 결과 창에 표시한다. */
+async function psopRunSapSplits(bySvbeln) {
+  const report = { done: [], failed: [], wmsErr: '' };
+  const flushSplits = [];   // SAP 에서 성공한 분할행 (WMS I/F 대상)
 
-    // 앞 문서에서 오류로 중단된 경우: 이후 문서는 호출하지 않고 '미처리'로 수집.
-    if (stopped) { report.pending.push({ svbeln, cnt: splits.length }); continue; }
-
+  for (const [svbeln, splits] of bySvbeln) {
     let d = null, httpOk = false, errMsg = '';
     try {
       const res = await fetch('/api/ps-dispatch/split', {
         method:'POST', headers:{'Content-Type':'application/json'},
-        body: JSON.stringify({ SVBELN: svbeln, splits, skip_wms: true })   // ★ WMS I/F 보류
+        body: JSON.stringify({ SVBELN: svbeln, splits, skip_wms: true })
       });
       httpOk = res.ok;
+      if (!httpOk) errMsg = `HTTP ${res.status}`;
       d = await res.json().catch(() => null);
     } catch(e) {
       errMsg = e.message || '네트워크 오류';
     }
-
-    // 성공 판정: HTTP ok && 응답 ok(=true)
-    const okFlag = httpOk && d && (d.ok === true);
-    if (okFlag) {
+    const rows = (d && (d.splits || (d.data && d.data.splits))) || [];
+    if (httpOk && d && d.ok === true) {
       report.done.push({ svbeln, cnt: splits.length });
-      // SAP 분할 성공분의 결과(splits)를 WMS flush 입력으로 누적.
-      //   서버 shipmentSplit 응답의 splits[] 에는 SAP 채번 SVBELN_O(=SVBELN/SHPOKY) 와
-      //   ORG_SHPOKY(원본 SVBELN), SPOSNR, SKUKEY, SPLIT_QTY 가 채워져 있다.
-      const respSplits = (d && Array.isArray(d.splits)) ? d.splits
-                        : (d && d.data && Array.isArray(d.data.splits)) ? d.data.splits : [];
-      respSplits.forEach(s => wmsFlushSplits.push(s));
-    } else {
-      // 오류 메시지: 서버 error/rfc_msg/message 우선, 없으면 네트워크/HTTP 상태
-      const msg = (d && (d.error || d.rfc_msg || d.message))
-                  || errMsg || `HTTP ${httpOk ? '200(but ok=false)' : '오류'}`;
-      report.failed = { svbeln, cnt: splits.length, msg };
-      // SAP 에서 이미 성공한 품목은 WMS 반영이 필요하다.
-      if (d && d.partial) (d.splits || []).filter(s => s.MSGTY === 'S').forEach(s => wmsFlushSplits.push(s));
-      stopped = true;   // 이 문서에서 중단 — 이후 문서는 미처리로 수집
+      flushSplits.push(...rows);
+      continue;
     }
+    // 한 문서 안에서 일부 품목만 성공했으면 그 품목은 SAP 에 반영됐으므로 WMS 에도 보낸다.
+    const okRows = (d && d.partial) ? rows.filter(s => s.MSGTY === 'S') : [];
+    flushSplits.push(...okRows);
+    report.failed.push({
+      svbeln, cnt: splits.length, okCnt: okRows.length,
+      cars: [...new Set(splits.map(s => s.dispatch_no).filter(Boolean))],
+      msg:  (d && (d.error || d.rfc_msg || d.message)) || errMsg || '응답을 확인할 수 없습니다.',
+    });
   }
 
-  // ★[WMS I/F 1회 호출] 모든 SAP 납품분할이 끝난 뒤, 성공한 분할결과를 모아 WMS I/F 를 1회 호출.
-  //   (중단되었더라도 '이미 성공한 분할'은 WMS I/F 로 반영해야 한다 — 롤백 없음 정책과 일치.)
-  let wmsFlushOk = true, wmsFlushErr = '';
-  if (wmsFlushSplits.length > 0) {
+  if (flushSplits.length) {
     try {
       const fres = await fetch('/api/ps-dispatch/split-flush-wms', {
         method:'POST', headers:{'Content-Type':'application/json'},
-        body: JSON.stringify({ splits: wmsFlushSplits })
+        body: JSON.stringify({ splits: flushSplits })
       });
       const fd = await fres.json().catch(() => null);
-      wmsFlushOk = fres.ok && fd && (fd.ok === true);
-      if (!wmsFlushOk) wmsFlushErr = (fd && (fd.error || fd.message)) || `HTTP ${fres.status}`;
+      if (!(fres.ok && fd && fd.ok === true)) report.wmsErr = (fd && (fd.error || fd.message)) || `HTTP ${fres.status}`;
     } catch(e) {
-      wmsFlushOk = false; wmsFlushErr = e.message || '네트워크 오류';
+      report.wmsErr = e.message || '네트워크 오류';
     }
   }
 
-  // 결과 리포팅: 전부 성공이면 토스트, 오류가 있으면 상세 모달.
-  if (!report.failed) {
-    const totalCnt = report.done.reduce((s, x) => s + x.cnt, 0);
-    if (wmsFlushOk) {
-      showToast(`📦 SAP 납품분할 완료: 납품문서 ${report.done.length}건 / 품목 ${totalCnt}건 정상 처리 (WMS I/F 1회 반영)`);
-    } else {
-      // SAP 분할은 성공했으나 WMS I/F(1회) 반영 실패 — 사용자에게 명확히 알린다.
-      showToast(`⚠️ SAP 납품분할은 완료(납품문서 ${report.done.length}건)됐으나 WMS I/F 반영 실패: ${wmsFlushErr}`);
-    }
-  } else {
+  if (report.failed.length) {
     psopShowSapSplitReport(report);
+  } else if (report.wmsErr) {
+    showToast(`⚠️ SAP 납품분할은 완료(납품문서 ${report.done.length}건)됐으나 WMS I/F 반영 실패: ${report.wmsErr}`);
+  } else {
+    const totalCnt = report.done.reduce((s, x) => s + x.cnt, 0);
+    showToast(`📦 SAP 납품분할 완료: 납품문서 ${report.done.length}건 / 품목 ${totalCnt}건 정상 처리 (WMS I/F 1회 반영)`);
   }
 }
 
-/* [PR② 오류 인지 UI] SAP 납품분할 결과 리포팅 모달.
-   어디까지 정상(✅) · 어디서 오류로 중단(❌) · 무엇이 미처리(⏸️)인지 한눈에 표시. */
+/* SAP 납품분할 결과 창 — 실패한 문서만 모아 표시하고 성공은 건수로 요약한다. */
 function psopShowSapSplitReport(report) {
   document.getElementById('psop-sapsplit-report')?.remove();
+  const esc = s => String(s ?? '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+  const td = 'padding:7px 10px;border-bottom:1px solid #e2e8f0;vertical-align:top';
+  const th = 'padding:7px 10px;border-bottom:2px solid #cbd5e1;text-align:left';
+  const failRows = report.failed.map(f =>
+    `<tr><td style="${td};font-family:monospace;font-weight:700;color:#dc2626">${esc(f.svbeln)}</td>
+         <td style="${td};font-family:monospace">${f.cars.map(esc).join('<br>') || '-'}</td>
+         <td style="${td};text-align:center">${f.cnt}</td>
+         <td style="${td};color:#dc2626">${esc(f.msg)}${f.okCnt ? `<br><span style="color:#059669">${f.okCnt}개 품목은 분할됨</span>` : ''}</td></tr>`).join('');
 
-  const doneRows = (report.done || []).map((x, i) =>
-    `<tr><td style="padding:6px 10px;color:#059669;font-weight:700;text-align:center">✅</td>
-         <td style="padding:6px 10px;font-family:monospace">${x.svbeln}</td>
-         <td style="padding:6px 10px;text-align:center">${x.cnt}</td>
-         <td style="padding:6px 10px;color:#059669">정상 처리됨</td></tr>`).join('');
-
-  const f = report.failed;
-  const failRow = f
-    ? `<tr style="background:rgba(220,38,38,.06)"><td style="padding:6px 10px;color:#dc2626;font-weight:700;text-align:center">❌</td>
-         <td style="padding:6px 10px;font-family:monospace;font-weight:700;color:#dc2626">${f.svbeln}</td>
-         <td style="padding:6px 10px;text-align:center">${f.cnt}</td>
-         <td style="padding:6px 10px;color:#dc2626;font-weight:600">오류 발생 → 여기서 중단<br><span style="font-weight:400;font-size:11px">${(f.msg||'').replace(/</g,'&lt;')}</span></td></tr>`
-    : '';
-
-  const pendRows = (report.pending || []).map(x =>
-    `<tr style="background:rgba(148,163,184,.08)"><td style="padding:6px 10px;color:#64748b;font-weight:700;text-align:center">⏸️</td>
-         <td style="padding:6px 10px;font-family:monospace;color:#64748b">${x.svbeln}</td>
-         <td style="padding:6px 10px;text-align:center;color:#64748b">${x.cnt}</td>
-         <td style="padding:6px 10px;color:#64748b">미처리 (앞 오류로 중단 — 미실행)</td></tr>`).join('');
-
-  const doneCnt = (report.done||[]).length;
-  const pendCnt = (report.pending||[]).length;
-
-  const html = `
+  document.body.insertAdjacentHTML('beforeend', `
     <div id="psop-sapsplit-report" style="position:fixed;inset:0;background:rgba(15,23,42,.55);z-index:100000;display:flex;align-items:center;justify-content:center" onclick="if(event.target===this)this.remove()">
-      <div style="background:#fff;border-radius:12px;max-width:720px;width:92%;max-height:84vh;overflow:auto;box-shadow:0 20px 60px rgba(0,0,0,.3)">
-        <div style="padding:16px 20px;background:#b91c1c;color:#fff;border-radius:12px 12px 0 0;display:flex;align-items:center;gap:8px">
-          <span style="font-size:18px">⚠️</span>
-          <div>
-            <div style="font-size:15px;font-weight:800">SAP 납품분할 중 오류 발생 — 중단되었습니다</div>
-            <div style="font-size:12px;opacity:.9;margin-top:2px">정상 ${doneCnt}건 처리 후 오류 발생 · 미처리 ${pendCnt}건 (롤백 없음 — 처리된 분할은 유지됨)</div>
-          </div>
+      <div style="background:#fff;border-radius:12px;max-width:760px;width:92%;max-height:84vh;overflow:auto;box-shadow:0 20px 60px rgba(0,0,0,.3)">
+        <div style="padding:16px 20px;background:#b91c1c;color:#fff;border-radius:12px 12px 0 0">
+          <div style="font-size:15px;font-weight:800">⚠️ SAP 납품분할 실패 ${report.failed.length}건</div>
+          <div style="font-size:12px;opacity:.9;margin-top:2px">배차저장은 완료됐고, 나머지 납품문서 ${report.done.length}건은 정상 분할됐습니다.</div>
         </div>
         <div style="padding:16px 20px">
+          ${report.wmsErr ? `<p style="margin:0 0 10px;font-size:13px;color:#b91c1c;font-weight:700">분할된 문서의 WMS 반영도 실패했습니다: ${esc(report.wmsErr)}</p>` : ''}
           <p style="margin:0 0 10px;font-size:13px;color:#334155">
-            아래 표에서 <b style="color:#059669">✅ 정상 처리</b>된 납품문서와,
-            <b style="color:#dc2626">❌ 오류가 발생해 중단</b>된 납품문서,
-            그리고 <b style="color:#64748b">⏸️ 미처리</b>로 남은 납품문서를 확인하세요.
-            오류 문서의 원인을 조치한 뒤, <b>배차확정(SAP선적) 탭</b>에서 남은 납품분할/선적생성을 이어서 수행할 수 있습니다.
+            아래 문서는 기존 납품문서번호로 남아 있습니다. 원인을 조치한 뒤 <b>배차확정(SAP선적) 탭</b>에서 선적생성하면
+            다시 분할하며, 분할되지 않으면 선적은 생성되지 않습니다.
           </p>
           <table style="width:100%;border-collapse:collapse;font-size:12.5px;border:1px solid #e2e8f0">
-            <thead>
-              <tr style="background:#f1f5f9">
-                <th style="padding:7px 10px;border-bottom:2px solid #cbd5e1;width:48px">상태</th>
-                <th style="padding:7px 10px;border-bottom:2px solid #cbd5e1;text-align:left">납품문서(SVBELN)</th>
-                <th style="padding:7px 10px;border-bottom:2px solid #cbd5e1;width:64px">품목수</th>
-                <th style="padding:7px 10px;border-bottom:2px solid #cbd5e1;text-align:left">결과</th>
-              </tr>
-            </thead>
-            <tbody>${doneRows}${failRow}${pendRows}</tbody>
+            <thead><tr style="background:#f1f5f9">
+              <th style="${th}">납품문서</th><th style="${th}">분할 대상 차량</th>
+              <th style="${th};width:56px;text-align:center">품목수</th><th style="${th}">실패 사유</th>
+            </tr></thead>
+            <tbody>${failRows}</tbody>
           </table>
         </div>
         <div style="padding:12px 20px;border-top:1px solid #e2e8f0;text-align:right">
@@ -15483,8 +15359,7 @@ function psopShowSapSplitReport(report) {
                   style="padding:8px 18px;background:#1e293b;color:#fff;border:none;border-radius:6px;font-size:13px;font-weight:600;cursor:pointer">확인</button>
         </div>
       </div>
-    </div>`;
-  document.body.insertAdjacentHTML('beforeend', html);
+    </div>`);
 }
 
 /* ═══════════════════════════════════════════════════
@@ -23310,8 +23185,7 @@ async function psopSaveDispatch() {
     //   배차저장은 TMS 로컬 분할만 수행하므로, SAP 납품분할(Z_TMS_DELIVERY_SPLIT)이
     //   필요한 대상(server: sap_split_targets)을 SVBELN(원본 납품문서) 단위로 순차
     //   호출하여 SAP 에 반영한다. (미연동 모드에서는 SAP RFC 미호출 → 건너뜀)
-    //   정책(사용자 확정): 롤백 없음 / 오류 발생 문서에서 '중단' / 어디까지 정상·어디서
-    //   중단됐는지 상세 리포팅(psopShowSapSplitReport).
+    //   한 문서가 실패해도 나머지는 계속 진행하고 실패한 문서만 모아 표시한다.
     if (!_offline) {
       try {
         await psopApplySaveSapSplit(payload.sap_split_targets || []);
