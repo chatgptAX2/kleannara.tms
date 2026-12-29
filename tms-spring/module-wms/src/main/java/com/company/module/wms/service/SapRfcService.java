@@ -1466,6 +1466,7 @@ public class SapRfcService {
                 itemSum += toLongOr0(r.get("ITEM_CNT"));
             }
             log.info("[SAP-list] 조회 결과: 차량 {}건, 납품문서 행 {}건", rows.size(), itemSum);
+            attachMissingItems(rows, rqFrom, rqTo);
 
             // ── 차량유형 코드/명칭 정규화 (Flask 로직 이식) ──
             for (Map<String, Object> d : rows) {
@@ -1498,6 +1499,50 @@ public class SapRfcService {
 
             return Map.of("ok", true, "rows", rows, "total", rows.size());
         } catch (Exception e) { return errMap(e); }
+    }
+
+    /** 배차상세(D)에는 있으나 목록에서 빠진 품목을 사유와 함께 각 차량의 MISSING_ITEMS 에 담는다. (SELECT 전용) */
+    private void attachMissingItems(List<Map<String, Object>> rows, String rqFrom, String rqTo) {
+        try {
+            Map<String, List<String>> missing = new HashMap<>();
+            List<String> nos = rows.stream().map(r -> str(r.get("STDLNR"))).collect(Collectors.toList());
+            for (int from = 0; from < nos.size(); from += 900) {
+                List<String> part = nos.subList(from, Math.min(from + 900, nos.size()));
+                for (Map<String, Object> d : wmsJdbc.queryForList(
+                        "SELECT d.DISPATCH_NO, d.SVBELN, d.QTSHPO, d.SHPOKY, d.SHPOIT, " +
+                        "  SI.SHPOKY AS X_SHPOKY, SI.STATIT, SI.STDLNR, xh.RQSHPD, " +
+                        "  CASE WHEN " + LIVE_ROW_SQL + " THEN 1 ELSE 0 END AS LIVE, " +
+                        "  CASE WHEN EXISTS (SELECT 1 FROM KNRAWMS.TMS_PS_DISPATCH_SPLIT sp " +
+                        "                      JOIN KNRAWMS.TMS_SHPDI ni ON ni.SVBELN = TRIM(sp.NEW_SVBELN) " +
+                        "                     WHERE TRIM(sp.STDLNR) = d.DISPATCH_NO AND TRIM(sp.NEW_SVBELN) = TRIM(d.SVBELN) " +
+                        "                       AND TRIM(ni.STDLNR) IS NULL AND ni.STATIT NOT IN ('FCO','FCN')) " +
+                        "       THEN 1 ELSE 0 END AS INHERITED " +
+                        "FROM KNRAWMS.TMS_PS_DISPATCH_D d " +
+                        "LEFT JOIN KNRAWMS.TMS_SHPDI SI ON SI.SHPOKY = TRIM(TO_CHAR(d.SHPOKY)) AND SI.SHPOIT = TRIM(TO_CHAR(d.SHPOIT)) " +
+                        "LEFT JOIN KNRAWMS.TMS_SHPDH xh ON xh.SHPOKY = SI.SHPOKY " +
+                        "WHERE d.DISPATCH_NO IN (" + placeholders(part.size()) + ")", part.toArray())) {
+                    if (toLongOr0(d.get("INHERITED")) == 1L) continue;
+                    String no = str(d.get("DISPATCH_NO")), st = str(d.get("STATIT")),
+                           std = str(d.get("STDLNR")), rq = str(d.get("RQSHPD")), why;
+                    if (str(d.get("X_SHPOKY")).isEmpty())            why = "TMS_SHPDI 에서 삭제됨";
+                    else if (st.equals("FCO") || st.equals("FCN"))    why = "WMS 취소(" + st + ")";
+                    else if (std.isEmpty())                           why = "가선적번호 해제됨";
+                    else if (!std.equals(no))                         why = "다른 가선적 " + std + " 로 변경됨";
+                    else if (toLongOr0(d.get("LIVE")) == 0L)          why = "SAP 신규문서가 WMS 에 반영되지 않음";
+                    else if ((!rqFrom.isEmpty() && rq.compareTo(rqFrom) < 0)
+                          || (!rqTo.isEmpty() && rq.compareTo(rqTo) > 0)) why = "납품요청일이 " + rq + " 로 변경됨";
+                    else continue;
+                    missing.computeIfAbsent(no, k -> new ArrayList<>()).add(str(d.get("SVBELN")) + " ("
+                        + str(d.get("SHPOKY")) + "/" + str(d.get("SHPOIT")) + ", 수량 "
+                        + toQty(d.get("QTSHPO")).toPlainString() + "): " + why);
+                }
+            }
+            for (Map<String, Object> r : rows)
+                r.put("MISSING_ITEMS", missing.getOrDefault(str(r.get("STDLNR")), Collections.emptyList()));
+            if (!missing.isEmpty()) log.warn("[SAP-list] 배차상세 대비 누락: {}", new java.util.TreeMap<>(missing));
+        } catch (Exception e) {
+            log.warn("[SAP-list] 배차상세 대조 실패(목록은 정상 반환): {}", e.getMessage());
+        }
     }
 
     /**
@@ -1974,6 +2019,11 @@ public class SapRfcService {
             rfcParams.add(p);
         }
 
+        // 수동 분할에서 분할수량 합계가 원수량과 같으면 전량분할이다. SAP 호출 전에 검증한다.
+        List<Map<String, Object>> fullPieces = new ArrayList<>();
+        String fullErr = markFullSplits(splits, rfcParams, fullPieces);
+        if (fullErr != null) return err(fullErr);
+
         // ── 요청 로그 (가독성) ──
         StringBuilder reqLog = new StringBuilder();
         reqLog.append(System.lineSeparator());
@@ -1993,9 +2043,20 @@ public class SapRfcService {
         boolean rfcOk  = Boolean.TRUE.equals(rfc.get("ok"));
         String  rfcMsg = str(rfc.get("msg"));
 
+        // 전량분할은 원본에 남는 수량이 없으므로 원본 행을 신규문서로 바꾼다(WMS 호출 전에 끝나야 한다).
+        for (Map<String, Object> p : fullPieces) renumberFullSplitRow(svbeln, p);
+
         if (!rfcOk) {
-            stdoutLog("납품분할 SAP RFC 실패 → WMS API 미호출: " + rfcMsg);
+            // SAP 는 행 단위로 커밋하므로 실패가 섞여도 성공(S)한 신규문서는 이미 존재한다. 성공분은 반영한다.
+            boolean partial = rfcParams.stream().anyMatch(p ->
+                "S".equalsIgnoreCase(str(p.get("MSGTY"))) && !str(p.get("SVBELN_O")).isBlank());
+            stdoutLog("납품분할 SAP RFC " + (partial ? "부분 실패 → 성공분만 반영: " : "실패 → WMS API 미호출: ") + rfcMsg);
+            if (partial) {
+                updateTmsSplitDocNo(svbeln, rfcParams);
+                if (!skipWmsIfc) callWmsIfc301Split(svbeln, rfcParams, detectEnv());
+            }
             Map<String, Object> r = new LinkedHashMap<>();
+            r.put("partial", partial);
             r.put("ok", false);
             r.put("error", "SAP RFC 실패: " + rfcMsg);
             r.put("rfc_msg", rfcMsg);
@@ -2057,6 +2118,68 @@ public class SapRfcService {
         r.put("tms_updated", updated);
         r.put("splits", rfcParams);   // SVBELN_O(=SHPOKY) 포함 → 프론트 로컬 갱신 + WMS flush 입력
         return r;
+    }
+
+    /**
+     * 수동 분할 요청의 품목별 합계를 TMS_SHPDI 수량과 대조해 전량분할을 찾는다.
+     * 전량이면 마지막 조각에 원본 행 키를 붙여 fullPieces 에 담는다. 배차저장 분할(dispatch_no 있음)은 대상이 아니다.
+     *
+     * @return 오류 메시지. 정상이면 null
+     */
+    private String markFullSplits(List<Map<String, Object>> splits, List<Map<String, Object>> rfcParams,
+                                  List<Map<String, Object>> fullPieces) {
+        Map<String, List<Integer>> byRow = new LinkedHashMap<>();
+        for (int i = 0; i < splits.size(); i++) {
+            String poky = str(splits.get(i).get("SHPOKY")), poit = str(splits.get(i).get("SHPOIT"));
+            if (str(rfcParams.get(i).get("DISPATCH_NO")).isEmpty() && !poky.isEmpty() && !poit.isEmpty())
+                byRow.computeIfAbsent(poky + "|" + poit, k -> new ArrayList<>()).add(i);
+        }
+        for (Map.Entry<String, List<Integer>> e : byRow.entrySet()) {
+            String[] key = e.getKey().split("\\|");
+            List<Map<String, Object>> rows = wmsJdbc.queryForList(
+                "SELECT CASE WHEN TRIM(SKUG05)='20' THEN QTYORG ELSE QTSHPO END AS QTY, STDLNR " +
+                "FROM KNRAWMS.TMS_SHPDI WHERE SHPOKY=? AND SHPOIT=?", key[0], key[1]);
+            if (rows.isEmpty()) continue;
+            BigDecimal org = toQty(rows.get(0).get("QTY")), sum = BigDecimal.ZERO;
+            for (int i : e.getValue()) sum = sum.add(toQty(rfcParams.get(i).get("SPLIT_QTY")));
+            Map<String, Object> last = rfcParams.get(e.getValue().get(e.getValue().size() - 1));
+            String label = "납품문서 " + str(last.get("SVBELN")) + " 품목 " + str(last.get("SPOSNR"));
+            int cmp = sum.compareTo(org);
+            if (cmp > 0) return label + ": 분할수량 합계(" + sum.toPlainString() + ")가 현재 수량("
+                + org.toPlainString() + ")보다 많습니다. 재조회 후 다시 시도하세요.";
+            if (cmp < 0) continue;
+            String stdlnr = str(rows.get(0).get("STDLNR"));
+            if (!stdlnr.isEmpty()) return label + ": 가선적번호 " + stdlnr
+                + " 에 배차된 품목은 전량분할할 수 없습니다. 배차삭제 후 분할하세요.";
+            last.put("FULL_SHPOKY", key[0]);
+            last.put("FULL_SHPOIT", key[1]);
+            last.put("FULL_ORG_QTY", org);
+            fullPieces.add(last);
+        }
+        return null;
+    }
+
+    /** 전량분할된 원본 행을 마지막 조각의 신규문서로 바꾼다. 나머지 조각은 WMS 가 신규문서로 넣는다. */
+    private void renumberFullSplitRow(String orgSvbeln, Map<String, Object> p) {
+        String newSvbeln = str(p.get("SVBELN_O")), poky = str(p.get("FULL_SHPOKY")), poit = str(p.get("FULL_SHPOIT"));
+        if (newSvbeln.isEmpty() || !"S".equalsIgnoreCase(str(p.get("MSGTY")))) return;
+        // 조각이 여러 개면 원본 행에는 마지막 조각의 비율만 남긴다(생활용품은 QTSHPO 와 QTYORG 의 단위가 다르다).
+        BigDecimal last = toQty(p.get("SPLIT_QTY")), org = toQty(p.get("FULL_ORG_QTY"));
+        try {
+            int n = wmsJdbc.update(
+                "UPDATE KNRAWMS.TMS_SHPDI SET SVBELN=?, SPOSNR=?, SSORNU=?, SSORIT=?, " +
+                "  QTSHPO=ROUND(QTSHPO*?/?,3), QTYORG=ROUND(COALESCE(QTYORG,0)*?/?,3), LMODAT=?, LMOTIM=?, LMOUSR='WEB' " +
+                "WHERE SHPOKY=? AND SHPOIT=? AND SVBELN=? AND TRIM(STDLNR) IS NULL " +
+                "  AND NOT EXISTS (SELECT 1 FROM KNRAWMS.TMS_SHPDI n WHERE n.SVBELN=?)",
+                newSvbeln, SPLIT_NEW_POSNR, newSvbeln, SPLIT_NEW_POSNR, last, org, last, org,
+                LocalDate.now().format(YMDFORMAT), java.time.LocalTime.now().format(HMSFORMAT),
+                poky, poit, orgSvbeln, newSvbeln);
+            stdoutLog("[납품분할][전량분할" + (n == 1 ? "" : "-경고") + "] " + poky + "/" + poit
+                + " SVBELN " + orgSvbeln + "→" + newSvbeln + " (" + n + "건)");
+        } catch (Exception ex) {
+            stdoutLog("[납품분할][전량분할-오류] " + poky + "/" + poit + " SVBELN " + orgSvbeln
+                + "→" + newSvbeln + " → " + ex.getMessage());
+        }
     }
 
     /**
@@ -2538,8 +2661,9 @@ public class SapRfcService {
                     //   재갱신 방지 조건도 SHPOKY→SVBELN 기준으로 교정(멱등성 유지).
                     nPd = tmsJdbc.update(
                         "UPDATE KNRAWMS.TMS_PS_DISPATCH_D " +
-                        "   SET SVBELN=? " +                            // ★SVBELN 컬럼에만 납품문서번호 반영
-                        " WHERE DISPATCH_NO=? AND IS_SPLIT=1 " +
+                        // 품목 전량을 떼어낸 행은 IS_SPLIT=0 으로 저장되므로 고유키로 찾고 분할행으로 표시한다.
+                        "   SET SVBELN=?, IS_SPLIT=1 " +                // ★SVBELN 컬럼에만 납품문서번호 반영
+                        " WHERE DISPATCH_NO=? " +
                         "   AND SHPOIT=? " +                            // ★조각 고유 SHPOIT
                         "   AND TRIM(COALESCE(TO_CHAR(SHPOKY),''))=? " +     // ★조각 고유 SHPOKY(=원본 출하문서번호)로 1행 특정
                         "   AND (SVBELN IS NULL OR SVBELN=?) " +         // 아직 원본 SVBELN(또는 공백)인 분할행만

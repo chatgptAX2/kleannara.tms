@@ -15253,6 +15253,8 @@ async function psdApplyAutoSplitRfc() {
       const msg = (d && (d.error || d.rfc_msg || d.message))
                   || errMsg || `HTTP ${httpOk ? '200(but ok=false)' : '오류'}`;
       report.failed = { svbeln, cnt: splits.length, msg };
+      // SAP 에서 이미 성공한 품목은 WMS 반영이 필요하다.
+      if (d && d.partial) (d.splits || []).filter(s => s.MSGTY === 'S').forEach(s => wmsFlushSplits.push(s));
       stopped = true;   // 이 문서에서 중단 — 이후 문서는 미처리로 수집
     }
   }
@@ -15382,6 +15384,8 @@ async function psopApplySaveSapSplit(targets) {
       const msg = (d && (d.error || d.rfc_msg || d.message))
                   || errMsg || `HTTP ${httpOk ? '200(but ok=false)' : '오류'}`;
       report.failed = { svbeln, cnt: splits.length, msg };
+      // SAP 에서 이미 성공한 품목은 WMS 반영이 필요하다.
+      if (d && d.partial) (d.splits || []).filter(s => s.MSGTY === 'S').forEach(s => wmsFlushSplits.push(s));
       stopped = true;   // 이 문서에서 중단 — 이후 문서는 미처리로 수집
     }
   }
@@ -16251,6 +16255,11 @@ async function psopLoadSapList() {
     _sapSyncButtons();
     await _sapRenderLeft();
     _sapRenderRightPrompt();
+    const missRows = _sapState.rows.filter(r => (r.MISSING_ITEMS || []).length);
+    if (missRows.length) {
+      const missCnt = missRows.reduce((s, r) => s + r.MISSING_ITEMS.length, 0);
+      showToast(`⚠️ 배차저장 후 빠진 품목 ${missCnt}건 — ${missRows[0].STDLNR}: ${missRows[0].MISSING_ITEMS[0]}`);
+    }
     document.getElementById('sap-stat-total').textContent = _sapState.rows.length;
     document.getElementById('sap-stat-sel').textContent   = 0;
     // 총 KG 합계 업데이트
@@ -16415,7 +16424,8 @@ async function _sapRenderLeft() {
       qtshpo:   `<td class="num" style="white-space:nowrap">${qtyTxt}</td>`,
       uomkey:   `<td class="center" style="white-space:nowrap">${uomTxt}</td>`,
       totalkg:  `<td class="num" style="white-space:nowrap">${kg}</td>`,
-      svbeln:   `<td class="center"><span class="psd-car-badge" style="background:#37474f;color:#b0bec5" title="SAP 납품문서 ${r.SVBELN_CNT}건">${r.ITEM_CNT}건</span></td>`,
+      svbeln:   `<td class="center"><span class="psd-car-badge" style="background:#37474f;color:#b0bec5" title="SAP 납품문서 ${r.SVBELN_CNT}건">${r.ITEM_CNT}건</span>${(r.MISSING_ITEMS||[]).length
+                  ? `<span title="배차저장 후 빠진 품목&#10;${r.MISSING_ITEMS.join('&#10;')}" style="display:block;font-size:10px;font-weight:700;color:#dc2626;cursor:help">누락 ${r.MISSING_ITEMS.length}</span>` : ''}</td>`,
       loadview: `<td class="center"><button class="psd-img-btn" title="적재 3D 시각화"
           onclick="event.stopPropagation();_sapShowLoadImage('${r.STDLNR}','${cartype}','${carclassCd}')">🖼 3D보기</button></td>`,
     };
@@ -22750,6 +22760,7 @@ function psopOpenSplitModal(items) {
           분할할 납품문서를 선택하고 분할수량을 입력하세요.<br>
           한 아이템을 <b>여러 수량으로 동시 분할</b>하려면 <b>＋추가</b> 버튼으로 분할수량 행을 추가하세요.<br>
           분할 후 원본 문서는 <b>잔량</b>으로 유지되고, 분할된 수량은 <b>신규 납품문서번호</b>로 채번됩니다.<br>
+          원수량을 모두 입력하면 <b>전량분할</b>되어 원본 수량은 0이 되고 신규 번호만 남습니다.<br>
           <span style="color:var(--primary);font-size:10px">예) 2004335315 → 2004335315-S01, S02 ...</span>
         </div>
         <div style="overflow-x:auto">
@@ -22830,8 +22841,10 @@ function psopBuildSplitRow(it, idx, isFirst) {
                data-shpoky="${it.SHPOKY||''}" data-shpoit="${it.SHPOIT||''}"
                data-skukey="${it.SKUKEY||''}" data-desc="${(it.DESC01||'').replace(/"/g,'&quot;')}"
                data-uom="${uom}"
-               placeholder="분할수량" min="1" max="${orgQty-1}" step="1"
+               placeholder="분할수량" min="0.001" max="${orgQty}" step="any"
                oninput="psopSplitCalcRem(${idx})">
+        ${psopState._splitOffline ? '' : `<button type="button" class="psd-btn" style="padding:2px 6px;font-size:11px"
+               title="남은 수량을 모두 입력" onclick="psopSplitFillRest(this,${idx})">전량</button>`}
       </td>
       <td class="split-narrow" style="text-align:right;color:var(--text3)" data-rem-idx="${idx}">-</td>
       <td class="split-narrow">${uom}</td>
@@ -22874,12 +22887,22 @@ function psopSplitCalcRem(idx) {
   const orgQty = parseFloat(inputs[0].dataset.org||0);
   let sum = 0;
   inputs.forEach(inp => { sum += parseFloat(inp.value||0) || 0; });
-  const rem = orgQty - sum;
+  const rem = Math.round((orgQty - sum) * 1000) / 1000;   // 소수 수량의 부동소수 오차 제거
   const cells = [...document.querySelectorAll(`[data-rem-idx="${idx}"]`)];
   cells.forEach(c => {
-    c.textContent = rem > 0 ? psopFmtNum(rem) : (rem === 0 ? '0' : '⚠️ 초과');
+    c.textContent = rem > 0 ? psopFmtNum(rem) : (rem === 0 ? '0 (전량)' : '⚠️ 초과');
     c.style.color = rem >= 0 ? 'var(--text3)' : 'var(--danger)';
   });
+}
+
+/** 이 입력칸을 같은 아이템의 남은 수량으로 채운다 */
+function psopSplitFillRest(btn, idx) {
+  const inp = btn.closest('td').querySelector('.psd-split-qty-input');
+  const others = [...document.querySelectorAll(`.psd-split-qty-input[data-idx="${idx}"]`)]
+    .filter(x => x !== inp).reduce((s, x) => s + (parseFloat(x.value) || 0), 0);
+  const rest = Math.round((parseFloat(inp.dataset.org || 0) - others) * 1000) / 1000;
+  inp.value = rest > 0 ? rest : '';
+  psopSplitCalcRem(idx);
 }
 
 async function psopExecuteSplit() {
@@ -22888,7 +22911,7 @@ async function psopExecuteSplit() {
   const checkedIdxs = new Set([...checked].map(c => parseInt(c.dataset.idx)));
 
   // ── 1) 아이템(idx) 단위로 분할수량 입력 수집 (한 아이템에 여러 분할행 가능) ──
-  //    한 아이템의 분할수량 '합계'가 원수량 미만이어야 함 (원본 잔량 ≥ 1).
+  //    한 아이템의 분할수량 '합계'는 원수량 이하. 같으면 전량분할(원본 수량 0).
   const byIdx = new Map();   // idx → { org_qty, svbeln, sposnr, skukey, desc01, _shpoky, _shpoit, qtys:[] }
   inputs.forEach(inp => {
     const idx = parseInt(inp.dataset.idx);
@@ -22912,12 +22935,18 @@ async function psopExecuteSplit() {
 
   if (!byIdx.size) { showToast('분할할 항목을 입력하세요.'); return; }
 
-  // ── 2) 아이템별 검증: 분할수량 합계 < 원수량 ──
+  // ── 2) 아이템별 검증: 분할수량 합계 <= 원수량 (미연동은 신규번호가 없어 전량분할 불가) ──
   const splitRows = [];   // {SVBELN,SPOSNR,skukey,desc01,org_qty,split_qty,_shpoky,_shpoit}
   for (const [idx, g] of byIdx.entries()) {
-    const sum = g.qtys.reduce((a,b)=>a+b, 0);
-    if (sum >= g.org_qty) {
-      showToast(`아이템 ${g.sposnr||idx}: 분할수량 합계(${psopFmtNum(sum)})가 원수량(${psopFmtNum(g.org_qty)}) 이상입니다.`);
+    const sum = Math.round(g.qtys.reduce((a,b)=>a+b, 0) * 1000) / 1000;
+    const isFull = sum === Math.round(g.org_qty * 1000) / 1000;
+    if (sum > g.org_qty && !isFull || (isFull && psopState._splitOffline)) {
+      showToast(`아이템 ${g.sposnr||idx}: 분할수량 합계(${psopFmtNum(sum)})가 원수량(${psopFmtNum(g.org_qty)}) ${isFull ? '이상' : '초과'}입니다.`);
+      return;
+    }
+    const src = psopSplitItems[idx] || {};
+    if (isFull && (String(src.STDLNR || '').trim() || String(src.TEMP_NO || '').trim())) {
+      showToast(`아이템 ${g.sposnr||idx}: 배차(임시배차 포함)된 품목은 전량분할할 수 없습니다. 배차를 취소한 뒤 분할하세요.`);
       return;
     }
     // 각 분할수량을 개별 split 로우로 전개
