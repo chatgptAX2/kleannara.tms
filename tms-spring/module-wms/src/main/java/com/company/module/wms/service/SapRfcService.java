@@ -318,6 +318,8 @@ public class SapRfcService {
         //   을 2번 분할 요청하면 두 번째는 원본 수량이 소진돼 'E: 분할수량이 실제 납품수량보다
         //   많습니다' 를 유발한다. 동일 (STDLNR,SVBELN) 재분할을 스킵해 이중 분할을 막는다.
         java.util.Set<String> preSplitDone = new java.util.HashSet<>();
+        // 분할에 실패한 공유 문서(SVBELN → 사유). 이 문서로 선적하면 다른 차량 품목까지 실린다.
+        Map<String, String> preSplitFailed = new LinkedHashMap<>();
         if (autoSplit && !svbelnToStdlnrs.isEmpty()) {
             for (Map.Entry<String, java.util.LinkedHashSet<String>> e : svbelnToStdlnrs.entrySet()) {
                 String sharedSv = e.getKey();
@@ -332,48 +334,14 @@ public class SapRfcService {
                 }
                 if (ownerStdlnrs.size() <= 1) continue;   // 공유 아님 → 분할 불필요
 
-                // ★[핵심 수정] '첫 가선적 원본유지' 는 그 가선적이 이 SVBELN 의 '전 품목'을
-                //   단독 소유할 때만 성립한다. 원지 롤 분할이 '품목(SHPOIT) 단위'로 일어나면
-                //   하나의 납품문서가 여러 가선적에 품목별로 쪼개진다(예: 0824047952 →
-                //   000010=133T, 000030/000040=134T). 이때 첫 가선적(133T)을 원본유지로 두고
-                //   선적을 만들면 '납품문서 전체(000010/000030/000040)에 선적이 걸려' 뒤이은
-                //   134T 의 품목 분할이 'E:수량변경 실패' 로 거부된다.
-                //   → 이 SVBELN 의 '전체 품목 수' 와 '첫 가선적이 보유한 품목 수' 를 비교하여,
-                //     첫 가선적이 전 품목을 소유하지 않으면(= 품목 단위로 쪼개진 경우) 첫 가선적도
-                //     포함해 '모든 가선적이 자기 품목만' 분할한다. 그러면 원본 SVBELN 은 어느
-                //     선적에도 걸리지 않고 비워져, 각 가선적이 고유 신규 SVBELN 을 갖는다.
-                int splitFromIdx = 1;   // 기본: 첫 가선적 원본유지(2번째부터 분할)
-                try {
-                    Long totalItemCnt = wmsJdbc.queryForObject(
-                        "SELECT COUNT(*) FROM KNRAWMS.TMS_SHPDI WHERE SVBELN=?",
-                        Long.class, sharedSv);
-                    Long firstOwnerItemCnt = wmsJdbc.queryForObject(
-                        "SELECT COUNT(*) FROM KNRAWMS.TMS_SHPDI WHERE SVBELN=? AND STDLNR=?",
-                        Long.class, sharedSv, ownerStdlnrs.get(0));
-                    long total = totalItemCnt == null ? 0L : totalItemCnt;
-                    long firstCnt = firstOwnerItemCnt == null ? 0L : firstOwnerItemCnt;
-                    if (total > 0 && firstCnt < total) {
-                        // 첫 가선적이 전 품목을 단독 소유하지 않음(품목 단위 분할) → 첫 가선적도 분할
-                        splitFromIdx = 0;
-                        stdoutLog("[shipment-create][사전분할] 공유 SVBELN=" + sharedSv
-                                + " 는 품목 단위로 쪼개짐(전체품목=" + total + ", 첫가선적("
-                                + ownerStdlnrs.get(0) + ")보유=" + firstCnt
-                                + ") → 첫 가선적 포함 '모든 가선적' 자기 품목만 분할");
-                    }
-                } catch (Exception cntEx) {
-                    stdoutLog("[shipment-create][사전분할-SKIP] 품목 소유 판별 실패(기본=첫가선적유지): "
-                            + cntEx.getMessage());
-                }
+                // 한 가선적은 원본번호(잔량)를 유지하고 나머지만 분할한다. 선택하지 않은 가선적·미배차 행이
+                // 같은 문서를 쓰면 원본은 그쪽에 남아야 하므로 선택한 가선적을 모두 분할한다.
+                String keeper = chooseDocKeeper(sharedSv, ownerStdlnrs);
+                stdoutLog("[shipment-create][사전분할] 공유 SVBELN=" + sharedSv + " 보유 가선적=" + ownerStdlnrs
+                        + " → 원본유지=" + (keeper == null ? "(선택 외 보유분)" : keeper));
 
-                if (splitFromIdx == 1) {
-                    stdoutLog("[shipment-create][사전분할] 공유 SVBELN=" + sharedSv
-                            + " 보유 가선적=" + ownerStdlnrs
-                            + " → 첫 가선적(" + ownerStdlnrs.get(0) + ") 원본유지, 나머지 사전분할");
-                }
-
-                // splitFromIdx 번째 가선적부터 사전 분할 (품목단위 분할이면 0=첫 가선적 포함)
-                for (int i = splitFromIdx; i < ownerStdlnrs.size(); i++) {
-                    String splitStdlnr = ownerStdlnrs.get(i);
+                for (String splitStdlnr : ownerStdlnrs) {
+                    if (splitStdlnr.equals(keeper)) continue;
                     // [가드] 동일 (STDLNR,원본SVBELN) 재분할 스킵 — 이중 분할로 인한 수량초과 방지
                     String dedupKey = splitStdlnr + "|" + sharedSv;
                     if (!preSplitDone.add(dedupKey)) {
@@ -391,6 +359,7 @@ public class SapRfcService {
                     summ.put("msg", sp.get("msg"));
                     summ.put("mock", sp.get("mock"));
                     preSplitSummary.add(summ);
+                    if (!Boolean.TRUE.equals(sp.get("ok"))) preSplitFailed.put(sharedSv, splitStdlnr + ": " + str(sp.get("msg")));
 
                     if (Boolean.TRUE.equals(sp.get("ok"))) {
                         stdoutLog("[shipment-create][사전분할-성공] stdlnr=" + splitStdlnr
@@ -449,6 +418,17 @@ public class SapRfcService {
                     stdoutLog("[shipment-create][SKIP] stdlnr=" + stdlnr + " SVBELN 없음");
                     row.put("ok", false);
                     row.put("message", "SAP납품문서(SVBELN)가 없습니다.");
+                    results.add(row);
+                    continue;
+                }
+
+                String unsplit = vbelnList.stream().filter(preSplitFailed::containsKey)
+                    .map(sv -> sv + " (" + preSplitFailed.get(sv) + ")").collect(Collectors.joining(", "));
+                if (!unsplit.isEmpty()) {
+                    stdoutLog("[shipment-create][사전분할-차단] stdlnr=" + stdlnr + " " + unsplit);
+                    row.put("ok", false);
+                    row.put("svbeln_cnt", vbelnList.size());
+                    row.put("message", "여러 차량이 함께 쓰는 납품문서의 SAP 분할에 실패하여 선적생성을 중단했습니다: " + unsplit);
                     results.add(row);
                     continue;
                 }
@@ -865,6 +845,25 @@ public class SapRfcService {
             if (mapped.contains(sv) || toLongOr0(r.get("ALIVE")) == 0L) docs.missing.add(sv);
         }
         return docs;
+    }
+
+    /**
+     * 공유 납품문서의 원본번호를 유지할 가선적. 품목이 가장 많이 걸친 가선적이 유지해야 수량이 0이 되는
+     * 품목이 가장 적다. owners 밖에도 이 문서의 행이 있으면 null(원본은 그쪽에 남는다).
+     */
+    private String chooseDocKeeper(String svbeln, List<String> owners) {
+        Map<String, java.util.Set<String>> items = new HashMap<>();
+        for (Map<String, Object> r : wmsJdbc.queryForList(
+                "SELECT STDLNR, COALESCE(TRIM(SPOSNR), TRIM(SHPOIT)) AS POSNR FROM KNRAWMS.TMS_SHPDI " +
+                "WHERE SVBELN=? AND STATIT NOT IN ('FCO','FCN')", svbeln)) {
+            String no = str(r.get("STDLNR"));
+            if (!owners.contains(no)) return null;
+            items.computeIfAbsent(no, k -> new java.util.HashSet<>()).add(str(r.get("POSNR")));
+        }
+        String keeper = null;
+        for (String no : owners)
+            if (items.containsKey(no) && (keeper == null || items.get(no).size() > items.get(keeper).size())) keeper = no;
+        return keeper;
     }
 
     /** 분할 매핑상 이 가선적번호로 승계되는 신규 납품문서번호. sapList 와 같이 문서당 MAX(STDLNR) 1건. */

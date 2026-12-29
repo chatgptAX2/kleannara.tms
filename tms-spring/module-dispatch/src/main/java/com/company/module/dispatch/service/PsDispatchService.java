@@ -2534,25 +2534,27 @@ public class PsDispatchService {
     }
 
     /**
-     * 한 납품문서의 서로 다른 품목이 여러 차량에 실리면, 한 차량만 원본번호를 유지하고 나머지 차량의
-     * 품목은 전량 SAP 분할 대상에 추가한다. (SAP 선적은 납품문서 단위라 번호를 공유하면 선적할 수 없다)
+     * 한 납품문서를 여러 차량이 나눠 실으면 한 차량은 원본번호(잔량)를 유지하고 나머지만 SAP 분할한다.
+     * (SAP 선적은 납품문서 단위라 번호를 공유하면 선적할 수 없다)
      *
-     * <p>원본은 이전에 저장된 차량이 있으면 그 차량이, 없으면 품목이 가장 많은 차량이 유지한다.
-     * SAP 는 요청 1행마다 새 문서를 만들므로 신규문서 수가 가장 적어진다. 생활용품(SKUG05=20)은 제외한다.</p>
+     * <p>원본에 품목이 가장 많이 걸친 차량이 원본을 유지해야 수량이 0이 되는 품목이 가장 적다. 그 차량의
+     * 수량분할 조각이 이미 대상에 있으면 뺀다. 이번 저장 밖의 차량·미배차 행이 같은 문서를 쓰면 조각은
+     * 그대로 분할하고, 이전에 저장된 차량이 원본을 유지한다. 생활용품(SKUG05=20)은 제외한다.</p>
      */
     private void addSharedDocTargets(List<String> saved, List<Map<String, Object>> targets) {
         if (saved.isEmpty()) return;
         tmsEm.flush();
-        Set<String> already = new HashSet<>();   // 수량분할로 이미 신규번호를 받을 조각
-        for (Map<String, Object> t : targets) already.add(str(t.get("NEW_SHPOKY")) + "|" + str(t.get("NEW_SHPOIT")));
+        Set<String> pieces = new HashSet<>();   // 수량분할로 이미 대상에 담긴 조각
+        for (Map<String, Object> t : targets) pieces.add(str(t.get("NEW_SHPOKY")) + "|" + str(t.get("NEW_SHPOIT")));
 
-        Map<String, Map<String, List<Object[]>>> byDoc = new LinkedHashMap<>();   // SVBELN → 가선적 → 행
+        Set<String> seen = new HashSet<>();
+        Map<String, Map<String, List<Object[]>>> byDoc = new LinkedHashMap<>();   // SVBELN → 가선적(미배차는 "") → 행
         for (int from = 0; from < saved.size(); from += 900) {
             List<String> part = saved.subList(from, Math.min(from + 900, saved.size()));
             var q = tmsEm.createNativeQuery(
                 "SELECT i.SVBELN, i.STDLNR, i.SHPOKY, i.SHPOIT, TRIM(i.SPOSNR), i.SKUKEY, i.QTSHPO " +
                 "  FROM KNRAWMS.TMS_SHPDI i " +
-                " WHERE i.STATIT NOT IN ('FCO','FCN') AND TRIM(i.STDLNR) IS NOT NULL AND TRIM(i.SVBELN) IS NOT NULL " +
+                " WHERE i.STATIT NOT IN ('FCO','FCN') AND TRIM(i.SVBELN) IS NOT NULL " +
                 "   AND COALESCE(TRIM(i.SKUG05),' ') <> '20' " +
                 "   AND i.SVBELN IN (SELECT s.SVBELN FROM KNRAWMS.TMS_SHPDI s WHERE s.STDLNR IN (" +
                 part.stream().map(x -> "?").collect(Collectors.joining(",")) + ")) " +
@@ -2561,35 +2563,62 @@ public class PsDispatchService {
             @SuppressWarnings("unchecked")
             List<Object[]> rows = q.getResultList();
             for (Object[] r : rows) {
-                if (!already.add(str(r[2]).strip() + "|" + str(r[3]).strip())) continue;
+                if (!seen.add(rowKey(r))) continue;
                 byDoc.computeIfAbsent(str(r[0]).strip(), k -> new LinkedHashMap<>())
                      .computeIfAbsent(str(r[1]).strip(), k -> new ArrayList<>()).add(r);
             }
         }
+        Set<String> keptPieces = new HashSet<>();
         byDoc.forEach((svbeln, byVeh) -> {
+            boolean outside = !saved.containsAll(byVeh.keySet());
+            byVeh.remove("");
+            if (outside) {   // 원본이 이번 저장 밖에도 남으므로 조각은 원본을 유지할 수 없다
+                byVeh.values().forEach(rs -> rs.removeIf(r -> pieces.contains(rowKey(r))));
+                byVeh.values().removeIf(List::isEmpty);
+            }
             if (byVeh.size() < 2) return;
             String keeper = byVeh.keySet().stream().filter(no -> !saved.contains(no)).findFirst().orElse(null);
             if (keeper == null) {
-                for (String no : byVeh.keySet())
-                    if (keeper == null || byVeh.get(no).size() > byVeh.get(keeper).size()) keeper = no;
+                long best = -1;
+                for (Map.Entry<String, List<Object[]>> e : byVeh.entrySet()) {
+                    long items = e.getValue().stream().map(this::sapPosnr).distinct().count();
+                    long whole = e.getValue().stream().filter(r -> !pieces.contains(rowKey(r))).count();
+                    long score = items * 100_000 + whole;   // 품목 수가 같으면 잔량을 가진 차량
+                    if (score > best) { best = score; keeper = e.getKey(); }
+                }
             }
+            int added = 0;
             for (Map.Entry<String, List<Object[]>> e : byVeh.entrySet()) {
-                if (e.getKey().equals(keeper) || !saved.contains(e.getKey())) continue;
+                if (e.getKey().equals(keeper)) {
+                    e.getValue().forEach(r -> keptPieces.add(rowKey(r)));
+                    continue;
+                }
+                if (!saved.contains(e.getKey())) continue;
                 for (Object[] r : e.getValue()) {
+                    if (pieces.contains(rowKey(r))) continue;
                     Map<String, Object> t = new LinkedHashMap<>();
                     t.put("SVBELN",      svbeln);
-                    t.put("SPOSNR",      firstNonBlank(str(r[4]), str(r[3])).strip());
+                    t.put("SPOSNR",      sapPosnr(r));
                     t.put("SKUKEY",      str(r[5]));
                     t.put("split_qty",   toQty(r[6]));
                     t.put("dispatch_no", e.getKey());
                     t.put("NEW_SHPOKY",  str(r[2]).strip());
                     t.put("NEW_SHPOIT",  str(r[3]).strip());
                     targets.add(t);
+                    added++;
                 }
             }
-            log.info("[PsDispatch] 공유 납품문서 {} — 원본유지={}, 차량={}", svbeln, keeper, byVeh.keySet());
+            if (added > 0) log.info("[PsDispatch] 공유 납품문서 {} — 원본유지={}, 차량={}, 추가분할={}건",
+                                    svbeln, keeper, byVeh.keySet(), added);
         });
+        targets.removeIf(t -> keptPieces.contains(str(t.get("NEW_SHPOKY")) + "|" + str(t.get("NEW_SHPOIT"))));
     }
+
+    /** addSharedDocTargets 조회행의 고유키(SHPOKY|SHPOIT) */
+    private String rowKey(Object[] r) { return str(r[2]).strip() + "|" + str(r[3]).strip(); }
+
+    /** addSharedDocTargets 조회행의 SAP 품목번호 */
+    private String sapPosnr(Object[] r) { return firstNonBlank(str(r[4]), str(r[3])).strip(); }
 
     /** 수량 최소단위 — SAP 납품수량(LFIMG)과 같은 소수 3자리. */
     private static final BigDecimal QTY_UNIT = new BigDecimal("0.001");
