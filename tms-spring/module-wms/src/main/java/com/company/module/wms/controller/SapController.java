@@ -114,6 +114,12 @@ public class SapController {
         return ResponseEntity.ok(sapService.psAuto(body));
     }
 
+    // ── 저장 전(수동·편집) 배차의 원지 적재 배치 — 적재뷰 미리보기용 ──
+    @PostMapping("/ps-dispatch/load-layout")
+    public ResponseEntity<Map<String, Object>> psLoadLayout(@RequestBody Map<String, Object> body) {
+        return ResponseEntity.ok(sapService.psLoadLayout(body));
+    }
+
     // NOTE: POST /ps-dispatch/load-for-edit 는 PsDispatchController 에서 처리
     //       (실제 운영 스키마 DISPATCH_NO 기반, dispatch_nos 입력 / vehicles·search_rows 반환)
 

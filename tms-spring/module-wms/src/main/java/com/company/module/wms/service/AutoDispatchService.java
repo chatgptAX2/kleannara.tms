@@ -580,6 +580,7 @@ public class AutoDispatchService {
         appliedConstraints.put("ROLL_HEIGHT_MARGIN_M",  cp.rollHeightMarginM);
         appliedConstraints.put("ROLL_PALLET_APPLY_YN",  cp.rollPalletApply);
         appliedConstraints.put("ROLL_PALLET_DEDUCT_M",  cp.rollPalletDeductM);
+        appliedConstraints.put("ROLL_TIER_PALLET_YN",   cp.rollTierPallet);   // 원지 다단 적재 시 단 사이 파렛트
         // 판지 파레트 차감 + 합짐 제약 (3D뷰/미리보기 전달용)
         appliedConstraints.put("BOARD_PALLET_APPLY_YN",  cp.boardPalletApply);
         appliedConstraints.put("BOARD_PALLET_DEDUCT_M",  cp.boardPalletDeductM);
@@ -760,6 +761,8 @@ public class AutoDispatchService {
             //   판지 배치/합짐은 프런트 _lvComputePlacement 가 이 제약으로 산출한다.
             Map<String, Object> appliedConstraints = new LinkedHashMap<>();
             appliedConstraints.put("MAX_BOARD_HEIGHT_M",   cp.maxBoardHeightM);
+            appliedConstraints.put("ROLL_TIER_PALLET_YN",  cp.rollTierPallet);    // 원지 다단 적재 시 단 사이 파렛트
+            appliedConstraints.put("ROLL_PALLET_DEDUCT_M", cp.rollPalletDeductM);
             appliedConstraints.put("BOARD_MAX_STACK_TIER", cp.boardMaxStack);
             appliedConstraints.put("BOARD_SOK_STACK_YN",   cp.boardSokStack);     // 속단위끼리 합짐(다단적재)
             appliedConstraints.put("BOARD_SOK_MAX_ITEMS",  cp.boardSokMaxItems);
@@ -777,10 +780,26 @@ public class AutoDispatchService {
         }
     }
 
+    /** 자동배차가 쓰는 PS 프로파일(활성 목적식에 연결된 것). 적재뷰가 다른 프로파일의 제약을 읽지 않게 한다.
+     *  선택 규칙은 DispatchConfigApiService.objActive 와 같다. 못 찾으면 null(첫 활성 프로파일). */
+    private Integer activeObjectiveProfileId() {
+        try {
+            List<Map<String, Object>> rows = tmsJdbc.queryForList(
+                "SELECT p.PROFILE_ID FROM KNRAWMS.TMS_DS_DISPATCH_OBJECTIVE o " +
+                "JOIN KNRAWMS.TMS_DS_DISPATCH_PROFILE p ON p.OBJECTIVE = o.OBJ_CODE AND COALESCE(p.SCOPE,'PS')='PS' " +
+                "WHERE o.ACTIVE_YN='Y' AND COALESCE(o.SCOPE,'PS')='PS' " +
+                "ORDER BY o.OBJ_ID, CASE WHEN p.ACTIVE_YN='Y' THEN 0 ELSE 1 END, p.PROFILE_ID");
+            return rows.isEmpty() ? null : toInt(rows.get(0).get("PROFILE_ID"));
+        } catch (Exception e) {
+            log.warn("[적재뷰] 활성 목적식 프로파일 조회 실패(첫 활성 프로파일 사용): {}", e.getMessage());
+            return null;
+        }
+    }
+
     /** computeLoadLayout 전용 — 활성/지정 프로파일의 제약조건을 ConstraintParams 로 구성.
      *  (runAuto 의 profile→set→const 로드 로직과 동일 규칙, 배차 실행 없이 파라미터만 산출) */
     private ConstraintParams loadConstraintParamsForLayout(Integer profileId) {
-        Map<String, Object> prof = loadProfile(profileId);
+        Map<String, Object> prof = loadProfile(profileId != null ? profileId : activeObjectiveProfileId());
         if (prof == null) return buildConstraintParams(new LinkedHashMap<>());  // 기본값
         long pid = toLong(prof.get("PROFILE_ID"), 0L);
 
@@ -947,12 +966,10 @@ public class AutoDispatchService {
                 //              (ROLL_3D_CHECK_YN=N 이면 중량 기준 상한만 사용)
                 //  ※ 최종 분할단위는 위 상한들과 totalRolls 중 최솟값. 조각이 그래도 3D에
                 //    안 담기면 뒤단(차량선정)에서 업그레이드/재분할로 최종 방어한다.
-                final double TIER_GAP_M_SPLIT = 0.030; // 단 사이 물리 간격(3D 검증과 동일 30mm)
                 double rollWmSplit = rollWidthMm(it, skumaMap, sk) / 1000.0;
                 double effHSplit   = rollEffH(bigCar, pi.forkliftYn, vehInfo, cp);
                 if (cp.rollMaxHeightM > 0) effHSplit = Math.min(effHSplit, cp.rollMaxHeightM);
-                int effStack = Math.max(1, Math.min(cp.maxStack,
-                        rollWmSplit > 0 ? (int)((effHSplit + TIER_GAP_M_SPLIT) / (rollWmSplit + TIER_GAP_M_SPLIT)) : 1));
+                int effStack = cp.rollTiersWithin(effHSplit, rollWmSplit);
                 // 1차 상한: 다단 1단정원(maxRc×effStack) 과 중량기준 중 작은 값
                 int maxRcStacked = maxRc > 0 ? maxRc * effStack : totalRolls;
                 int chunkRolls   = Math.min(Math.min(maxRcStacked, rollsByKg), totalRolls);
@@ -1285,7 +1302,7 @@ public class AutoDispatchService {
             boolean rollHeightBlocked = false;   // 원지 높이초과 배차 차단 플래그
             double  rollBlockedStackH = 0.0;     // 차단 사유 표시용(필요 적재높이)
             double  rollBlockedCapH   = 0.0;     // 차단 사유 표시용(가용 상한)
-            final double TIER_GAP_M   = 0.030;   // 단 사이 물리 간격(3D 검증과 동일 30mm)
+            final double TIER_GAP_M   = cp.rollTierGapM();   // 단 사이 간격(3D 검증과 동일)
             for (Map<String, Object> it : b.items) {
                 String sk = str(it.get("SKUKEY"));
                 if (!isRoll(sk)) continue;
@@ -1303,13 +1320,12 @@ public class AutoDispatchService {
                 // 상한 내에서 실제로 쌓을 수 있는 단수(= 3D heightTierCap 과 동일 공식).
                 //  tiers = min(maxStack, floor((상한 + 간격)/(원지폭 + 간격))), 최소 1단.
                 double rollWm      = rollWmm / 1000.0;
-                int    actualStack = Math.max(1, Math.min(cp.maxStack,
-                        (int)((effH + TIER_GAP_M) / (rollWm + TIER_GAP_M))));
+                int    actualStack = cp.rollTiersWithin(effH, rollWm);
                 // 적재 높이 = 원지폭 × 단수 + 단간격 + 안전마진(ROLL_HEIGHT_MARGIN_M)
                 double stackH      = rollWm * actualStack + TIER_GAP_M * (actualStack - 1)
                                      + cp.rollHeightMarginM;
 
-                if (stackH > effH) {
+                if (stackH > effH + 1e-6) {
                     boolean upgraded = false;
                     for (Map<String, Object> c : carOrder) {
                         String ct = str(c.get("CARTYPE"));
@@ -1319,7 +1335,7 @@ public class AutoDispatchService {
                         //   [B-1] 혼적 그룹 단일납품처 빈은 그 납품처 상한(binMaxLoadKg) 적용.
                         if (binMaxLoadKg > 0
                             && vehInfo.getOrDefault(ct, VehInfo.EMPTY).loadKg > binMaxLoadKg) continue;
-                        if (rollEffH(ct, pi.forkliftYn, vehInfo, cp) >= stackH) {
+                        if (rollEffH(ct, pi.forkliftYn, vehInfo, cp) + 1e-6 >= stackH) {
                             notes.add("[높이업그레이드] " + vehCar + "→" + ct);
                             vehCar = ct; upgraded = true; break;
                         }
@@ -2116,7 +2132,8 @@ public class AutoDispatchService {
                 String sk = str(it.get("SKUKEY"));
                 if (!isRoll(sk)) continue;
                 double rollWmm = rollWidthMm(it, skumaMap, sk);
-                double h = rollWmm / 1000.0 * actualStack + cp.rollHeightMarginM;
+                double h = rollWmm / 1000.0 * actualStack + cp.rollHeightMarginM
+                         + (cp.rollTierPallet ? cp.rollTierGapM() * (actualStack - 1) : 0.0);
                 if (h > rollStackH) rollStackH = h;
             }
         }
@@ -3705,6 +3722,8 @@ public class AutoDispatchService {
         // 파레트 차감 적용 여부 + 차감값(m) (ROLL §2-2): FORKLIFT_YN=N 납품처에 적용
         cp.rollPalletApply   = cbool(C, "ROLL_PALLET_APPLY_YN",    true);
         cp.rollPalletDeductM = cfloat(C, "ROLL_PALLET_DEDUCT_M",   0.15);
+        // 다단 적재 시 원지 단 사이 목재 파렛트 추가 (ROLL §2-2) — N(기본)=기존 동작
+        cp.rollTierPallet    = cbool(C, "ROLL_TIER_PALLET_YN",     false);
         // ── 판지 파레트 차감 (BOARD §3-4): FORKLIFT_YN=N 납품처에 적용 (원지와 동일 취지) ──
         cp.boardPalletApply   = cbool(C, "BOARD_PALLET_APPLY_YN",   true);
         cp.boardPalletDeductM = cfloat(C, "BOARD_PALLET_DEDUCT_M",  0.15);
@@ -4034,6 +4053,23 @@ public class AutoDispatchService {
         double  rollHeightMarginM = 0.0;   // 원지 높이 안전 여유 마진(m)
         boolean rollPalletApply   = true;  // 파레트 차감 적용 여부
         double  rollPalletDeductM = 0.15;  // 파레트 차감값(m)
+        // ── 다단 적재 시 파렛트 추가 (ROLL_TIER_PALLET_YN) — 원지 전용, 판지는 미적용 ──
+        //  Y = 원지 1·2단, 2·3단 사이마다 목재 파렛트를 넣는다. 두께는 ROLL_PALLET_DEDUCT_M(미설정 0.15m).
+        boolean rollTierPallet    = false;
+
+        /** 원지 단과 단 사이 높이(m). 파렛트를 넣으면 파렛트 두께, 아니면 기존 물리 간격 30mm. */
+        double rollTierGapM() {
+            if (!rollTierPallet) return 0.030;
+            return rollPalletDeductM > 0 ? rollPalletDeductM : 0.15;
+        }
+
+        /** 높이 상한(m) 안에 쌓을 수 있는 원지 단수. 최소 1단, 최대 maxStack.
+         *  분할·정원·차량선정·3D 검증이 모두 이 식을 쓴다. */
+        int rollTiersWithin(double capM, double rollHeightM) {
+            if (rollHeightM <= 0) return 1;
+            double gap = rollTierGapM();
+            return Math.max(1, Math.min(maxStack, (int) ((capM + gap) / (rollHeightM + gap) + 1e-9)));
+        }
         // ── 판지 파레트 차감 (BOARD_PALLET_APPLY_YN / BOARD_PALLET_DEDUCT_M) — 원지와 동일 취지 ──
         //  Y = FORKLIFT_YN=N 납품처에 파레트 높이 차감 적용. 차감값(m, 기본 0.15).
         boolean boardPalletApply   = true;
@@ -4359,9 +4395,8 @@ public class AutoDispatchService {
             }
 
             // 세워 적재: 1단 높이 = 원지 높이(widthMm)+단간격. 높이가 차량 가용높이보다 작아야 2단 이상 가능.
-            final double ROLL_TIER_GAP_MM = 30.0; // 단 사이 물리 간격(시뮬레이션과 일치)
             //  heightTierCap = 차량 높이가 물리적으로 허용하는 최대 단수(Hard Cap maxStack 이내).
-            int heightTierCap = Math.max(1, Math.min(cp.maxStack, (int)((heightCapMm + ROLL_TIER_GAP_MM) / (widthMm + ROLL_TIER_GAP_MM))));
+            int heightTierCap = cp.rollTiersWithin(heightCapMm / 1000.0, widthMm / 1000.0);
 
             // ── 1단 적재 총 개수 결정 ────────────────────────────────
             //  DS_INCH MAX_COUNT(tier1Count) 가 있으면 그 값을 1단 총 개수의 상한으로 사용.
@@ -4485,6 +4520,12 @@ public class AutoDispatchService {
             // 이 레이어 실제 배치 단수(placeTiers)를 저장 → stackHeightM(높이)은 '실배치 단수' 기준.
             //  (fits·수용량은 위에서 capTiers(최대 단수)로 이미 계산됨 — 차량최소화 우선)
             layer.chosenTiers = placeTiers;
+            if (cp.rollTierPallet && placeTiers > 1) {
+                result.layerNotes.add(String.format(
+                    "[3D-원지-단사이파렛트] %d단 적재 기준 단 사이 목재 파렛트 %.0fcm × %d층 추가 → 적재높이 %.2fm",
+                    placeTiers, cp.rollTierGapM() * 100.0, placeTiers - 1,
+                    (widthMm * placeTiers) / 1000.0 + cp.rollTierGapM() * (placeTiers - 1)));
+            }
 
             // ── 프런트 시각화 동기화용 레이아웃 정보 저장 ──
             Map<String, Object> lo = new LinkedHashMap<>();
@@ -4494,6 +4535,7 @@ public class AutoDispatchService {
             lo.put("cols",        cols);
             lo.put("zigzag",      zz);
             lo.put("max_tiers",   placeTiers);
+            lo.put("tier_pallet_mm", cp.rollTierPallet ? round2(cp.rollTierGapM() * 1000.0) : 0); // 단 사이 목재 파렛트 두께(0=없음)
             lo.put("tier1_count", tier1Count);   // DS_INCH 1단 총 개수(0=기하추정)
             lo.put("use_inch",    useInch);
             lo.put("rolls",       layer.totalRolls);
@@ -4503,7 +4545,7 @@ public class AutoDispatchService {
         }
 
         final double heightCapFinal = heightCapMm; // 람다 캡처용
-        final double TIER_GAP_MM = 30.0;
+        final double TIER_GAP_MM = cp.rollTierGapM() * 1000.0;
         result.maxCapacity  = totalCap;
         // 최고 적재 높이 = 원지 폭 × 단수 + 단간격 (세워 적재)
         //  단수는 레이어별로 '확정된 단수(chosenTiers, 단수최소화 반영)'를 사용.
@@ -4512,7 +4554,7 @@ public class AutoDispatchService {
             .mapToDouble(l -> {
                 int t = (l.chosenTiers > 0)
                     ? l.chosenTiers
-                    : Math.max(1, Math.min(cp.maxStack, (int)((heightCapFinal + TIER_GAP_MM) / (l.repWidthMm + TIER_GAP_MM))));
+                    : cp.rollTiersWithin(heightCapFinal / 1000.0, l.repWidthMm / 1000.0);
                 return l.repWidthMm * t + TIER_GAP_MM * (t - 1);
             })
             .max().orElse(0) / 1000.0;
@@ -4566,13 +4608,10 @@ public class AutoDispatchService {
     private int rollEffStack(String cartype, Map<String, Object> it, String sk,
                              Map<String, SkuInfo> skumaMap, Map<String, VehInfo> vehInfo,
                              ConstraintParams cp, String forkliftYn) {
-        final double TIER_GAP_M = 0.030; // 3D 검증과 동일한 단 사이 물리 간격(30mm)
         double rollWm = rollWidthMm(it, skumaMap, sk) / 1000.0;
         double effH   = rollEffH(cartype, forkliftYn, vehInfo, cp);
         if (cp.rollMaxHeightM > 0) effH = Math.min(effH, cp.rollMaxHeightM);
-        if (rollWm <= 0) return 1;
-        return Math.max(1, Math.min(cp.maxStack,
-                (int)((effH + TIER_GAP_M) / (rollWm + TIER_GAP_M))));
+        return cp.rollTiersWithin(effH, rollWm);
     }
 
     /**

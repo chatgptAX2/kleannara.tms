@@ -144,6 +144,13 @@ public class SapService {
         }
     }
 
+    /** 저장 전 배차의 원지 적재 배치. 입력 { items, cartype } — 저장 후 적재뷰와 같은 계산을 쓴다. */
+    @SuppressWarnings("unchecked")
+    public Map<String, Object> psLoadLayout(Map<String, Object> body) {
+        return autoDispatch.computeLoadLayout(
+            (List<Map<String, Object>>) body.get("items"), String.valueOf(body.getOrDefault("cartype", "")), null);
+    }
+
     public Map<String, Object> psLoadForEdit(Map<String, Object> body) {
         Long dispHId = toLong(body.get("disp_h_id"));
         if (dispHId == null) return Map.of("ok", false, "error", "disp_h_id 필수");
