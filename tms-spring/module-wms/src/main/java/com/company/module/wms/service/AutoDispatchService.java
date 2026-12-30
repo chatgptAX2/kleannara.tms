@@ -237,6 +237,13 @@ public class AutoDispatchService {
 
         List<Map<String, Object>> allVehicles = new ArrayList<>();
 
+        // 차량 변경 후보도 전역 차종 제약(ALLOW_CARTYPE·ENTRY_TON_LIMIT)을 지키도록 미리 거른 차량 순서
+        List<Map<String, Object>> dispCars = getValidCars("", carOrder, vehInfo, allowedCartypes, ptnrInfoMap, Cbt, cp);
+        if (dispCars.isEmpty()) dispCars = carOrder;
+
+        // 차량 최소화 탐색에 쓰는 시간 상한(요청 전체). 넘으면 그때까지 찾은 가장 나은 결과를 쓴다.
+        final long minimizeDeadline = System.nanoTime() + 30_000_000_000L;
+
         // ── 납품처 제약(자동배차여부=N / 수작업=Y)으로 자동배차에서 제외된 그룹 ──
         List<Map<String, Object>> excludedGroups = new ArrayList<>();
         // ── MAX_WEIGHT_KG(개별 SKU 최대중량) 초과 경고 수집 ──
@@ -350,14 +357,6 @@ public class AutoDispatchService {
                 }
             }
 
-            // 원지 / 판지 / 기타 분류
-            List<Map<String, Object>> rollItems  = grpItems.stream().filter(it -> isRollItem(it)).collect(Collectors.toList());
-            List<Map<String, Object>> boardItems = grpItems.stream().filter(it -> isBoardItem(it)).collect(Collectors.toList());
-            List<Map<String, Object>> otherItems = grpItems.stream()
-                .filter(it -> !isRollItem(it) && !isBoardItem(it)).collect(Collectors.toList());
-
-            boolean isMixedLoad = !rollItems.isEmpty() && !boardItems.isEmpty();
-
             // ── [MAX_WEIGHT_KG] 개별 SKU 최대중량 초과 검증 (0=제한없음) ──
             //  개별 아이템 1건(또는 롤이면 1롤)의 중량이 상한을 넘으면 경고 수집.
             if (cp.maxWeightKg > 0) {
@@ -380,76 +379,24 @@ public class AutoDispatchService {
                 }
             }
 
-            // ── [B] 원지+판지 합산중량 통합 단일차량 배차 (MIX_UNIFIED_VEHICLE_YN=Y) ──
-            //  재질혼적 허용 + 원지·판지 공존 시, 두 재질의 총중량을 합산하여 그 합을
-            //  한 번에 실을 수 있는 더 큰 차량 1대로 통합 배차를 먼저 시도한다.
-            //  (예: 원지 3,162kg + 판지 106kg = 3,268kg → 5톤 1대, 3.5톤+1.4톤 2대 대신)
-            //  성공 시 원지/판지 개별 배차를 건너뛰고, 실패 시 기존 로직으로 폴백.
-            _lastUnifiedFallbackReason = null;   // 그룹 시작마다 초기화
-            if (cp.materialMix && cp.mixUnifiedVehicle && isMixedLoad) {
-                boolean unified = tryUnifiedMixedDispatch(
-                    rollItems, boardItems, dptnky, dptnm, rqshpd, validCars, vehInfo,
-                    carOrder, inchMaps, skumaMap, routeCostMap, ptnrInfoMap,
-                    objective, cp, pid, prof, isMixedGroup, isDynBlocked, pi, allVehicles);
-                if (unified) {
-                    // 통합 성공 → 이 그룹은 처리 완료 (그룹차량수 검증만 수행)
-                    int vehCountThisGroupU = allVehicles.size() - vehCountBefore;
-                    if (cp.maxVehPerGroup > 0 && vehCountThisGroupU > cp.maxVehPerGroup) {
-                        log.warn("[AutoDispatch] [통합배차] 그룹차량수 초과 {} > {}",
-                                 vehCountThisGroupU, cp.maxVehPerGroup);
-                    }
-                    continue;
+            // ── 배차: 기본 방식으로 1회 → PS '차량 최소화'이면 대수를 더 줄이는 방법을 찾는다 ──
+            DispatchCtx dx = new DispatchCtx();
+            dx.vehInfo = vehInfo;       dx.carOrder = dispCars;         dx.inchMaps = inchMaps;
+            dx.skumaMap = skumaMap;     dx.routeCostMap = routeCostMap; dx.ptnrInfoMap = ptnrInfoMap;
+            dx.allowedCartypes = allowedCartypes; dx.cbt = Cbt;         dx.objective = objective;
+            dx.cp = cp;                 dx.pid = pid;                   dx.prof = prof;
+            dx.dptnm = dptnm;           dx.rqshpd = rqshpd;             dx.isMixedGroup = isMixedGroup;
+            cp.quiet = false;
+            List<Map<String, Object>> grpVehicles = dispatchOnce(dx, grpItems, 0, 0);
+            if ("PS".equals(scope) && "MIN_VEHICLES".equals(objective)) {
+                dx.deadline = minimizeDeadline;
+                try {
+                    grpVehicles = minimizeVehicles(dx, grpItems, grpVehicles);
+                } catch (Exception mvEx) {
+                    log.warn("[차량최소화] 탐색 중 예외(기본 배차 결과 사용): {}", mvEx.getMessage());
                 }
-                // 통합 폴백됨 → 아래 재질별 개별 배차로 진행. 사유는 _lastUnifiedFallbackReason 에 보관.
             }
-
-            // ── 원지 배차 (FFD/BFD BinPacking) ───────────────────
-            int rollVehStart = allVehicles.size();
-            if (!rollItems.isEmpty()) {
-                processRollItems(rollItems, dptnky, dptnm, rqshpd, validCars, vehInfo,
-                    carOrder, inchMaps, skumaMap, routeCostMap, ptnrInfoMap,
-                    objective, cp, pid, prof, isMixedGroup, isMixedLoad, isDynBlocked,
-                    pi, allVehicles);
-            }
-            int rollVehEnd = allVehicles.size();
-
-            // ── 통합배차 폴백 사유를 이 그룹 원지 차량 노트에 부착(사용자 투명성) ──
-            //  왜 통합(1대)이 안 되고 재질별 분리 배차됐는지 결과 화면에서 바로 확인 가능.
-            if (_lastUnifiedFallbackReason != null && rollVehEnd > rollVehStart) {
-                for (int vi2 = rollVehStart; vi2 < rollVehEnd; vi2++) {
-                    Object no = allVehicles.get(vi2).get("notes");
-                    if (no instanceof List) {
-                        @SuppressWarnings("unchecked")
-                        List<String> nl = (List<String>) no;
-                        nl.add(_lastUnifiedFallbackReason);
-                    }
-                }
-                _lastUnifiedFallbackReason = null;
-            }
-
-            // ── 원지+판지 재질 혼적 (ALLOW_MATERIAL_MIX=Y) 후처리 post-fill ──
-            //  원지 차량의 여유(중량 + 바닥 길이 Y축)에 판지를 실어 별도 판지 차량 발생을
-            //  줄인다. 판지는 원지 옆 빈 바닥에 배치(원지 위 적재 아님) → 파손/3D 충돌 회피.
-            //  담지 못한 판지만 아래 processBoardItems 로 별도 배차.
-            if (cp.materialMix && isMixedLoad && rollVehEnd > rollVehStart && !boardItems.isEmpty()) {
-                boardItems = fillBoardsIntoRollVehicles(
-                    boardItems, allVehicles, rollVehStart, rollVehEnd,
-                    vehInfo, skumaMap, cp);
-            }
-
-            // ── 판지 배차 (CBM + 중량 이중 한계) ─────────────────
-            if (!boardItems.isEmpty()) {
-                processBoardItems(boardItems, dptnky, dptnm, rqshpd, validCars, vehInfo,
-                    carOrder, skumaMap, routeCostMap, ptnrInfoMap,
-                    objective, cp, pid, prof, isMixedGroup, isMixedLoad, isDynBlocked,
-                    pi, allVehicles);
-            }
-
-            // ── 기타 품목 배차 ────────────────────────────────────
-            if (!otherItems.isEmpty()) {
-                processOtherItems(otherItems, dptnky, dptnm, rqshpd, validCars, vehInfo,
-                    routeCostMap, objective, cp, pid, prof, isDynBlocked, pi, allVehicles);
-            }
+            allVehicles.addAll(grpVehicles);
 
             // ── 그룹당 최대 배차 차량 수(MAX_VEHICLES_PER_GROUP) 검증 ──
             int vehCountThisGroup = allVehicles.size() - vehCountBefore;
@@ -896,6 +843,382 @@ public class AutoDispatchService {
     }
 
     // ════════════════════════════════════════════════════════════════
+    //  차량 최소화 — 같은 그룹을 여러 방식으로 배차해 보고 가장 나은 결과를 쓴다
+    //    비교 순서: ① 실을 수 없는 차(3D·중량) 수 ② 차량 수 ③ 톤수 합 ④ 납품문서가 나뉜 수
+    //    차량 수가 기본 방식보다 늘어나는 결과는 쓰지 않는다(필요 대수만 노트로 알린다).
+    // ════════════════════════════════════════════════════════════════
+
+    /** 한 그룹을 배차할 때 공통으로 쓰는 값 */
+    private static class DispatchCtx {
+        Map<String, VehInfo> vehInfo;
+        List<Map<String, Object>> carOrder;
+        InchMaps inchMaps;
+        Map<String, SkuInfo> skumaMap;
+        Map<String, Map<String, Double>> routeCostMap;
+        Map<String, PtnrInfo> ptnrInfoMap;
+        Set<String> allowedCartypes;
+        Map<String, Map<String, Map<String, Object>>> cbt;
+        String objective, dptnm, rqshpd;
+        ConstraintParams cp;
+        long pid;
+        Map<String, Object> prof;
+        boolean isMixedGroup;
+        long deadline;            // 탐색 종료 시각(nanoTime)
+        boolean timeUp() { return System.nanoTime() - deadline > 0; }
+    }
+
+    private List<String> partnersOf(List<Map<String, Object>> items) {
+        return items.stream().map(it -> str(it.get("DPTNKY"))).distinct().collect(Collectors.toList());
+    }
+
+    /** 품목들의 납품처가 모두 허용하는 차량(큰 차부터). 없으면 빈 목록. */
+    private List<Map<String, Object>> commonCars(DispatchCtx x, List<Map<String, Object>> items) {
+        List<Map<String, Object>> cars = null;
+        for (String dk : partnersOf(items)) {
+            List<Map<String, Object>> vc = getValidCars(dk, x.carOrder, x.vehInfo, x.allowedCartypes, x.ptnrInfoMap, x.cbt, x.cp);
+            if (cars == null) { cars = new ArrayList<>(vc); continue; }
+            Set<String> cts = vc.stream().map(c -> str(c.get("CARTYPE"))).collect(Collectors.toSet());
+            cars.removeIf(c -> !cts.contains(str(c.get("CARTYPE"))));
+        }
+        return cars == null ? new ArrayList<>() : cars;
+    }
+
+    private double maxCapOf(DispatchCtx x, List<Map<String, Object>> cars) {
+        return cars.stream().mapToDouble(c -> x.vehInfo.getOrDefault(str(c.get("CARTYPE")), VehInfo.EMPTY).loadKg).max().orElse(0);
+    }
+
+    private double itemsKg(DispatchCtx x, List<Map<String, Object>> items) {
+        double kg = 0;
+        for (Map<String, Object> it : items) {
+            if (isRollItem(it)) kg += itemRollKg(it, x.skumaMap, x.cp.rollSingleKg);
+            else if (isBoardItem(it)) kg += boardKg(it, x.skumaMap);
+            else kg += dbl(it.get("KG_WEIGHT")) > 0 ? dbl(it.get("KG_WEIGHT"))
+                     : dbl(it.get("GRSWGT")) > 0 ? dbl(it.get("GRSWGT")) : dbl(it.get("QTSHPO"));
+        }
+        return kg;
+    }
+
+    /**
+     * 품목 묶음을 한 번 배차한다.
+     * @param packMode     0=기본 빈패킹, 1=3D까지 확인하며 무거운 것부터, 2=3D까지 확인하며 바닥을 많이 쓰는 것부터
+     * @param rollCarMinKg 원지 차량이 1대일 때 최소한 이 중량을 싣는 차로 고른다(판지를 함께 싣기 위함, 0=미사용)
+     */
+    private List<Map<String, Object>> dispatchOnce(DispatchCtx x, List<Map<String, Object>> srcItems,
+                                                   int packMode, double rollCarMinKg) {
+        List<Map<String, Object>> out = new ArrayList<>();
+        ConstraintParams cp = x.cp;
+        // 배차 과정에서 분할조각 수량이 합산되므로 시도마다 사본을 쓴다.
+        List<Map<String, Object>> items = new ArrayList<>();
+        for (Map<String, Object> it : srcItems) items.add(new HashMap<>(it));
+
+        List<Map<String, Object>> validCars = commonCars(x, items);
+        if (validCars.isEmpty()) {
+            validCars = x.carOrder.stream()
+                .filter(c -> x.vehInfo.getOrDefault(str(c.get("CARTYPE")), VehInfo.EMPTY).loadKg > 0)
+                .collect(Collectors.toList());
+        }
+        String dptnky = items.isEmpty() ? "" : str(items.get(0).get("DPTNKY"));
+        PtnrInfo pi = x.ptnrInfoMap.getOrDefault(dptnky, PtnrInfo.EMPTY);
+        boolean isDynBlocked = "N".equals(pi.dynamicYn);
+
+        List<Map<String, Object>> rollItems  = items.stream().filter(this::isRollItem).collect(Collectors.toList());
+        List<Map<String, Object>> boardItems = items.stream().filter(this::isBoardItem).collect(Collectors.toList());
+        List<Map<String, Object>> otherItems = items.stream()
+            .filter(it -> !isRollItem(it) && !isBoardItem(it)).collect(Collectors.toList());
+        boolean isMixedLoad = !rollItems.isEmpty() && !boardItems.isEmpty();
+
+        int prevMode = cp.packMode; double prevMin = cp.rollCarMinKg;
+        cp.packMode = packMode; cp.rollCarMinKg = rollCarMinKg;
+        try {
+            // ── 원지+판지 합산중량 통합 1대 (MIX_UNIFIED_VEHICLE_YN=Y). 실패하면 아래 재질별 배차 ──
+            _lastUnifiedFallbackReason = null;
+            boolean unified = rollCarMinKg <= 0 && cp.materialMix && cp.mixUnifiedVehicle && isMixedLoad
+                && tryUnifiedMixedDispatch(rollItems, boardItems, dptnky, x.dptnm, x.rqshpd, validCars, x.vehInfo,
+                    x.carOrder, x.inchMaps, x.skumaMap, x.routeCostMap, x.ptnrInfoMap,
+                    x.objective, cp, x.pid, x.prof, x.isMixedGroup, isDynBlocked, pi, out);
+            if (!unified) {
+                if (!rollItems.isEmpty()) {
+                    processRollItems(rollItems, dptnky, x.dptnm, x.rqshpd, validCars, x.vehInfo,
+                        x.carOrder, x.inchMaps, x.skumaMap, x.routeCostMap, x.ptnrInfoMap,
+                        x.objective, cp, x.pid, x.prof, x.isMixedGroup, isMixedLoad, isDynBlocked, pi, out);
+                }
+                // 통합 1대가 안 된 사유를 원지 차량 노트에 남긴다.
+                if (_lastUnifiedFallbackReason != null) {
+                    for (Map<String, Object> v : out) addNote(v, _lastUnifiedFallbackReason);
+                    _lastUnifiedFallbackReason = null;
+                }
+                // ── 원지 차량의 여유(중량 + 바닥)에 판지를 싣고, 남은 판지만 별도 배차 (ALLOW_MATERIAL_MIX=Y) ──
+                if (cp.materialMix && isMixedLoad && !out.isEmpty()) {
+                    boardItems = fillBoardsIntoRollVehicles(boardItems, out, 0, out.size(),
+                        x.vehInfo, x.skumaMap, x.ptnrInfoMap, cp);
+                }
+                if (!boardItems.isEmpty()) {
+                    processBoardItems(boardItems, dptnky, x.dptnm, x.rqshpd, validCars, x.vehInfo,
+                        x.carOrder, x.skumaMap, x.routeCostMap, x.ptnrInfoMap,
+                        x.objective, cp, x.pid, x.prof, x.isMixedGroup, isMixedLoad, isDynBlocked, pi, out);
+                }
+            }
+            // 기타 품목은 통합 여부와 관계없이 별도 배차한다.
+            if (!otherItems.isEmpty()) {
+                processOtherItems(otherItems, dptnky, x.dptnm, x.rqshpd, validCars, x.vehInfo,
+                    x.routeCostMap, x.objective, cp, x.pid, x.prof, isDynBlocked, pi, out);
+            }
+        } finally {
+            cp.packMode = prevMode; cp.rollCarMinKg = prevMin;
+        }
+        return out;
+    }
+
+    @SuppressWarnings("unchecked")
+    private void addNote(Map<String, Object> v, String note) {
+        if (v.get("notes") instanceof List) ((List<String>) v.get("notes")).add(note);
+    }
+
+    @SuppressWarnings("unchecked")
+    private List<Map<String, Object>> itemsOf(Map<String, Object> v) {
+        return v.get("items") instanceof List ? (List<Map<String, Object>>) v.get("items") : Collections.emptyList();
+    }
+
+    /** 배차된 차량에 실제로 실을 수 있는가(중량 + 3D). 꺼진 검증은 통과로 본다. */
+    private boolean isLoadable(DispatchCtx x, Map<String, Object> v) {
+        if (Boolean.TRUE.equals(v.get("dispatch_blocked"))) return false;
+        String ct = str(v.get("cartype"));
+        VehInfo vi = x.vehInfo.getOrDefault(ct, VehInfo.EMPTY);
+        List<Map<String, Object>> items = itemsOf(v);
+        if (vi.loadKg > 0 && itemsKg(x, items) > vi.loadKg + 0.5) return false;
+        List<Map<String, Object>> rolls  = items.stream().filter(this::isRollItem).collect(Collectors.toList());
+        List<Map<String, Object>> boards = items.stream().filter(this::isBoardItem).collect(Collectors.toList());
+        double floor = 0;
+        if (!rolls.isEmpty() && x.cp.roll3dCheck) {
+            RollPhysics3D r = verifyRolls3D(rolls, x.skumaMap, vi, x.cp, x.inchMaps, ct);
+            if (!r.fits && !r.summary.contains("스킵")) return false;
+            floor += r.usedFloorRatio;
+        }
+        if (!boards.isEmpty() && x.cp.board3dCheck) {
+            BoardPhysics3D b = verifyBoards3D(boards, x.skumaMap, vi, x.cp, str(v.get("forklift_yn")));
+            if (!b.fits && !b.summary.contains("스킵")) return false;
+            floor += b.usedFloorRatio;
+        }
+        // 원지 옆 바닥에 판지를 나란히 싣는 차량은 두 바닥 길이의 합도 적재함 안에 들어야 한다.
+        boolean stacked = "Y".equals(str(v.get("unified_dispatch_yn"))) && !x.cp.mixBoardBottomForce;
+        return stacked || !x.cp.mix3dCheck || rolls.isEmpty() || boards.isEmpty() || floor <= 102.0;
+    }
+
+    /** {차량 수, 실을 수 없는 차 수, 톤수 합(kg), 차량별 납품문서 수 합} — 작을수록 좋다. */
+    private double[] planScore(DispatchCtx x, List<Map<String, Object>> plan) {
+        double bad = 0, cap = 0, docs = 0;
+        for (Map<String, Object> v : plan) {
+            if (!isLoadable(x, v)) bad++;
+            cap += dbl(v.get("load_cap"));
+            docs += itemsOf(v).stream().map(AutoDispatchService::docKey).distinct().count();
+        }
+        return new double[]{ plan.size(), bad, cap, docs };
+    }
+
+    /** loadFirst=true: 실을 수 있는지 → 대수 → 톤수 → 문서 분할, false: 대수부터 */
+    private boolean better(double[] a, double[] b, boolean loadFirst) {
+        for (int i : loadFirst ? new int[]{1, 0, 2, 3} : new int[]{0, 1, 2, 3}) if (Math.abs(a[i] - b[i]) > 1e-6) return a[i] < b[i];
+        return false;
+    }
+
+    private double planKg(DispatchCtx x, List<Map<String, Object>> plan) {
+        return plan.stream().mapToDouble(v -> itemsKg(x, itemsOf(v))).sum();
+    }
+
+    /** 품목 묶음을 여러 방식으로 배차한 결과들 */
+    private List<List<Map<String, Object>>> tryDispatch(DispatchCtx x, List<Map<String, Object>> items, boolean withDefault) {
+        List<List<Map<String, Object>>> plans = new ArrayList<>();
+        if (withDefault) plans.add(dispatchOnce(x, items, 0, 0));
+        plans.add(dispatchOnce(x, items, 1, 0));
+        plans.add(dispatchOnce(x, items, 2, 0));
+        // 원지+판지 총중량이 한 대에 들어가면, 원지 차량을 키워 판지를 옆 바닥에 함께 싣는 방법도 본다.
+        double kg = itemsKg(x, items);
+        if (x.cp.materialMix && items.stream().anyMatch(this::isRollItem) && items.stream().anyMatch(this::isBoardItem)) {
+            List<Map<String, Object>> cars = commonCars(x, items);
+            Collections.reverse(cars);   // 작은 차부터
+            for (Map<String, Object> c : cars) {
+                double cap = x.vehInfo.getOrDefault(str(c.get("CARTYPE")), VehInfo.EMPTY).loadKg;
+                if (cap < kg) continue;
+                List<Map<String, Object>> one = dispatchOnce(x, items, 1, cap);
+                if (one.size() == 1 && isLoadable(x, one.get(0))) { plans.add(one); break; }
+            }
+        }
+        return plans;
+    }
+
+    private List<Map<String, Object>> pickBest(DispatchCtx x, List<List<Map<String, Object>>> plans, boolean loadFirst) {
+        List<Map<String, Object>> best = null; double[] bs = null;
+        for (List<Map<String, Object>> p : plans) {
+            double[] sc = planScore(x, p);
+            if (best == null || better(sc, bs, loadFirst)) { best = p; bs = sc; }
+        }
+        return best;
+    }
+
+    /** 같은 품목의 조각이 섞여 있고 그중 원본 잔량 조각이 있으면 true (한 차로 합치면 불필요한 분할이 남는다). */
+    private boolean hasRemainderPiece(List<Map<String, Object>> items) {
+        Map<String, Integer> cnt = new HashMap<>();
+        Set<String> rem = new HashSet<>();
+        for (Map<String, Object> it : items) {
+            String k = str(it.get("SHPOKY")) + "|" + str(it.get("SHPOIT"));
+            cnt.merge(k, 1, Integer::sum);
+            Integer sp = toInt(it.get("IS_SPLIT"));
+            if (sp == null || sp != 1) rem.add(k);
+        }
+        return rem.stream().anyMatch(k -> cnt.get(k) > 1);
+    }
+
+    /** 두 차량의 짐을 한 대로 합칠 수 있으면 합친다. 더 합칠 수 없을 때까지 반복한다. */
+    private List<Map<String, Object>> mergeVehicles(DispatchCtx x, List<Map<String, Object>> plan) {
+        List<Map<String, Object>> vs = new ArrayList<>(plan);
+        boolean merged = true;
+        while (merged && vs.size() > 1 && !x.timeUp()) {
+            merged = false;
+            vs.sort(Comparator.comparingDouble((Map<String, Object> v) -> dbl(v.get("total_kg"))));
+            search:
+            for (int i = 0; i < vs.size(); i++) {
+                for (int k = vs.size() - 1; k > i && !x.timeUp(); k--) {
+                    List<Map<String, Object>> u = new ArrayList<>(itemsOf(vs.get(i)));
+                    u.addAll(itemsOf(vs.get(k)));
+                    if (itemsKg(x, u) > maxCapOf(x, commonCars(x, u)) || hasRemainderPiece(u)) continue;
+                    List<Map<String, Object>> one = pickBest(x, tryDispatch(x, u, false), true);
+                    if (one.size() != 1 || !isLoadable(x, one.get(0))) continue;
+                    vs.remove(k); vs.remove(i); vs.addAll(one);
+                    merged = true;
+                    break search;
+                }
+            }
+        }
+        return vs;
+    }
+
+    private List<Map<String, Object>> minimizeVehicles(DispatchCtx x, List<Map<String, Object>> items,
+                                                       List<Map<String, Object>> base) {
+        double[] baseScore = planScore(x, base);
+        if (base.size() <= 1 && baseScore[1] == 0) return base;      // 이미 적재 가능한 1대
+        x.cp.quiet = true;   // 이하 시도는 진단 로그를 남기지 않는다(그룹 처리마다 dispatchOnce 전에 초기화)
+
+        // ── 납품처 묶는 방법 ──
+        //  동적·혼적 그룹을 통째로 처리하면 진입톤수가 가장 작은 납품처의 차량으로 전체 물량이 잘게 나뉜다.
+        //  → 통째로 / 납품처별로 / 진입톤수 경계에서 나눠 각각 배차해 비교한다.
+        List<String> dks = partnersOf(items);
+        Map<String, Double> lim = new HashMap<>();
+        for (String dk : dks) {
+            lim.put(dk, maxCapOf(x, getValidCars(dk, x.carOrder, x.vehInfo, x.allowedCartypes, x.ptnrInfoMap, x.cbt, x.cp)));
+        }
+        List<List<Set<String>>> partitions = new ArrayList<>();
+        partitions.add(List.of(new LinkedHashSet<>(dks)));
+        if (dks.size() > 1) {
+            List<Set<String>> each = new ArrayList<>();
+            for (String dk : dks) each.add(new LinkedHashSet<>(List.of(dk)));
+            partitions.add(each);
+            for (double cut : new TreeSet<>(lim.values())) {
+                Set<String> lo = new LinkedHashSet<>(), hi = new LinkedHashSet<>();
+                for (String dk : dks) (lim.get(dk) < cut ? lo : hi).add(dk);
+                if (!lo.isEmpty() && !hi.isEmpty()) partitions.add(List.of(lo, hi));
+            }
+        }
+
+        double baseKg = planKg(x, base);
+        List<Map<String, Object>> best = base; double[] bs = baseScore;
+        double needCars = 0;   // 모두 싣는 데 필요한 대수(기본 방식보다 많을 때만 기록)
+        for (List<Set<String>> part : partitions) {
+            if (x.timeUp()) { log.warn("[차량최소화] 탐색 시간 상한 도달 — {}", x.dptnm); break; }
+            List<List<List<Map<String, Object>>>> tries = new ArrayList<>();
+            for (Set<String> ks : part) {
+                tries.add(tryDispatch(x, items.stream()
+                    .filter(it -> ks.contains(str(it.get("DPTNKY")))).collect(Collectors.toList()), true));
+            }
+            for (boolean loadFirst : new boolean[]{true, false}) {
+                List<Map<String, Object>> plan = new ArrayList<>();
+                for (List<List<Map<String, Object>>> t : tries) plan.addAll(pickBest(x, t, loadFirst));
+                for (List<Map<String, Object>> cand : List.of(plan, mergeVehicles(x, plan))) {
+                    if (Math.abs(planKg(x, cand) - baseKg) > 1.0) continue;   // 물량이 달라진 결과는 쓰지 않는다
+                    double[] sc = planScore(x, cand);
+                    if (sc[0] > baseScore[0]) {
+                        if (sc[1] == 0 && (needCars == 0 || sc[0] < needCars)) needCars = sc[0];
+                        continue;
+                    }
+                    if (better(sc, bs, true)) { best = cand; bs = sc; }
+                }
+            }
+        }
+        if (bs[1] > 0 && needCars > 0) {
+            String warn = String.format("[차량최소화-확인] %.0f대로는 3D 검증을 통과하지 못하는 차가 %.0f대 있음 — 모두 실으려면 %.0f대 필요",
+                bs[0], bs[1], needCars);
+            for (Map<String, Object> v : best) if (!isLoadable(x, v)) addNote(v, warn);
+        }
+        if (best != base) {
+            String msg = String.format("[차량최소화] 기본 방식 %.0f대(차량한도 합 %.1f톤) → %.0f대(%.1f톤)",
+                baseScore[0], baseScore[2] / 1000, bs[0], bs[2] / 1000);
+            log.info("{} — {}", msg, x.dptnm);
+            for (Map<String, Object> v : best) addNote(v, msg);
+        }
+        return best;
+    }
+
+    /**
+     * 실제로 실리는지(fits) 확인하며 차량별로 담는다. 큰 것부터 기존 차량 전체에 넣어 본다.
+     *  · 같은 원본 품목(srcKey)의 조각은 되도록 한 차에 둔다 → 납품문서 분할 최소화.
+     *  · 마지막에 짐이 적은 차를 다른 차들의 여유에 나눠 실어 없앨 수 있으면 없앤다(이때만 조각을 나눈다).
+     */
+    private List<List<Map<String, Object>>> packByFit(
+            List<Map<String, Object>> units,
+            java.util.function.Function<Map<String, Object>, String> srcKey,
+            java.util.function.ToDoubleFunction<List<Map<String, Object>>> size,
+            java.util.function.Predicate<List<Map<String, Object>>> fits) {
+        Map<String, List<Map<String, Object>>> bySrc = new LinkedHashMap<>();
+        for (Map<String, Object> u : units) bySrc.computeIfAbsent(srcKey.apply(u), z -> new ArrayList<>()).add(u);
+        List<List<Map<String, Object>>> pieces = new ArrayList<>();
+        for (List<Map<String, Object>> g : bySrc.values()) {
+            if (g.size() == 1 || fits.test(g)) { pieces.add(g); continue; }
+            List<Map<String, Object>> cur = new ArrayList<>();   // 한 대에 다 못 싣는 품목은 가득 채운 만큼씩 끊는다
+            for (Map<String, Object> u : g) {
+                cur.add(u);
+                if (cur.size() > 1 && !fits.test(cur)) {
+                    cur.remove(cur.size() - 1); pieces.add(cur);
+                    cur = new ArrayList<>(List.of(u));
+                }
+            }
+            pieces.add(cur);
+        }
+        Map<List<Map<String, Object>>, Double> sz = new IdentityHashMap<>();
+        for (List<Map<String, Object>> pc : pieces) sz.put(pc, size.applyAsDouble(pc));
+        pieces.sort(Comparator.comparingDouble((List<Map<String, Object>> pc) -> sz.get(pc)).reversed());
+
+        List<List<Map<String, Object>>> bins = new ArrayList<>();
+        for (List<Map<String, Object>> pc : pieces) if (!placeInto(bins, pc, fits)) bins.add(new ArrayList<>(pc));
+
+        boolean removed = true;
+        while (removed && bins.size() > 1) {
+            removed = false;
+            bins.sort(Comparator.comparingDouble(size));
+            for (int i = 0; i < bins.size() && !removed; i++) {
+                List<List<Map<String, Object>>> rest = new ArrayList<>();
+                for (int k = bins.size() - 1; k >= 0; k--) if (k != i) rest.add(new ArrayList<>(bins.get(k)));
+                boolean all = true;
+                for (Map<String, Object> u : bins.get(i)) if (!placeInto(rest, List.of(u), fits)) { all = false; break; }
+                if (all) { bins = rest; removed = true; }
+            }
+        }
+        return bins;
+    }
+
+    private static String docKey(Map<String, Object> it) {
+        return str(it.get("SVBELN")) + "|" + str(it.get("SHPOKY"));
+    }
+
+    private boolean placeInto(List<List<Map<String, Object>>> bins, List<Map<String, Object>> piece,
+                              java.util.function.Predicate<List<Map<String, Object>>> fits) {
+        for (List<Map<String, Object>> b : bins) {
+            List<Map<String, Object>> t = new ArrayList<>(b);
+            t.addAll(piece);
+            if (fits.test(t)) { b.addAll(piece); return true; }
+        }
+        return false;
+    }
+
+    // ════════════════════════════════════════════════════════════════
     //  원지 배차 (FFD/BFD BinPacking)
     // ════════════════════════════════════════════════════════════════
 
@@ -1084,7 +1407,25 @@ public class AutoDispatchService {
 
         // FFD / BFD BinPacking
         List<RollBin> bins = new ArrayList<>();
-        for (Map<String, Object> it : splitItems) {
+        if (cp.packMode > 0) {
+            final double capF = bigCap; final String carF = bigCar;
+            final VehInfo viF = vehInfo.getOrDefault(bigCar, VehInfo.EMPTY);
+            java.util.function.Predicate<List<Map<String, Object>>> fits = l -> {
+                RollBin t = rollBinOf(l, skumaMap, cp);
+                if (t.totalKg > capF) return false;
+                int st = l.stream().mapToInt(i -> rollEffStack(carF, i, str(i.get("SKUKEY")), skumaMap, vehInfo, cp, pi.forkliftYn)).max().orElse(1);
+                if (!canAbsorbRollBin(new RollBin(), t, capF, bI12, bI3, st)) return false;
+                return !cp.roll3dCheck || verifyRolls3D(l, skumaMap, viF, cp, inchMaps, carF).fits;
+            };
+            java.util.function.ToDoubleFunction<List<Map<String, Object>>> size = l -> cp.packMode == 2
+                ? verifyRolls3D(l, skumaMap, viF, cp, inchMaps, carF).usedFloorRatio
+                : rollBinOf(l, skumaMap, cp).totalKg;
+            int[] no = {0};   // 원지 조각은 이미 한 대분 이하이므로 각각 따로 다룬다
+            for (List<Map<String, Object>> l : packByFit(splitItems, u -> "" + (no[0]++), size, fits)) {
+                bins.add(rollBinOf(l, skumaMap, cp));
+            }
+        }
+        for (Map<String, Object> it : cp.packMode > 0 ? new ArrayList<Map<String, Object>>() : splitItems) {
             double qtyKg = itemRollKg(it, skumaMap, cp.rollSingleKg);
             String inch  = getInch(str(it.get("SKUKEY")));
             String grm   = getGrm(str(it.get("SKUKEY")));
@@ -1127,7 +1468,7 @@ public class AutoDispatchService {
         //  · bins.size()>=2 (분할 발생) 일 때만 출력하여 로그 과다 방지.
         // ══════════════════════════════════════════════════════════════
         try {
-            if (bins.size() >= 2 && log.isInfoEnabled()) {
+            if (!cp.quiet && bins.size() >= 2 && log.isInfoEnabled()) {
                 String dptForLog = splitItems.isEmpty() ? "?" :
                     (str(splitItems.get(0).get("DPTNM")).isEmpty()
                         ? str(splitItems.get(0).get("DPTNKY"))
@@ -1202,7 +1543,7 @@ public class AutoDispatchService {
         //    적재율이 오르거나 그대로이며, 분할대수가 늘지는 않는다(PS 무영향).
         // ══════════════════════════════════════════════════════════════
         try {
-            if (bins.size() >= 2) {
+            if (cp.packMode == 0 && bins.size() >= 2) {
                 int mergedCount = 0;
                 // 작은 빈(뒤쪽, 적재량 적음)부터 다른 빈에 흡수 시도 → 소형차 잔여빈 제거
                 bins.sort(Comparator.comparingDouble((RollBin b) -> b.totalKg)); // 적은 것부터
@@ -1270,19 +1611,21 @@ public class AutoDispatchService {
             // [개선] 차량 선정 시 다단 적재(원지 최대 적재단수 cp.maxStack)를 반영 →
             //   1단정원만으로 과대선정(예: 적재율 낮은데 18톤)되던 문제 해소.
             final int rollTiers = Math.max(1, cp.maxStack);
-            List<String> cands = new ArrayList<>();
-            v12r.forEach((g, rc) -> cands.add(findCar(inchMaps.inch12, g, rc, carOrder, vehInfo, rollTiers)));
-            v3r.forEach( (g, rc) -> cands.add(findCar(inchMaps.inch3,  g, rc, carOrder, vehInfo, rollTiers)));
-
-            String inchCar   = cands.isEmpty() ? bigCar
-                : cands.stream().min(Comparator.comparingInt(ct -> sortKey(ct, carOrder))).orElse(bigCar);
             // [옵션 B-1] 혼적 그룹에서 '이 빈이 단일 납품처' 이면 그 납품처 단독 validCars/MAX_TON 적용.
             //   (단독 그룹/혼합 빈/미설정은 기존 그룹 validCars·pi.maxLoadKg 그대로 → 무영향)
             List<Map<String, Object>> binCars = binValidCars(isMixedGroup, b.items, validCars, carOrder, vehInfo, ptnrInfoMap);
-            String binDk = (binCars != validCars) ? singleDptnkyOfItems(b.items) : null;  // B-1 적용된 경우에만 납품처키
-            double binMaxLoadKg = (binDk != null)
-                ? ptnrInfoMap.getOrDefault(binDk, PtnrInfo.EMPTY).maxLoadKg : pi.maxLoadKg;
-            String costCar   = selectCar(vehKg, binCars, vehInfo, dptnky, objective, cp, routeCostMap);
+            //   맞는 차 중 가장 작은 차로 키운다. 단 차량최소화 탐색이 없는 목적식의 혼적은 판지 실을 자리를 남기려 큰 차부터 본다.
+            List<Map<String, Object>> upCars = isMixedLoad && cp.materialMix && !"MIN_VEHICLES".equals(objective)
+                ? binCars : smallFirst(binCars);
+            //   인치 정원·업그레이드 후보도 binCars(이 차에 실린 납품처가 모두 허용하는 차량) 안에서만 고른다.
+            List<String> cands = new ArrayList<>();
+            v12r.forEach((g, rc) -> cands.add(findCar(inchMaps.inch12, g, rc, binCars, vehInfo, rollTiers)));
+            v3r.forEach( (g, rc) -> cands.add(findCar(inchMaps.inch3,  g, rc, binCars, vehInfo, rollTiers)));
+
+            String inchCar   = cands.isEmpty() ? bigCar
+                : cands.stream().min(Comparator.comparingInt(ct -> sortKey(ct, carOrder))).orElse(bigCar);
+            String costCar   = selectCar(bins.size() == 1 ? Math.max(vehKg, cp.rollCarMinKg) : vehKg,
+                binCars, vehInfo, dptnky, objective, cp, routeCostMap);
             String vehCar    = sortKey(inchCar, carOrder) <= sortKey(costCar, carOrder) ? inchCar : costCar;
 
             // 높이 검사 + 차량 업그레이드 (기존 단순 높이 검사)
@@ -1327,14 +1670,10 @@ public class AutoDispatchService {
 
                 if (stackH > effH + 1e-6) {
                     boolean upgraded = false;
-                    for (Map<String, Object> c : carOrder) {
+                    for (Map<String, Object> c : upCars) {
                         String ct = str(c.get("CARTYPE"));
                         if (sortKey(ct, carOrder) >= sortKey(vehCar, carOrder)) continue;
-                        // ★ [납품처 최대톤수 준수] 업그레이드 후보가 납품처 MAX_TON(maxLoadKg)
-                        //   한도를 초과하면 제외 — 한도 초과 차량으로 업그레이드되던 버그 수정.
-                        //   [B-1] 혼적 그룹 단일납품처 빈은 그 납품처 상한(binMaxLoadKg) 적용.
-                        if (binMaxLoadKg > 0
-                            && vehInfo.getOrDefault(ct, VehInfo.EMPTY).loadKg > binMaxLoadKg) continue;
+                        if (vehInfo.getOrDefault(ct, VehInfo.EMPTY).loadKg < vehKg) continue;   // 중량도 담아야 한다
                         if (rollEffH(ct, pi.forkliftYn, vehInfo, cp) + 1e-6 >= stackH) {
                             notes.add("[높이업그레이드] " + vehCar + "→" + ct);
                             vehCar = ct; upgraded = true; break;
@@ -1365,14 +1704,10 @@ public class AutoDispatchService {
             // 3D 검증 결과 적재 불가 → 더 큰 차량으로 업그레이드 시도
             if (cp.roll3dCheck && !rp3d.fits && !rp3d.summary.contains("스킵")) {
                 boolean upgraded3d = false;
-                for (Map<String, Object> c : carOrder) {
+                for (Map<String, Object> c : upCars) {
                     String ct = str(c.get("CARTYPE"));
                     if (sortKey(ct, carOrder) >= sortKey(vehCar, carOrder)) continue;
-                    // ★ [납품처 최대톤수 준수] MAX_TON(maxLoadKg) 한도 초과 차량으로
-                    //   3D 업그레이드되던 버그 수정 — 한도 초과 후보 제외.
-                    //   [B-1] 혼적 그룹 단일납품처 빈은 그 납품처 상한(binMaxLoadKg) 적용.
-                    if (binMaxLoadKg > 0
-                        && vehInfo.getOrDefault(ct, VehInfo.EMPTY).loadKg > binMaxLoadKg) continue;
+                    if (vehInfo.getOrDefault(ct, VehInfo.EMPTY).loadKg < vehKg) continue;   // 중량도 담아야 한다
                     VehInfo cvi = vehInfo.getOrDefault(ct, VehInfo.EMPTY);
                     RollPhysics3D rp3dUp = verifyRolls3D(b.items, skumaMap, cvi, cp, inchMaps, ct);
                     if (rp3dUp.fits) {
@@ -1535,7 +1870,7 @@ public class AutoDispatchService {
             // [B-1 진단] 혼적그룹 판지 진입 시 납품처 구성/교체 여부 — 왜 교체 안 되는지 확정용.
             java.util.Set<String> _dks = boardItems.stream().map(it -> str(it.get("DPTNKY")))
                 .filter(s -> !s.isEmpty()).collect(Collectors.toSet());
-            log.info("[B1진단-판지] isMixedGroup={}, 판지품목 납품처={}, singleDk={}, validCars교체={}, bigCar후보={}",
+            if (!cp.quiet) log.info("[B1진단-판지] isMixedGroup={}, 판지품목 납품처={}, singleDk={}, validCars교체={}, bigCar후보={}",
                 isMixedGroup, _dks, singleDptnkyOfItems(boardItems),
                 (validCars != _vcBefore) ? "YES" : "NO",
                 validCars.isEmpty() ? "?" : str(validCars.get(0).get("CARTYPE")));
@@ -1674,7 +2009,34 @@ public class AutoDispatchService {
         double curKg = 0, curH = 0, curCbm = 0;
         String curDk = null;   // 현재 빈이 단일 납품처면 그 키(혼적 상한 산정용)
 
-        for (Map<String, Object> it : boardItems) {
+        if (cp.packMode > 0) {
+            final List<Map<String, Object>> vcF = validCars;
+            java.util.function.Function<List<Map<String, Object>>, VehInfo> bigOf = l -> {
+                List<Map<String, Object>> cs = binValidCars(isMixedGroup, l, vcF, carOrder, vehInfo, ptnrInfoMap);
+                return cs.isEmpty() ? VehInfo.EMPTY : vehInfo.getOrDefault(str(cs.get(0).get("CARTYPE")), VehInfo.EMPTY);
+            };
+            java.util.function.Predicate<List<Map<String, Object>>> fits = l -> {
+                VehInfo bv = bigOf.apply(l);
+                double kg = 0, cbm = 0;
+                for (Map<String, Object> i : l) { kg += boardKg(i, skumaMap); cbm += getItemCbm(i, skumaMap); }
+                if (kg > bv.loadKg * cp.boardMaxTonRatio) return false;
+                if (cp.boardCbmCheck && cbm > bv.lengthM * bv.widthM * bv.effectiveHeightM * cp.boardMaxCbmRatio) return false;
+                return !cp.board3dCheck || verifyBoards3D(l, skumaMap, bv, cp, pi.forkliftYn).fits;
+            };
+            java.util.function.ToDoubleFunction<List<Map<String, Object>>> size = l -> cp.packMode == 2
+                ? verifyBoards3D(l, skumaMap, bigOf.apply(l), cp, pi.forkliftYn).usedFloorRatio
+                : l.stream().mapToDouble(i -> boardKg(i, skumaMap)).sum();
+            for (List<Map<String, Object>> l : packByFit(boardItems,
+                    u -> str(u.get("SHPOKY")) + "|" + str(u.get("SHPOIT")), size, fits)) {
+                double kg = 0, h = 0, cbm = 0;
+                for (Map<String, Object> i : l) {
+                    kg += boardKg(i, skumaMap); cbm += getItemCbm(i, skumaMap);
+                    h = Math.max(h, Math.min(calcBoardHeight(i, skumaMap), cp.maxBoardHeightM));
+                }
+                vehListB.add(new BoardBin(new ArrayList<>(l), kg, h, cbm, vehListB.isEmpty() ? "" : "적재한도 초과"));
+            }
+        }
+        for (Map<String, Object> it : cp.packMode > 0 ? new ArrayList<Map<String, Object>>() : boardItems) {
             double qtyKg  = boardKg(it, skumaMap);
             double itemH  = Math.min(calcBoardHeight(it, skumaMap), cp.maxBoardHeightM);
             double itemCbm = getItemCbm(it, skumaMap);
@@ -1686,7 +2048,10 @@ public class AutoDispatchService {
             if (isMixedGroup) {
                 String binDk = curB.isEmpty() ? itDk : (itDk.equals(curDk) ? itDk : null);
                 if (binDk != null && !binDk.isEmpty()) {
-                    double binMax = ptnrInfoMap.getOrDefault(binDk, PtnrInfo.EMPTY).maxLoadKg;
+                    double limKg = ptnrInfoMap.getOrDefault(binDk, PtnrInfo.EMPTY).maxLoadKg;
+                    double binMax = carOrder.stream()   // 전역 차종 제약까지 지킨 차 중 납품처 한도 이내 최대 적재량
+                        .mapToDouble(c -> vehInfo.getOrDefault(str(c.get("CARTYPE")), VehInfo.EMPTY).loadKg)
+                        .filter(kg -> kg <= limKg).max().orElse(0) * cp.boardMaxTonRatio;
                     if (binMax > effCapKg) effCapKg = binMax;   // 납품처 단독 상한이 더 크면 확장
                 }
             }
@@ -1711,9 +2076,6 @@ public class AutoDispatchService {
             // [옵션 B-1] 혼적 그룹에서 '이 빈이 단일 납품처' 이면 그 납품처 단독 validCars/MAX_TON 적용.
             //   (단독 그룹/혼합 빈/미설정은 기존 그룹 validCars·pi.maxLoadKg 그대로 → 무영향)
             List<Map<String, Object>> binCars = binValidCars(isMixedGroup, vb.items, validCars, carOrder, vehInfo, ptnrInfoMap);
-            String binDk = (binCars != validCars) ? singleDptnkyOfItems(vb.items) : null;
-            double binMaxLoadKg = (binDk != null)
-                ? ptnrInfoMap.getOrDefault(binDk, PtnrInfo.EMPTY).maxLoadKg : pi.maxLoadKg;
             // BOARD 재질: BOARD_MIN_FILL_RATIO 하한 적용 (Flask material_type='BOARD' 동일)
             String vehCar = selectCar(vehKg, binCars, vehInfo, dptnky, objective, cp, routeCostMap, true);
             VehInfo vi    = vehInfo.getOrDefault(vehCar, VehInfo.EMPTY);
@@ -1765,14 +2127,10 @@ public class AutoDispatchService {
             // 3D 검증 실패 → 더 큰 차량으로 업그레이드 시도
             if (cp.board3dCheck && !bp3d.fits && !bp3d.summary.contains("스킵")) {
                 boolean upgraded3d = false;
-                for (Map<String, Object> c : carOrder) {
+                for (Map<String, Object> c : smallFirst(binCars)) {   // 맞는 차 중 가장 작은 차
                     String ct = str(c.get("CARTYPE"));
                     if (sortKey(ct, carOrder) >= sortKey(vehCar, carOrder)) continue;
-                    // ★ [납품처 최대톤수 준수] MAX_TON(maxLoadKg) 한도 초과 차량으로
-                    //   3D 업그레이드되던 버그 수정 — 한도 초과 후보 제외.
-                    //   [B-1] 혼적 그룹 단일납품처 빈은 그 납품처 상한(binMaxLoadKg) 적용.
-                    if (binMaxLoadKg > 0
-                        && vehInfo.getOrDefault(ct, VehInfo.EMPTY).loadKg > binMaxLoadKg) continue;
+                    if (vehInfo.getOrDefault(ct, VehInfo.EMPTY).loadKg < vehKg) continue;   // 중량도 담아야 한다
                     VehInfo cvi = vehInfo.getOrDefault(ct, VehInfo.EMPTY);
                     BoardPhysics3D bp3dUp = verifyBoards3D(vb.items, skumaMap, cvi, cp, pi.forkliftYn);
                     if (bp3dUp.fits) {
@@ -1807,7 +2165,7 @@ public class AutoDispatchService {
                 double minFillPct = cp.boardMinFill * 100.0;  // processBoardItems 는 항상 판지(BOARD)
                 String dsCar = vehCar; VehInfo dsVi = vi;
                 double dsFill = fill;
-                for (Map<String, Object> c : carOrder) {
+                for (Map<String, Object> c : binCars) {
                     String ct = str(c.get("CARTYPE"));
                     // 현재 선정 차보다 작은 차만 후보 (sortKey 클수록 작은 차)
                     if (sortKey(ct, carOrder) <= sortKey(dsCar, carOrder)) continue;
@@ -1906,6 +2264,7 @@ public class AutoDispatchService {
         int rollVehStart, int rollVehEnd,
         Map<String, VehInfo> vehInfo,
         Map<String, SkuInfo> skumaMap,
+        Map<String, PtnrInfo> ptnrInfoMap,
         ConstraintParams cp
     ) {
         // 큰 판지부터(무게 큰 순) 채워 넣어 여유공간 활용도 향상
@@ -1948,6 +2307,9 @@ public class AutoDispatchService {
                 Map<String, Object> bi = it.next();
                 double bKg = boardKg(bi, skumaMap);
                 if (bKg <= 0) continue;
+                // 판지 납품처의 진입한도(MAX_TON)를 넘는 차에는 싣지 않는다.
+                double limKg = ptnrInfoMap.getOrDefault(str(bi.get("DPTNKY")), PtnrInfo.EMPTY).maxLoadKg;
+                if (limKg > 0 && vInfo.loadKg > limKg) continue;
 
                 // 판지 적재 높이/바닥 면적 산정
                 double bH   = Math.min(calcBoardHeight(bi, skumaMap), cp.maxBoardHeightM);
@@ -1962,6 +2324,14 @@ public class AutoDispatchService {
                 boolean okKg   = (usedKg + bKg) <= spareKg;
                 boolean okArea = !cp.mix3dCheck || (usedFloorAreaM2 + bFloorArea) <= vehFloorAreaSpare;
                 boolean okH    = !cp.mix3dCheck || bH <= vehEffH + 0.001;
+
+                if (okKg && cp.packMode > 0 && cp.mix3dCheck && cp.board3dCheck) {
+                    // 면적 근사 대신 실제 판지 배치 길이로 확인(원지 점유 + 판지 점유 ≤ 적재함)
+                    List<Map<String, Object>> t = new ArrayList<>(moved);
+                    t.add(bi);
+                    BoardPhysics3D bp = verifyBoards3D(t, skumaMap, vInfo, cp, str(rv.get("forklift_yn")));
+                    okArea = bp.fits && usedPct + bp.usedFloorRatio <= 102.0;
+                }
 
                 if (okKg && okArea && okH) {
                     usedKg          += bKg;
@@ -2008,7 +2378,7 @@ public class AutoDispatchService {
                     str(_r.get("ORG_SHPOIT")), (int) dbl(_r.get("QTSHPO")),
                     str(_r.get("IS_SPLIT"))));
             }
-            log.info("[배차진단-혼적잔여] 원지차량 여유에 못담은 판지 {}건 → 별도배차 대상: {}",
+            if (!cp.quiet) log.info("[배차진단-혼적잔여] 원지차량 여유에 못담은 판지 {}건 → 별도배차 대상: {}",
                 remaining.size(), _sb.toString().trim());
         }
         return remaining;  // 담지 못한 판지 (별도 배차 대상)
@@ -2070,7 +2440,7 @@ public class AutoDispatchService {
                 "[통합배차-불가] 원지%.0fkg+판지%.0fkg=합산%.0fkg 가 허용차량 최대한도 %.0fkg(%s)를 초과 "
                 + "→ 한 차량 통합 불가, 재질별 분리 배차로 진행 (더 큰 차량 허용 또는 분할 필요)",
                 rollKg, boardKgSum, unifiedKg, maxCapAvail, maxCapCar.isEmpty() ? "?" : maxCapCar);
-            log.info("[AutoDispatch]{}", reason);
+            if (!cp.quiet) log.info("[AutoDispatch]{}", reason);
             // 폴백 사유를 결과에 노출하기 위해 플래그/메시지 보관(호출부에서 원지 차량 노트에 부착)
             _lastUnifiedFallbackReason = reason;
             return false;
@@ -2094,7 +2464,7 @@ public class AutoDispatchService {
             String reason = String.format(
                 "[통합배차-불가] 합산%.0fkg 수용 차량 선정 실패(선정=%s/%.0fkg) → 재질별 분리 배차",
                 unifiedKg, vehCar, cap);
-            log.info("[AutoDispatch]{}", reason);
+            if (!cp.quiet) log.info("[AutoDispatch]{}", reason);
             _lastUnifiedFallbackReason = reason;
             return false;
         }
@@ -2158,7 +2528,7 @@ public class AutoDispatchService {
                 "[통합배차-불가] 적재높이 필요 %.2fm > 차량 가용 %.2fm(%s) → 한 차량 통합 불가, 재질별 분리 배차 "
                 + "(판지 1단적재(MIX_BOARD_SINGLE_TIER_YN=Y) 또는 판지 하단고정(MIX_BOARD_BOTTOM_FORCE=Y)로 높이 절감 가능)",
                 neededH, effH, vehCar);
-            log.info("[AutoDispatch]{}", reason);
+            if (!cp.quiet) log.info("[AutoDispatch]{}", reason);
             _lastUnifiedFallbackReason = reason;
             return false;
         }
@@ -2238,7 +2608,7 @@ public class AutoDispatchService {
         vrow.put("max_ton_label", pi.maxTonLabel);
         allVehicles.add(vrow);
 
-        log.info("[AutoDispatch][통합배차] 성공: {} 1대 (합산 {}kg, 적재율 {}%)",
+        if (!cp.quiet) log.info("[AutoDispatch][통합배차] 성공: {} 1대 (합산 {}kg, 적재율 {}%)",
                  vehCar, round2(unifiedKg), round2(fill));
         return true;
     }
@@ -3502,6 +3872,19 @@ public class AutoDispatchService {
         return true;
     }
 
+    /** 원지 품목 목록으로 빈(중량·인치별 롤 수)을 만든다. */
+    private RollBin rollBinOf(List<Map<String, Object>> items, Map<String, SkuInfo> skumaMap, ConstraintParams cp) {
+        RollBin b = new RollBin();
+        for (Map<String, Object> it : items) {
+            String sk = str(it.get("SKUKEY")), inch = getInch(sk), grm = getGrm(sk);
+            int rc = itemRollCount(it, skumaMap, cp.rollSingleKg);
+            b.items.add(it); b.totalKg += itemRollKg(it, skumaMap, cp.rollSingleKg);
+            if ("12인치".equals(inch)) b.v12.merge(grm, rc, Integer::sum);
+            else if ("3인치".equals(inch)) b.v3.merge(grm, rc, Integer::sum);
+        }
+        return b;
+    }
+
     // (하위호환) 단수 미지정 → 1단(maxTiers=1)
     private String findCar(Map<String, Map<String, Integer>> inchMap,
                             String grm, int count,
@@ -3545,6 +3928,12 @@ public class AutoDispatchService {
             if (vehInfo.getOrDefault(ct, VehInfo.EMPTY).loadKg > 0) return ct;
         }
         return carOrder.isEmpty() ? "판별불가" : str(carOrder.get(0).get("CARTYPE"));
+    }
+
+    private List<Map<String, Object>> smallFirst(List<Map<String, Object>> cars) {
+        List<Map<String, Object>> l = new ArrayList<>(cars);
+        Collections.reverse(l);
+        return l;
     }
 
     private int sortKey(String ct, List<Map<String, Object>> carOrder) {
@@ -3917,6 +4306,10 @@ public class AutoDispatchService {
                     rep.put("QTSHPO",    round4(q));
                     rep.put("KG_WEIGHT", round4(kg));
                     rep.put("SPLIT_QTY", round4(sq));
+                    // 원지 조각은 롤 수도 합산한다(빠지면 3D 검증·적재뷰가 롤 수를 적게 본다).
+                    if (rep.get("_SPLIT_ROLLS") != null || it.get("_SPLIT_ROLLS") != null) {
+                        rep.put("_SPLIT_ROLLS", (int) Math.round(dbl(rep.get("_SPLIT_ROLLS")) + dbl(it.get("_SPLIT_ROLLS"))));
+                    }
                     if (rep.get("BOARD_CBM") != null || it.get("BOARD_CBM") != null) {
                         rep.put("BOARD_CBM", round4(dbl(rep.get("BOARD_CBM")) + dbl(it.get("BOARD_CBM"))));
                     }
@@ -4011,6 +4404,9 @@ public class AutoDispatchService {
     }
 
     private static class ConstraintParams {
+        int    packMode     = 0;   // 빈패킹 방식(dispatchOnce 가 설정): 0=기본, 1·2=3D 확인
+        boolean quiet       = false; // 차량 최소화 시도 중 — 진단 로그 생략
+        double rollCarMinKg = 0;   // 원지 1대일 때 차량 선정 최소 중량(dispatchOnce 가 설정)
         double rollSingleKg = 600.0, minFill = 0.0, maxFill = 1.0;
         double penalty = 1.5, boardMinFill = 0.0, maxBoardHeightM = 2.4;
         int maxStack = 2;
@@ -5030,7 +5426,7 @@ public class AutoDispatchService {
             // [판지단수진단] BOARD_MAX_STACK_TIER 가 1 인데 2단으로 나오는 원인 특정용.
             //   · boardMaxStack=0 이면 제약 미로드(제한없음) / isPlt=false 면 PLT제약 미적용 /
             //     tiersRaw 가 이미 제약 이하이면 제약 무관 / count>1 이면 같은 규격 블록이 여러 개(분리 적층)
-            log.info("[판지단수진단] SKU={} isPlt={} boardMaxStack={} hMm={} heightCapMm={} tiersRaw={} -> tiers={} blkCount={}",
+            log.debug("[판지단수진단] SKU={} isPlt={} boardMaxStack={} hMm={} heightCapMm={} tiersRaw={} -> tiers={} blkCount={}",
                 blk.skukey, blk.isPlt, cp.boardMaxStack, Math.round(blk.hMm), Math.round(heightCapMm), tiersRaw, tiers, blk.count);
             double stackHmm = blk.hMm * tiers;                 // 실제 적층 높이
             maxZ = Math.max(maxZ, stackHmm);
