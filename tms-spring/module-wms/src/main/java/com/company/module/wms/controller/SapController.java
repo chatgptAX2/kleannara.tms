@@ -50,6 +50,14 @@ public class SapController {
         return ResponseEntity.ok(sapRfcService.sapDiag(stdlnr));
     }
 
+    // ── 분할이 필요한 공유 납품문서 (배차탭 선적목록 표시용) ────────
+    //   {stdlnrs:[...]} → {ok, docs:{가선적번호:["납품문서 ↔ 상대 차량"]}}
+    @PostMapping("/ps-sap/shared-docs")
+    public ResponseEntity<Map<String, Object>> sharedDocs(@RequestBody Map<String, java.util.List<String>> body) {
+        return ResponseEntity.ok(Map.of("ok", true,
+            "docs", sapRfcService.sharedDocs(body.getOrDefault("stdlnrs", java.util.List.of()))));
+    }
+
     // ── SAP 선적 아이템 ────────────────────────────────────────────
     @PostMapping("/ps-sap/items")
     public ResponseEntity<Map<String, Object>> sapItems(@RequestBody Map<String, Object> body) {

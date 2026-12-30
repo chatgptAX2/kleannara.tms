@@ -764,6 +764,11 @@ public class SapRfcService {
         "   AND TRIM(os.ORG_SVBELN) = TRIM(SI.SVBELN) " +
         "   AND TRIM(os.NEW_SVBELN) <> TRIM(os.ORG_SVBELN))";
 
+    /** 납품문서를 실제로 점유한 품목행(SI) 조건. 취소·구원본·팔레트(STATIT 공백)·수량 0·생활용품은 제외한다. */
+    private static final String HOLDER_ROW_SQL =
+        LIVE_ROW_SQL + " AND TRIM(SI.STATIT) IS NOT NULL AND SI.QTSHPO > 0 " +
+        "  AND COALESCE(TRIM(SI.SKUG05),' ') <> '20'";
+
     /** 한 가선적번호에 속한 유효 배차행(SI) WHERE 조건. 바인드 값은 args 에 순서대로 추가한다. */
     private String dispatchRowsWhere(String stdlnr, List<Object> args) {
         args.add(stdlnr);
@@ -852,8 +857,50 @@ public class SapRfcService {
     private List<Map<String, Object>> docHolderRows(String svbeln) {
         return wmsJdbc.queryForList(
             "SELECT SI.STDLNR, COALESCE(TRIM(SI.SPOSNR), TRIM(SI.SHPOIT)) AS POSNR FROM KNRAWMS.TMS_SHPDI SI " +
-            "WHERE SI.SVBELN=? AND " + LIVE_ROW_SQL + " AND TRIM(SI.STATIT) IS NOT NULL AND SI.QTSHPO > 0 " +
-            "  AND COALESCE(TRIM(SI.SKUG05),' ') <> '20'", svbeln);
+            "WHERE SI.SVBELN=? AND " + HOLDER_ROW_SQL, svbeln);
+    }
+
+    /**
+     * 다른 차량(또는 미배차 품목)과 납품문서를 나눠 가진 채 아직 분할되지 않은 문서를 가선적번호별로 찾는다. (SELECT 전용)
+     * 판정 기준은 선적생성 직전 분할과 같다.
+     *
+     * @return 가선적번호 → ["납품문서 ↔ 상대 차량, ..."]. 공유 문서가 없는 차량은 담지 않는다.
+     */
+    public Map<String, List<String>> sharedDocs(List<String> stdlnrs) {
+        List<String> nos = stdlnrs.stream().map(this::str).filter(s -> !s.isEmpty()).distinct().collect(Collectors.toList());
+        Map<String, java.util.Set<String>> holders = new java.util.TreeMap<>();
+        for (int from = 0; from < nos.size(); from += 900) {
+            List<String> part = nos.subList(from, Math.min(from + 900, nos.size()));
+            for (Map<String, Object> r : wmsJdbc.queryForList(
+                    "SELECT DISTINCT TRIM(SI.SVBELN) AS SVBELN, COALESCE(TRIM(SI.STDLNR), MP.MAP_STDLNR) AS STDLNR " +
+                    "FROM KNRAWMS.TMS_SHPDI SI LEFT JOIN (" + SPLIT_MAP_SQL + ") MP ON MP.NSVBELN = TRIM(SI.SVBELN) " +
+                    "WHERE SI.SVBELN IN (SELECT X.SVBELN FROM KNRAWMS.TMS_SHPDI X " +
+                    "                     WHERE X.STDLNR IN (" + placeholders(part.size()) + ") AND TRIM(X.SVBELN) IS NOT NULL) " +
+                    "  AND " + HOLDER_ROW_SQL, part.toArray()))
+                holders.computeIfAbsent(str(r.get("SVBELN")), k -> new java.util.TreeSet<>()).add(str(r.get("STDLNR")));
+        }
+        Map<String, List<String>> out = new HashMap<>();
+        holders.forEach((svbeln, owners) -> {
+            if (owners.size() < 2) return;
+            for (String no : owners) {
+                if (!nos.contains(no)) continue;
+                out.computeIfAbsent(no, k -> new ArrayList<>()).add(svbeln + " ↔ " + owners.stream()
+                    .filter(o -> !o.equals(no)).map(o -> o.isEmpty() ? "미배차 품목" : o).collect(Collectors.joining(", ")));
+            }
+        });
+        return out;
+    }
+
+    /** 배차확정 목록의 각 차량에 분할이 필요한 공유 납품문서를 SHARED_DOCS 로 담는다. */
+    private void attachSharedDocs(List<Map<String, Object>> rows) {
+        Map<String, List<String>> shared = Collections.emptyMap();
+        try {
+            shared = sharedDocs(rows.stream().map(r -> str(r.get("STDLNR"))).collect(Collectors.toList()));
+        } catch (Exception e) {
+            log.warn("[SAP-list] 공유 납품문서 조회 실패(목록은 정상 반환): {}", e.getMessage());
+        }
+        for (Map<String, Object> r : rows)
+            r.put("SHARED_DOCS", shared.getOrDefault(str(r.get("STDLNR")), Collections.emptyList()));
     }
 
     /** owners 가 아닌 가선적 또는 미배차 품목이 이 납품문서에 남아 있는지 */
@@ -1484,6 +1531,7 @@ public class SapRfcService {
             }
             log.info("[SAP-list] 조회 결과: 차량 {}건, 납품문서 행 {}건", rows.size(), itemSum);
             attachMissingItems(rows, rqFrom, rqTo);
+            attachSharedDocs(rows);
 
             // ── 차량유형 코드/명칭 정규화 (Flask 로직 이식) ──
             for (Map<String, Object> d : rows) {

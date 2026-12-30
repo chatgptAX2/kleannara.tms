@@ -2890,6 +2890,8 @@ textarea.sql-input{width:100%;min-height:110px;padding:14px;background:var(--bg)
 .psd-car-status{padding:2px 8px;border-radius:10px;font-size:10px;font-weight:700}
 .psd-car-status.draft{background:var(--pastel-yellow-bg);color:var(--pastel-yellow-fg);border:1px solid #f59e0b}
 .psd-car-status.confirmed{background:var(--pastel-green-bg);color:var(--pastel-green-fg);border:1px solid #10b981}
+/* 분할 필요 배지 */
+.ps-shared-badge{display:table;margin:2px 0 0;padding:1px 6px;border-radius:4px;border:1px solid #f59e0b;background:#fef3c7;color:#b45309;font-size:10px;font-weight:700;line-height:1.4;white-space:nowrap;cursor:help}
 /* 이미지 버튼 */
 .psd-img-btn{padding:2px 8px;border-radius:8px;font-size:10px;font-weight:700;border:1px solid #7c3aed;background:rgba(124,58,237,.1);color:#7c3aed;cursor:pointer;line-height:1.4;flex-shrink:0;transition:.15s}
 .psd-img-btn:hover{background:rgba(124,58,237,.22);border-color:#6d28d9}
@@ -2924,6 +2926,31 @@ textarea.sql-input{width:100%;min-height:110px;padding:14px;background:var(--bg)
 /* [요청] 기본 세로폭을 더 크게(72vh→80vh, 680→760px) + 마우스로 세로 크기 조절 가능
    (resize:vertical 핸들 — 우하단 모서리 드래그. ResizeObserver 로 3D 렌더러가 따라옴) */
 .psd-load-3d-wrap #psd-load-3d,.psd-load-3d-wrap>div[id$="-load-3d"]{width:100%;height:min(80vh,760px);min-height:520px;border-radius:8px;overflow:hidden;background:#0f172a;resize:vertical}
+.psd-load-3d-wrap>div[id$="-load-3d"]{position:relative;touch-action:none}
+/* 3D 캔버스 위 오버레이 (라벨 토글 · 툴팁 · 카메라 프리셋) */
+.lv3d-ui{position:absolute;inset:0;pointer-events:none;overflow:hidden;font-size:11px;color:#e6edf6}
+.lv3d-btn{pointer-events:auto;padding:5px 10px;border:1px solid rgba(203,216,232,.24);border-radius:6px;background:rgba(17,25,38,.62);color:#d5deea;font-size:11px;font-weight:600;line-height:1.2;cursor:pointer;transition:background .15s,border-color .15s}
+.lv3d-btn:hover{background:rgba(70,92,122,.75);border-color:rgba(203,216,232,.5)}
+.lv3d-btn:focus-visible{outline:2px solid #8db1c9;outline-offset:1px}
+.lv3d-lbl-toggle{position:absolute;top:10px;right:10px}
+.lv3d-lbl-toggle[aria-pressed="true"]{background:rgba(95,134,179,.8)}
+.lv3d-cams{position:absolute;right:18px;bottom:16px;display:flex;gap:4px}
+.lv3d-notes{position:absolute;top:10px;left:10px;max-width:calc(100% - 140px);display:flex;flex-direction:column;align-items:flex-start;gap:4px}
+.lv3d-note{padding:5px 9px;border-radius:6px;background:rgba(17,25,38,.7);color:#d5deea}
+.lv3d-note.warn{background:rgba(140,52,40,.85);color:#fff;font-weight:700}
+.lv3d-leads{position:absolute;inset:0;width:100%;height:100%}
+.lv3d-leads line{stroke:rgba(213,222,234,.6);stroke-width:1}
+.lv3d-leads circle{fill:#e6edf6}
+.lv3d-label,.lv3d-tip{position:absolute;left:0;top:0;white-space:nowrap;background:rgba(17,25,38,.88);border:1px solid rgba(203,216,232,.22);border-radius:6px}
+.lv3d-label{padding:3px 7px;font-size:10px;line-height:1.4}
+.lv3d-label b,.lv3d-label span,.lv3d-tip b,.lv3d-tip span,.lv3d-tip small{display:block}
+.lv3d-label span{color:#b6c3d4}
+.lv3d-label i,.lv3d-tip i{display:inline-block;width:9px;height:9px;border-radius:2px;margin-right:5px}
+.lv3d-tip{padding:8px 11px;line-height:1.55;font-size:12px;box-shadow:0 6px 20px rgba(0,0,0,.35);opacity:0;transition:opacity .16s;z-index:2}
+.lv3d-tip.on{opacity:1}
+.lv3d-tip b{font-size:12.5px}
+.lv3d-tip small{font-size:11px;color:#9fb0c5;margin-bottom:2px}
+.lv3d-tip em{font-style:normal;color:#9fb0c5}
 .lv-3d-hint{margin-top:6px;font-size:11px;color:#94a3b8;text-align:center}
 /* 범례 */
 .psd-load-legend{display:flex;flex-wrap:wrap;gap:6px 14px;font-size:10px}
@@ -4116,7 +4143,7 @@ thead th:hover .th-drag-handle{opacity:.8}
       <!-- ★ 3D 시뮬레이션 컨테이너 (기본 숨김) -->
       <div class="psd-load-3d-wrap" id="psd-load-3d-wrap" style="display:none">
         <div id="psd-load-3d" style="width:100%;height:min(72vh,680px);min-height:520px;border-radius:8px;overflow:hidden;background:#0f172a"></div>
-        <div class="lv-3d-hint">🖱 드래그: 회전 · 휠: 확대/축소 · 우클릭 드래그: 이동 &nbsp;|&nbsp; 실제 3D 검증 배치 좌표 기준</div>
+        <div class="lv-3d-hint">🖱 드래그: 회전 · 휠: 확대/축소 · 우클릭 드래그: 이동 · 화물에 마우스/클릭: 상세정보 &nbsp;|&nbsp; 실제 3D 검증 배치 좌표 기준</div>
       </div>
       <div class="psd-load-legend" id="psd-load-legend"></div>
       <div id="psd-load-summary"></div>
@@ -4146,7 +4173,7 @@ thead th:hover .th-drag-handle{opacity:.8}
         <!-- ★ 3D 시뮬레이션 컨테이너 (기본 숨김) -->
         <div class="psd-load-3d-wrap" id="sap-load-3d-wrap" style="display:none">
           <div id="sap-load-3d" style="width:100%;height:min(72vh,680px);min-height:520px;border-radius:8px;overflow:hidden;background:#0f172a"></div>
-          <div class="lv-3d-hint">🖱 드래그: 회전 · 휠: 확대/축소 · 우클릭 드래그: 이동 &nbsp;|&nbsp; 실제 3D 검증 배치 좌표 기준</div>
+          <div class="lv-3d-hint">🖱 드래그: 회전 · 휠: 확대/축소 · 우클릭 드래그: 이동 · 화물에 마우스/클릭: 상세정보 &nbsp;|&nbsp; 실제 3D 검증 배치 좌표 기준</div>
         </div>
         <div class="psd-load-legend" id="sap-load-legend"></div>
         <div id="sap-load-summary"></div>
@@ -12240,7 +12267,7 @@ function _psdSwitchView(view) {
       const _lc = _lvExtractLoadConstraints(v);
       const placement = _lvComputePlacement(v.items || [], veh, _lc.rollStack, _lc.rollMaxH, _lc.boardMaxH, v.roll_layout || null, _lc.boardStack, { stack:_lc.boardSokStack, maxItems:_lc.boardSokMaxItems, sizeRatio:_lc.boardSokSizeRatio, groupByPtnr:_lc.groupByPtnr });
       /* 컨테이너가 레이아웃 잡힌 뒤 렌더 (clientWidth 확보) */
-      requestAnimationFrame(() => _lvRender3D('psd-load-3d', placement, { title: v.cartype }));
+      requestAnimationFrame(() => _lvRender3D('psd-load-3d', placement, { title: v.cartype, items: v.items || [] }));
     });
   } else {
     if (d3Wrap)     d3Wrap.style.display = 'none';
@@ -12276,11 +12303,11 @@ function lvToggleMaximize(btn) {
   setTimeout(() => { try { window.dispatchEvent(new Event('resize')); } catch (_) {} }, 260);
 }
 
-/* ── 팔레트 색상 (SKU별 고유색) ── */
+/* ── 팔레트 색상 (SKU별 고유색) — 저채도 비즈니스 톤. 2D·3D·범례·목록이 함께 쓴다 ── */
 const _psdPalette = [
-  '#3b82f6','#10b981','#f59e0b','#ef4444','#8b5cf6',
-  '#06b6d4','#84cc16','#f97316','#ec4899','#14b8a6',
-  '#a78bfa','#fbbf24','#34d399','#60a5fa','#fb7185',
+  '#5f86b3','#7fa98c','#d0a24c','#9d90c6','#c07d66',
+  '#5a9fa3','#bd8198','#99a05f','#6d749f','#a98a6c',
+  '#8db1c9','#8a6a93','#5f8a6b','#d9bd8b','#8a95a3',
 ];
 function _psdItemColor(idx) { return _psdPalette[idx % _psdPalette.length]; }
 
@@ -13212,8 +13239,19 @@ function _lvDispose3D(key) {
   try { if (s.ro) s.ro.disconnect(); } catch(e){}   // [요청] 3D 리사이즈 옵저버 정리
   try { if (s.controls) s.controls.dispose(); } catch(e){}
   try {
+    if (s.ui) s.ui.remove();
+    if (s.scene) {   // 텍스처·지오메트리·재질 해제
+      if (s.scene.background && s.scene.background.dispose) s.scene.background.dispose();
+      s.scene.traverse(o => {
+        if (o.geometry) o.geometry.dispose();
+        if (o.dispose) o.dispose();
+        [].concat(o.material || []).forEach(m => { if (m.map) m.map.dispose(); m.dispose(); });
+      });
+    }
+    if (s.envRT) s.envRT.dispose();
     if (s.renderer) {
       s.renderer.dispose();
+      s.renderer.forceContextLoss();   // 모달을 여러 번 여닫아도 WebGL 컨텍스트가 쌓이지 않도록
       if (s.renderer.domElement && s.renderer.domElement.parentNode)
         s.renderer.domElement.parentNode.removeChild(s.renderer.domElement);
     }
@@ -13221,50 +13259,6 @@ function _lvDispose3D(key) {
   delete _lv3dScenes[key];
 }
 
-function _lvHexToThreeColor(hex) {
-  return new THREE.Color(hex);
-}
-
-/* 3D 단수(tier) 라벨 스프라이트 생성 — 원통/박스 앞면에 "n/총단" 표시 */
-function _lvTierSprite(text) {
-  const cv = document.createElement('canvas');
-  cv.width = 128; cv.height = 48;
-  const c2 = cv.getContext('2d');
-  c2.fillStyle = 'rgba(15,23,42,.55)';
-  c2.fillRect(0,0,128,48);
-  c2.strokeStyle = 'rgba(255,255,255,.4)'; c2.lineWidth = 2; c2.strokeRect(1,1,126,46);
-  c2.font = 'bold 26px sans-serif'; c2.fillStyle = '#fde68a';
-  c2.textAlign='center'; c2.textBaseline='middle';
-  c2.fillText(text, 64, 25);
-  const tex = new THREE.CanvasTexture(cv);
-  return new THREE.Sprite(new THREE.SpriteMaterial({ map:tex, transparent:true, depthTest:false }));
-}
-
-/* 3D 치수(가로×세로×높이) 라벨 스프라이트 — 품목 크기 확인용 */
-function _lvDimSprite(lines) {
-  const arr = Array.isArray(lines) ? lines : [lines];
-  const cv = document.createElement('canvas');
-  const c2 = cv.getContext('2d');
-  // 가장 긴 줄에 맞춰 캔버스 폭 자동 확장 — 품목코드(SKUKEY)가 길어도 잘리지 않도록.
-  const FONT = 'bold 20px sans-serif';
-  c2.font = FONT;
-  let maxTextW = 0;
-  arr.forEach(t => { maxTextW = Math.max(maxTextW, c2.measureText(String(t)).width); });
-  cv.width = Math.max(200, Math.ceil(maxTextW) + 28);
-  cv.height = 26 * arr.length + 12;
-  c2.fillStyle = 'rgba(15,23,42,.72)'; c2.fillRect(0,0,cv.width,cv.height);
-  c2.strokeStyle = 'rgba(96,165,250,.7)'; c2.lineWidth = 2; c2.strokeRect(1,1,cv.width-2,cv.height-2);
-  c2.font = FONT; c2.fillStyle = '#bfdbfe';
-  c2.textAlign='center'; c2.textBaseline='middle';
-  arr.forEach((t,i)=> c2.fillText(t, cv.width/2, 18 + i*26));
-  const tex = new THREE.CanvasTexture(cv);
-  return { spr: new THREE.Sprite(new THREE.SpriteMaterial({ map:tex, transparent:true, depthTest:false })), ratio: cv.width/cv.height };
-}
-
-/* 메인 3D 렌더 함수
-   containerId : 캔버스를 담을 DOM id
-   placement   : _lvComputePlacement 결과
-   opts        : { title }  */
 /* [요청2] 하단 적재목록 행 클릭 → 3D 해당 품목 하이라이트 토글.
    containerId: 3D 컨테이너('psd-load-3d'|'sap-load-3d' 등), idx: 품목 인덱스.
    같은 행을 다시 클릭하면 해제(전체 복원). 행 배경도 함께 강조. */
@@ -13283,6 +13277,97 @@ function _lvHighlightItem(containerId, idx, rowEl) {
   }
 }
 
+/* ── 3D 적재뷰 그래픽 헬퍼 ─────────────────────────────────────────────
+   좌표(placement)는 읽기만 한다. 아래는 모두 표시 전용이다. */
+function _lvCanvasTex(T, w, h, draw) {
+  const cv = document.createElement('canvas');
+  cv.width = w; cv.height = h;
+  draw(cv.getContext('2d'), w, h);
+  const tex = new T.CanvasTexture(cv);
+  tex.encoding = T.sRGBEncoding;
+  tex.anisotropy = 8;
+  return tex;
+}
+const _lvColor = (T, c) => new T.Color(c).convertSRGBToLinear();
+
+/* 모서리를 둥글린 박스. 옆면 UV 는 실제 길이(0.25m = 1타일), 윗·아랫면은 무늬 없는 지점에 고정한다. */
+function _lvRoundedBox(T, w, h, l, r) {
+  const n = 5, geo = new T.BoxGeometry(1, 1, 1, n, n, n);
+  const pos = geo.attributes.position, nor = geo.attributes.normal, uv = geo.attributes.uv;
+  const rad = Math.min(r, w/2, h/2, l/2), hx = w/2 - rad, hy = h/2 - rad, hz = l/2 - rad;
+  const perFace = pos.count/6, half = 0.5/n, v = new T.Vector3();
+  for (let i = 0; i < pos.count; i++) {
+    const sx = Math.sign(pos.getX(i)), sy = Math.sign(pos.getY(i)), sz = Math.sign(pos.getZ(i));
+    v.set(pos.getX(i) - sx*half, pos.getY(i) - sy*half, pos.getZ(i) - sz*half).normalize();
+    const x = hx*sx + v.x*rad, y = hy*sy + v.y*rad, z = hz*sz + v.z*rad;
+    pos.setXYZ(i, x, y, z);
+    nor.setXYZ(i, v.x, v.y, v.z);
+    const face = Math.floor(i/perFace);          // 0,1=±X  2,3=±Y  4,5=±Z
+    if (face === 2 || face === 3) uv.setXY(i, 0.5, 0.5);
+    else uv.setXY(i, (face < 2 ? z : x)/0.25, (y + h/2)/0.25);
+  }
+  geo.computeBoundingSphere();
+  return geo;
+}
+
+/* 표시 전용 높이 보정: 겹쳐 쌓인 묶음 전체가 2.5cm 보다 낮을 때만 비율로 키운다.
+   여러 장 쌓인 얇은 '속'은 묶음 높이가 충분하므로 실제 높이 그대로 그린다. → Map(block → {z,h}) mm */
+function _lvDisplayHeights(blocks) {
+  const MIN = 25, out = new Map(), boxes = blocks.filter(b => !b.cyl);
+  const parent = boxes.map((_, i) => i);
+  const find = i => { while (parent[i] !== i) i = parent[i] = parent[parent[i]]; return i; };
+  for (let i = 0; i < boxes.length; i++) for (let j = i + 1; j < boxes.length; j++) {
+    const a = boxes[i], b = boxes[j];
+    if (a.x < b.x + b.w - 1 && b.x < a.x + a.w - 1 && a.y < b.y + b.l - 1 && b.y < a.y + a.l - 1) parent[find(i)] = find(j);
+  }
+  const range = {};
+  boxes.forEach((b, i) => {
+    const g = range[find(i)] || (range[find(i)] = { lo: Infinity, hi: -Infinity });
+    g.lo = Math.min(g.lo, b.z); g.hi = Math.max(g.hi, b.z + b.h);
+  });
+  boxes.forEach((b, i) => {
+    const g = range[find(i)], tot = g.hi - g.lo, k = tot > 0 && tot < MIN ? MIN/tot : 1;
+    out.set(b, { z: g.lo + (b.z - g.lo)*k, h: Math.max(b.h*k, 1) });
+  });
+  blocks.forEach(b => { if (b.cyl) out.set(b, { z: b.z, h: Math.max(b.h, MIN) }); });
+  return out;
+}
+
+/* 품목별 표시 정보(툴팁·라벨 공용). 연수·단수는 하단 범례와 같은 기준으로 센다. */
+function _lvItemInfo(placement, items) {
+  const info = {};
+  (placement.blocks || []).forEach(b => {
+    const o = info[b.idx] || (info[b.idx] = { dan:0, sok:0, rolls:0, top:null });
+    if (b.cyl) o.rolls++; else if ((b.unitKind || '단') === '속') o.sok++; else o.dan++;
+    if (!o.top || b.z + b.h > o.top.z + o.top.h) o.top = b;
+  });
+  const num = v => Number(v).toLocaleString(undefined, { maximumFractionDigits: 3 });
+  Object.keys(info).forEach(k => {
+    const o = info[k], it = (items || [])[k] || {}, b = o.top;
+    const qty = parseFloat(it.QTSHPO || 0), kg = parseFloat(it.KG_WEIGHT || 0), grs = parseFloat(it.GRSWGT || 0);
+    const cm = mm => { const c = mm/10; return c < 10 ? String(+c.toFixed(1)) : c.toFixed(0); };
+    o.code = String(b.sku || b.label || '').trim();
+    o.name = String(it.DESC01 || b.label || '').trim();
+    if (b.cyl) {
+      o.dims = `지름 ${cm(b.diamMm)} × 높이 ${cm(b.h)} cm`;
+      o.short = `Ø${cm(b.diamMm)}×${cm(b.h)}cm`;
+      o.qty = `원지 ${num(o.rolls)}롤 · ${b.totalTiers || 1}단`;
+    } else {
+      const reams = String(it.UOMKEY || '').trim() === 'R' ? qty
+                  : Math.round((kg > 0 ? kg : (grs > 0 && qty > 0 ? grs*qty : qty)) / Math.max(grs || 1, 1));
+      const unit = [o.dan ? `${num(o.dan)}단` : '', o.sok ? `${num(o.sok)}속` : ''].filter(Boolean).join(' ') || '1단';
+      o.dims = `가로 ${cm(b.w)} × 세로 ${cm(b.l)} × 높이 ${cm(b.h)} cm`;
+      o.short = `${cm(b.w)}×${cm(b.l)}×${cm(b.h)}cm`;
+      o.qty = reams > 0 ? `판지 ${num(reams)}연 · ${unit}` : `판지 ${unit}`;
+    }
+  });
+  return info;
+}
+
+/* 메인 3D 렌더 함수
+   containerId : 캔버스를 담을 DOM id
+   placement   : _lvComputePlacement 결과 (읽기 전용)
+   opts        : { title, items }  items 는 툴팁의 연수 표시용 */
 function _lvRender3D(containerId, placement, opts) {
   opts = opts || {};
   const container = document.getElementById(containerId);
@@ -13307,6 +13392,9 @@ function _lvRender3D(containerId, placement, opts) {
   const THREE = window.THREE;
   // 기존 씬 정리
   _lvDispose3D(containerId);
+  _lvHiliteState[containerId] = null;
+  const clearRowHilite = () => container.closest('.psd-load-modal')?.querySelectorAll('.lv-row-hilite').forEach(tr => tr.classList.remove('lv-row-hilite'));
+  clearRowHilite();
   container.innerHTML = '';
 
   const W = Math.max(320, container.clientWidth || 900);
@@ -13314,288 +13402,500 @@ function _lvRender3D(containerId, placement, opts) {
 
   // mm → m 스케일 (Three 단위 = m)
   const S = 0.001;
-  const carL = placement.car.L * S;  // 길이(Y)
-  const carW = placement.car.W * S;  // 너비(X)
-  const palH = (placement.car.palHgt || 0) * S;                 // 파렛트 높이(m)
-  const carH = placement.car.H * S + palH;                      // 유효높이 + 파렛트 = 전체 프레임 높이
+  const carL = placement.car.L * S;                 // 길이(Y)
+  const carW = placement.car.W * S;                 // 너비(X)
+  const palH = (placement.car.palHgt || 0) * S;     // 파렛트 높이
+  const carH = placement.car.H * S + palH;          // 유효높이 + 파렛트 = 전체 프레임 높이
+  const U = Math.min(1.7, Math.max(0.6, Math.max(carL, carW)/6.5));   // 치수선·글자 크기 배율
+  const GROUND = -0.06;
+  const col = c => _lvColor(THREE, c);
 
-  // ── Scene ──
+  // ── Scene · Camera · Renderer ──
   const scene = new THREE.Scene();
-  scene.background = new THREE.Color('#0f172a');
-
-  // ── Camera (원근/아이소메트릭 느낌) ──
-  const camera = new THREE.PerspectiveCamera(45, W/H, 0.05, 200);
-  const diag = Math.max(carL, carW, carH);
-  /* 요청2: 시뮬레이션 결과를 화면에 맞춰 크게 — 카메라를 적재함에 더 가깝게 배치 */
-  camera.position.set(carW*0.55 + diag*0.62, carH*0.9 + diag*0.72, carL*0.55 + diag*0.62);
-
-  // ── Renderer ──
-  const renderer = new THREE.WebGLRenderer({ antialias:true });
-  renderer.setPixelRatio(window.devicePixelRatio || 1);
+  scene.background = _lvCanvasTex(THREE, 512, 512, (c, w, h) => {
+    const g = c.createRadialGradient(w/2, h*0.47, 0, w/2, h*0.47, w*0.72);
+    g.addColorStop(0, '#43536b'); g.addColorStop(0.45, '#263347'); g.addColorStop(1, '#0d1420');
+    c.fillStyle = g; c.fillRect(0, 0, w, h);
+    const im = c.getImageData(0, 0, w, h), d = im.data;   // 어두운 그라데이션의 띠 현상 방지용 미세 노이즈
+    for (let i = 0; i < d.length; i += 4) { const n = (Math.random() - 0.5)*3; d[i] += n; d[i+1] += n; d[i+2] += n; }
+    c.putImageData(im, 0, 0);
+  });
+  const camera = new THREE.PerspectiveCamera(38, W/H, 0.05, 300);
+  const renderer = new THREE.WebGLRenderer({ antialias: true });
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
   renderer.setSize(W, H);
+  renderer.outputEncoding = THREE.sRGBEncoding;
+  renderer.shadowMap.enabled = true;
+  renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  renderer.shadowMap.autoUpdate = false;            // 화물은 움직이지 않으므로 필요할 때만 갱신
+  renderer.shadowMap.needsUpdate = true;
+  renderer.domElement.style.display = 'block';
   container.appendChild(renderer.domElement);
 
-  // ── Lights ──
-  scene.add(new THREE.AmbientLight(0xffffff, 0.72));
-  const dir = new THREE.DirectionalLight(0xffffff, 0.75);
-  dir.position.set(carW, carH*2.5, carL*0.6);
-  scene.add(dir);
-  const dir2 = new THREE.DirectionalLight(0xffffff, 0.35);
-  dir2.position.set(-carW, carH*1.5, -carL*0.5);
-  scene.add(dir2);
+  // ── 조명: 환경광 + 반구광 + 주광(그림자) + 약한 역광 ──
+  const span = Math.max(carL, carW, carH);
+  scene.add(new THREE.AmbientLight(0xffffff, 0.24));
+  scene.add(new THREE.HemisphereLight(col('#eef4ff'), col('#5b6472'), 0.42));
+  const key = new THREE.DirectionalLight(col('#fff6e8'), 0.78);
+  key.position.set(span*0.75, span*1.25, span*0.45);
+  key.castShadow = true;
+  key.shadow.mapSize.set(2048, 2048);
+  key.shadow.radius = 5;
+  key.shadow.bias = -0.0004;
+  key.shadow.normalBias = 0.012;
+  Object.assign(key.shadow.camera, { left:-span*0.95, right:span*0.95, top:span*0.95, bottom:-span*0.95, near:0.1, far:span*4 });
+  scene.add(key);
+  const rim = new THREE.DirectionalLight(col('#bcd3f5'), 0.26);
+  rim.position.set(-span, span*0.6, -span*0.7);
+  scene.add(rim);
+
+  // 금속 프레임 반사용 간이 환경맵 (외부 파일 없이 생성)
+  const envScene = new THREE.Scene();
+  envScene.background = col('#3b4658');
+  const panel = new THREE.Mesh(new THREE.BoxGeometry(6, 0.2, 6), new THREE.MeshBasicMaterial({ color: 0xffffff }));
+  panel.position.y = 5; envScene.add(panel);
+  const pmrem = new THREE.PMREMGenerator(renderer);
+  const envRT = pmrem.fromScene(envScene, 0.05);
+  pmrem.dispose(); panel.geometry.dispose(); panel.material.dispose();
+
+  // ── 바닥면: 그림자 + 가장자리로 사라지는 1m 그리드 ──
+  const ground = new THREE.Mesh(new THREE.PlaneGeometry(span*8, span*8), new THREE.ShadowMaterial({ opacity: 0.32 }));
+  ground.rotation.x = -Math.PI/2; ground.position.y = GROUND - 0.004; ground.receiveShadow = true;
+  scene.add(ground);
+  const gridN = Math.ceil(span*3.4/2)*2;
+  const grid = new THREE.GridHelper(gridN, gridN, col('#8fa3bf'), col('#8fa3bf'));
+  grid.position.y = GROUND - 0.002;
+  grid.material.transparent = true; grid.material.opacity = 0.24; grid.material.depthWrite = false;
+  grid.material.onBeforeCompile = s => {
+    s.vertexShader = s.vertexShader.replace('void main() {', 'varying vec2 vGrid;\nvoid main() {\n vGrid = position.xz;');
+    s.fragmentShader = s.fragmentShader.replace('void main() {', 'varying vec2 vGrid;\nvoid main() {')
+      .replace('vec4 diffuseColor = vec4( diffuse, opacity );',
+               `vec4 diffuseColor = vec4( diffuse, opacity );\n diffuseColor.a *= 1.0 - smoothstep(0.25, 1.0, length(vGrid)/${(gridN/2).toFixed(1)});`);
+  };
+  scene.add(grid);
 
   // ── 그룹: 적재함 중심이 원점에 오도록 이동 ──
   const grp = new THREE.Group();
   grp.position.set(-carW/2, 0, -carL/2);
   scene.add(grp);
 
-  // ── 바닥 (회색 적재 바닥) ──
-  const floorGeo = new THREE.BoxGeometry(carW, 0.04, carL);
-  const floorMat = new THREE.MeshLambertMaterial({ color:'#9aa3ad' });
-  const floor = new THREE.Mesh(floorGeo, floorMat);
-  floor.position.set(carW/2, -0.02, carL/2);
-  grp.add(floor);
-
-  // ── 적재함 프레임 (와이어) ──
-  const boxGeo = new THREE.BoxGeometry(carW, carH, carL);
-  const edges  = new THREE.EdgesGeometry(boxGeo);
-  const frame  = new THREE.LineSegments(edges, new THREE.LineBasicMaterial({ color:'#64748b' }));
-  frame.position.set(carW/2, carH/2, carL/2);
-  grp.add(frame);
-
-  // ── 적재함 규격(가로/세로) 라벨 — 바닥 모서리에 치수 표시 ──
-  //   가로(너비=X) = placement.car.W, 세로(길이=Y) = placement.car.L (mm)
-  {
-    const carWmm = placement.car.W || 0;   // 가로(너비)
-    const carLmm = placement.car.L || 0;   // 세로(길이)
-    const _fmtM  = mm => (mm/1000).toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:2});
-    const lblScale = Math.max(carW, carL) * 0.16;   // 씬 크기 대비 라벨 스케일
-    // 가로(너비) 라벨 — 앞쪽 모서리(Y=0) 바닥 바깥, X 중앙
-    if (carWmm > 0) {
-      const dw = _lvDimSprite([`가로(너비) ${_fmtM(carWmm)} m`]);
-      dw.spr.position.set(carW/2, 0.02, -Math.max(carL*0.10, lblScale*0.5));
-      dw.spr.scale.set(lblScale, lblScale/dw.ratio, 1);
-      grp.add(dw.spr);
-    }
-    // 세로(길이) 라벨 — 왼쪽 모서리(X=0) 바닥 바깥, Y 중앙
-    if (carLmm > 0) {
-      const dl = _lvDimSprite([`세로(길이) ${_fmtM(carLmm)} m`]);
-      dl.spr.position.set(-Math.max(carW*0.10, lblScale*0.5), 0.02, carL/2);
-      dl.spr.scale.set(lblScale, lblScale/dl.ratio, 1);
-      grp.add(dl.spr);
-    }
-    // 원지 지그재그(네스팅) 적용 시 안내 라벨 — 적재함 위쪽에 표시
-    if (placement.meta && placement.meta.rollZigzag) {
-      const zl = _lvDimSprite(['원지 지그재그 적재', '(너비 초과 → 엇갈림 배치)']);
-      zl.spr.position.set(carW/2, carH + lblScale*0.4, carL/2);
-      zl.spr.scale.set(lblScale*1.15, (lblScale*1.15)/zl.ratio, 1);
-      grp.add(zl.spr);
-    }
-    // 원지 과적(차량 용량 초과로 일부 미배치) 안내 라벨 — 적재함 위쪽에 경고 표시
-    if (placement.meta && placement.meta.rollOverflow > 0) {
-      const ov = placement.meta.rollOverflow;
-      const need = placement.meta.rollNeeded, put = placement.meta.rollPlaced;
-      const ol = _lvDimSprite([`⚠ 원지 적재 초과: ${put}/${need}롤 배치`, `(${ov}롤은 차량 용량 초과로 미배치)`]);
-      ol.spr.position.set(carW/2, carH + lblScale*1.1, carL/2);
-      ol.spr.scale.set(lblScale*1.25, (lblScale*1.25)/ol.ratio, 1);
-      grp.add(ol.spr);
-    }
-  }
-
-  // ── 파렛트 (요청1: 화물 footprint 너비/길이와 동일, 화물은 그 위에 적재) ──
-  if (placement.pallet && palH > 0 && placement.pallet.w > 0 && placement.pallet.l > 0) {
-    const pw = placement.pallet.w * S;
-    const pl = placement.pallet.l * S;
-    const px = placement.pallet.x * S;
-    const py = placement.pallet.y * S;
-    const palGeo = new THREE.BoxGeometry(pw, palH, pl);
-    const palMat = new THREE.MeshLambertMaterial({ color:'#8a5a2b' });   // 목재 파렛트 톤
-    const palMesh = new THREE.Mesh(palGeo, palMat);
-    palMesh.position.set(px + pw/2, palH/2, py + pl/2);
-    grp.add(palMesh);
-    const palEg = new THREE.LineSegments(
-      new THREE.EdgesGeometry(palGeo),
-      new THREE.LineBasicMaterial({ color:'#5c3a17' })
-    );
-    palEg.position.copy(palMesh.position);
-    grp.add(palEg);
-  }
-
-  // ── 블록 배치 ──
-  // 품목별 치수 라벨은 1회만(각 품목 최상단 블록 위) 표시 → 화면 과밀 방지
-  const dimShownIdx = {};
-  const topBlockByIdx = {};
-  // [요청] 품목별 '속(SOK)' 총 개수 집계 — 3D 속 라벨을 1속~N속 단별로 겹쳐 그리지 않고
-  //  품목별 '총 N속'만 최상단 블록에 1회 표시하기 위함.
-  const sokCntByIdx = {};   // idx → 속 블록 총 개수
-  const sokShownIdx = {};   // idx → 이미 속 라벨을 그렸는지(1회 제한)
-  (placement.blocks || []).forEach(b => {
-    const top = b.z + b.h;
-    if (!topBlockByIdx[b.idx] || top > topBlockByIdx[b.idx]._top)
-      topBlockByIdx[b.idx] = Object.assign({ _top: top }, b);
-    if ((b.unitKind || '') === '속') sokCntByIdx[b.idx] = (sokCntByIdx[b.idx] || 0) + 1;
+  // ── 적재함: 미끄럼방지 철판 바닥 ──
+  const treadTex = _lvCanvasTex(THREE, 128, 128, (c, w) => {
+    c.fillStyle = '#4a515b'; c.fillRect(0, 0, w, w);
+    const bar = (x, y, a) => { c.save(); c.translate(x, y); c.rotate(a);
+      c.fillStyle = '#2f353d'; c.fillRect(-19, -2, 40, 9);
+      c.fillStyle = '#7b8591'; c.beginPath(); c.ellipse(0, 0, 20, 4.5, 0, 0, 7); c.fill(); c.restore(); };
+    bar(32, 32, Math.PI/4); bar(96, 32, -Math.PI/4); bar(32, 96, -Math.PI/4); bar(96, 96, Math.PI/4);
   });
-  (placement.blocks || []).forEach(b => {
-    const bw = Math.max(b.w*S, 0.02);
-    const bl = Math.max(b.l*S, 0.02);
-    const bh = Math.max(b.h*S, 0.02);
-    const col = _lvHexToThreeColor(b.color);
-    let mesh;
+  treadTex.wrapS = treadTex.wrapT = THREE.RepeatWrapping;
+  treadTex.repeat.set(Math.round(carW/0.24), Math.round(carL/0.24));
+  const steel = new THREE.MeshStandardMaterial({ color: col('#59626e'), metalness: 0.75, roughness: 0.38, envMap: envRT.texture, envMapIntensity: 0.9 });
+  const deck = new THREE.Mesh(new THREE.BoxGeometry(carW, 0.05, carL), steel);
+  deck.position.set(carW/2, -0.028, carL/2);
+  grp.add(deck);
+  const tread = new THREE.Mesh(new THREE.PlaneGeometry(carW, carL),
+    new THREE.MeshStandardMaterial({ map: treadTex, metalness: 0.25, roughness: 0.62 }));
+  tread.rotation.x = -Math.PI/2; tread.position.set(carW/2, 0, carL/2); tread.receiveShadow = true;
+  grp.add(tread);
+
+  // ── 적재함: 반투명 유리 벽 + 얇은 금속 프레임 ──
+  const glass = (w, h, x, z, ry, op) => {
+    const m = new THREE.Mesh(new THREE.PlaneGeometry(w, h), new THREE.MeshStandardMaterial({
+      color: col('#a9cbe8'), transparent: true, opacity: op, roughness: 0.12, metalness: 0,
+      side: THREE.DoubleSide, depthWrite: false }));
+    m.position.set(x, h/2, z); m.rotation.y = ry; m.renderOrder = 5;
+    grp.add(m);
+  };
+  glass(carL, carH, 0, carL/2, Math.PI/2, 0.07);
+  glass(carL, carH, carW, carL/2, Math.PI/2, 0.07);
+  glass(carW, carH, carW/2, carL, 0, 0.06);
+  glass(carW, carH, carW/2, 0, 0, 0.09);
+  const metal = new THREE.MeshStandardMaterial({ color: col('#c3ccd6'), metalness: 0.9, roughness: 0.28, envMap: envRT.texture, envMapIntensity: 1.3 });
+  const unitBox = new THREE.BoxGeometry(1, 1, 1);
+  const FT = 0.022*Math.min(1.3, U);
+  const bar = (w, h, l, x, y, z) => { const m = new THREE.Mesh(unitBox, metal); m.scale.set(w, h, l); m.position.set(x, y, z); grp.add(m); };
+  [0, carW].forEach(x => {
+    [0, carH].forEach(y => bar(FT, FT, carL + FT, x, y, carL/2));
+    [0, carL].forEach(z => bar(FT, carH, FT, x, carH/2, z));
+  });
+  [0, carL].forEach(z => [0, carH].forEach(y => bar(carW + FT, FT, FT, carW/2, y, z)));
+
+  // ── 진행방향: 반투명 캡 실루엣 + 바닥 3D 화살표 ──
+  const cabGap = 0.14, cabD = Math.min(1.45, Math.max(0.8, carL*0.23)), cabH = Math.min(carH*0.92, 2.15);
+  {
+    const D = cabD, C = cabH, sh = new THREE.Shape();
+    [[0,0],[D,0],[D,C*0.44],[D*0.74,C*0.94],[D*0.62,C],[0,C]].forEach((p, i) => i ? sh.lineTo(p[0], p[1]) : sh.moveTo(p[0], p[1]));
+    const cw = carW*0.96, geo = new THREE.ExtrudeGeometry(sh, { depth: cw, bevelEnabled: false });
+    const cab = new THREE.Group();
+    cab.rotation.y = Math.PI/2; cab.position.set(carW*0.02, 0, -cabGap);
+    const body = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ color: col('#8fb4d6'), transparent: true, opacity: 0.1,
+      roughness: 0.35, side: THREE.DoubleSide, depthWrite: false }));
+    body.renderOrder = 4;
+    cab.add(body, new THREE.LineSegments(new THREE.EdgesGeometry(geo, 12),
+      new THREE.LineBasicMaterial({ color: col('#c7dcf0'), transparent: true, opacity: 0.55 })));
+    // 앞유리와 전조등
+    const quad = new THREE.BufferGeometry(), a = t => [D + (D*0.74 - D)*t + 0.004, C*0.44 + C*0.5*t];
+    const [x1, y1] = a(0.1), [x2, y2] = a(0.9), z1 = cw*0.08, z2 = cw*0.92;
+    quad.setAttribute('position', new THREE.Float32BufferAttribute([x1,y1,z1, x1,y1,z2, x2,y2,z2, x1,y1,z1, x2,y2,z2, x2,y2,z1], 3));
+    cab.add(new THREE.Mesh(quad, new THREE.MeshBasicMaterial({ color: col('#d6ecff'), transparent: true, opacity: 0.18, side: THREE.DoubleSide, depthWrite: false })));
+    [0.12, 0.88].forEach(k => {
+      const lamp = new THREE.Mesh(unitBox, new THREE.MeshBasicMaterial({ color: col('#ffe9b0') }));
+      lamp.scale.set(0.03, C*0.07, cw*0.13); lamp.position.set(D, C*0.2, cw*k); cab.add(lamp);
+    });
+    grp.add(cab);
+  }
+  const frontZ = -(cabGap + cabD), arrowL = 0.85*U, arrowZ = frontZ - 0.2*U;
+  {
+    const w = 0.5*U, hd = arrowL*0.55, sh = new THREE.Shape();
+    [[-w*0.42,0],[w*0.42,0],[w*0.42,arrowL-hd],[w,arrowL-hd],[0,arrowL],[-w,arrowL-hd],[-w*0.42,arrowL-hd]]
+      .forEach((p, i) => i ? sh.lineTo(p[0], p[1]) : sh.moveTo(p[0], p[1]));
+    const m = new THREE.Mesh(new THREE.ExtrudeGeometry(sh, { depth: 0.05, bevelEnabled: false }),
+      new THREE.MeshStandardMaterial({ color: col('#6fbf9b'), roughness: 0.5, emissive: col('#2f7a5b'), emissiveIntensity: 0.55 }));
+    m.rotation.x = -Math.PI/2; m.position.set(carW/2, GROUND, arrowZ); m.castShadow = true;
+    grp.add(m);
+  }
+
+  // ── 바닥에 눕힌 글자. 카메라 방향에 맞춰 뒤집어 항상 바로 읽히게 한다 ──
+  const flatText = (text, color, hgt) => {
+    let ratio = 1;
+    const tex = _lvCanvasTex(THREE, 1024, 96, (c, w, h) => {
+      c.font = '600 62px "Malgun Gothic","Apple SD Gothic Neo","Noto Sans KR",sans-serif';
+      c.textBaseline = 'middle'; c.fillStyle = color;
+      ratio = Math.min(1, (c.measureText(text).width + 12)/w);
+      c.fillText(text, 6, h/2 + 2);
+    });
+    tex.repeat.x = ratio;
+    const wid = hgt*1024*ratio/96, plane = new THREE.Mesh(new THREE.PlaneGeometry(wid, hgt),
+      new THREE.MeshBasicMaterial({ map: tex, transparent: true, depthWrite: false }));
+    plane.rotation.x = -Math.PI/2;
+    const g = new THREE.Group(); g.add(plane); g.renderOrder = 2;
+    grp.add(g);
+    return g;
+  };
+  const frontTxt = flatText('FRONT / 진행방향', '#a7e3c6', 0.27*U);
+
+  // ── CAD 치수선: 가로는 뒤쪽 모서리, 세로는 카메라에 가까운 옆 모서리 ──
+  const dimLine = len => {   // 로컬 X 방향 0~len, 적재함 쪽이 -Z
+    const g = new THREE.Group(), off = 0.3*U, ah = 0.13*U, aw = 0.035*U;
+    const mat = new THREE.LineBasicMaterial({ color: col('#d5deea'), transparent: true, opacity: 0.85 });
+    g.add(new THREE.LineSegments(new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute([
+      0,0,0.05, 0,0,off+0.07*U,  len,0,0.05, len,0,off+0.07*U,  0,0,off, len,0,off], 3)), mat));
+    g.add(new THREE.Mesh(new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute([
+      0,0,off, ah,0,off+aw, ah,0,off-aw,  len,0,off, len-ah,0,off-aw, len-ah,0,off+aw], 3)),
+      new THREE.MeshBasicMaterial({ color: col('#d5deea'), side: THREE.DoubleSide })));
+    grp.add(g);
+    return g;
+  };
+  const fmtM = m => m.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  const DY = GROUND + 0.012, txtOff = 0.52*U;
+  const dimW = dimLine(carW), dimWTxt = flatText(`가로(너비) ${fmtM(carW)} m`, '#e6edf6', 0.23*U);
+  dimW.position.set(0, DY, carL); dimWTxt.position.set(carW/2, DY, carL + txtOff);
+  const dimL = dimLine(carL), dimLTxt = flatText(`세로(길이) ${fmtM(carL)} m`, '#e6edf6', 0.23*U);
+  const frontTxtW = frontTxt.children[0].geometry.parameters.width;
+  const orientFloorText = () => {
+    const right = camera.position.x >= 0, back = camera.position.z >= 0;
+    dimL.rotation.y = right ? Math.PI/2 : -Math.PI/2;
+    dimL.position.set(right ? carW : 0, DY, right ? carL : 0);
+    dimLTxt.rotation.y = dimL.rotation.y;
+    dimLTxt.position.set(right ? carW + txtOff : -txtOff, DY, carL/2);
+    dimWTxt.rotation.y = back ? 0 : Math.PI;
+    // 진행방향 글자는 카메라 쪽 90° 단위로 돌린다. 옆에서 보면 화살표 앞(카메라 쪽)에 나란히 놓는다.
+    const turn = Math.round(Math.atan2(camera.position.x, camera.position.z)/(Math.PI/2)), sideways = Math.abs(turn) === 1;
+    frontTxt.rotation.y = turn*Math.PI/2;
+    if (sideways) frontTxt.position.set(carW/2 + turn*0.72*U, DY, Math.min(arrowZ - arrowL*0.5, frontZ - 0.1 - frontTxtW/2));
+    else frontTxt.position.set(carW/2, DY, arrowZ - arrowL - 0.24*U);
+  };
+
+  // ── 화물 ──
+  const blocks = placement.blocks || [];
+  const show = _lvDisplayHeights(blocks);
+  const info = _lvItemInfo(placement, opts.items);
+  const paperTex = _lvCanvasTex(THREE, 32, 256, (c, w, h) => {   // 종이 적층 라인
+    c.fillStyle = '#fff'; c.fillRect(0, 0, w, h);
+    for (let y = 3; y < h; y += 9) {
+      if (Math.abs(y - h/2) < 9) continue;                       // 윗면이 참조하는 무늬 없는 구간
+      c.fillStyle = `rgba(20,28,40,${(0.10 + ((y*37) % 10)/90).toFixed(3)})`; c.fillRect(0, y, w, 2);
+      c.fillStyle = 'rgba(20,28,40,.03)'; c.fillRect(0, y + 4, w, 1);
+    }
+  });
+  paperTex.wrapS = paperTex.wrapT = THREE.RepeatWrapping;
+  const rollTex = _lvCanvasTex(THREE, 256, 256, (c, w) => {      // 원지 윗면: 감긴 결 + 지관
+    c.fillStyle = '#fff'; c.fillRect(0, 0, w, w);
+    for (let r = 20; r < 126; r += 5) { c.strokeStyle = `rgba(20,28,40,${0.07 + (r % 3)*0.03})`; c.lineWidth = 1.3; c.beginPath(); c.arc(w/2, w/2, r, 0, 7); c.stroke(); }
+    c.fillStyle = '#c9b08a'; c.beginPath(); c.arc(w/2, w/2, 17, 0, 7); c.fill();
+    c.fillStyle = '#1c2430'; c.beginPath(); c.arc(w/2, w/2, 12, 0, 7); c.fill();
+  });
+  const geoCache = {}, cargo = [], meshes = [];
+  blocks.forEach(b => {
+    const d = show.get(b), bh = d.h*S, mk = map => new THREE.MeshStandardMaterial({
+      color: col(b.color), map: map || null, roughness: 0.74, metalness: 0.02, emissive: 0xffffff, emissiveIntensity: 0 });
+    let gk, w, l, mats;
     if (b.cyl) {
-      // 원지: 실린더 (세워 적재 → 축=Y(수직), 회전 없음)
-      //  · 바닥 원 지름 = 가로폭(너비, b.diamMm=b.w) → X-간격과 일치(겹침 없음)
-      //  · 높이(len)   = 높이(cm) 원천값(b.h)
-      const r   = Math.max(b.diamMm*S/2, 0.02);
-      const len = bh;   // 세워 적재 → 높이 = 높이(cm) = b.h
-      const geo = new THREE.CylinderGeometry(r, r, len, 24);
-      const mat = new THREE.MeshLambertMaterial({ color: col });
-      mesh = new THREE.Mesh(geo, mat);
-      // 실린더 기본축은 Y(수직) → 회전하지 않고 그대로 세워 배치
-      const cxm = b.x*S + r, cym = b.z*S + len/2, czm = b.y*S + r;
-      mesh.position.set(cxm, cym, czm);
-      // ── 단 구분: 상/하단 원형 테두리(윤곽선) → 단과 단 경계 표시 ──
-      const rimGeo = new THREE.EdgesGeometry(new THREE.CylinderGeometry(r, r, len, 24));
-      const rim = new THREE.LineSegments(rimGeo, new THREE.LineBasicMaterial({ color: _psdDarken(b.color,.45) }));
-      rim.position.set(cxm, cym, czm);
-      // [하이라이트] 테두리도 품목 인덱스 기록 → 선택 시 테두리까지 함께 강조/흐림
-      rim.userData.itemIdx = b.idx;
-      rim.userData.isEdge = true;
-      rim.userData.isCylEdge = true;   // 원통(원지) 테두리
-      rim.userData.baseColorHex = _psdDarken(b.color,.45);
-      grp.add(rim);
-      // ── 단수 라벨 스프라이트 (2단 이상일 때만) ── (원지는 항상 '단')
-      if ((b.totalTiers||1) > 1) {
-        const tl = _lvTierSprite(`${b.tier}${b.unitKind||'단'}`);
-        tl.position.set(cxm, cym, czm + r*0.98);
-        tl.scale.set(carW*0.16, carW*0.06, 1);
-        grp.add(tl);
-      }
+      w = l = Math.max(b.diamMm*S, 0.04); gk = `c${w}|${bh}`;
+      mats = [mk(), mk(rollTex), mk(rollTex)];
     } else {
-      const geo = new THREE.BoxGeometry(bw, bh, bl);
-      const mat = new THREE.MeshLambertMaterial({ color: col });
-      mesh = new THREE.Mesh(geo, mat);
-      const cxm = b.x*S + bw/2, cym = b.z*S + bh/2, czm = b.y*S + bl/2;
-      mesh.position.set(cxm, cym, czm);
-      // 테두리 (단 구분)
-      const eg = new THREE.LineSegments(
-        new THREE.EdgesGeometry(geo),
-        new THREE.LineBasicMaterial({ color: _psdDarken(b.color,.4) })
-      );
-      eg.position.copy(mesh.position);
-      // [하이라이트] 판지 테두리도 품목 인덱스 기록 → 선택 시 테두리까지 함께 강조/흐림
-      eg.userData.itemIdx = b.idx;
-      eg.userData.isEdge = true;
-      eg.userData.isCylEdge = false;   // 박스(판지) 테두리
-      eg.userData.baseColorHex = _psdDarken(b.color,.4);
-      grp.add(eg);
-      if ((b.unitKind||'단') === '속') {
-        // [요청] '속(SOK)' 블록은 1속~N속을 단별로 겹쳐 그리지 않고, 품목별 '총 N속'만
-        //  최상단 블록 위에 1회 표시(화면 과밀/겹침 제거). N = 이 품목의 속 블록 총 개수.
-        const isTop = topBlockByIdx[b.idx] &&
-                      Math.abs((topBlockByIdx[b.idx]._top) - (b.z + b.h)) < 0.5 &&
-                      topBlockByIdx[b.idx].x === b.x && topBlockByIdx[b.idx].y === b.y;
-        if (isTop && !sokShownIdx[b.idx]) {
-          sokShownIdx[b.idx] = true;
-          const totSok = sokCntByIdx[b.idx] || b.sokMemberCnt || b.tier || 1;
-          const tl = _lvTierSprite(`${totSok}속`);
-          tl.position.set(cxm, cym, czm + bl*0.5 + 0.001);
-          tl.scale.set(carW*0.16, carW*0.06, 1);
-          grp.add(tl);
-        }
-      } else if ((b.totalTiers||1) > 1) {
-        // '단'(파렛트) 다단: 각 단에 'N단' 표시(겹침 없고 단 구분 의미 있음) — 기존 동작 유지.
-        const tl = _lvTierSprite(`${b.tier}${b.unitKind||'단'}`);
-        tl.position.set(cxm, cym, czm + bl*0.5 + 0.001);
-        tl.scale.set(carW*0.16, carW*0.06, 1);
-        grp.add(tl);
-      }
+      w = Math.max(b.w*S, 0.02); l = Math.max(b.l*S, 0.02); gk = `b${w}|${bh}|${l}`;
+      mats = [mk(paperTex)];
     }
-    // [요청2] 하단 테이블 ↔ 3D 하이라이트 연동용: 메쉬에 품목 인덱스/원색 기록
-    mesh.userData.itemIdx = b.idx;
-    mesh.userData.baseColor = col;
-    mesh.userData.isCyl = !!b.cyl;   // 원통(원지) vs 박스(판지) 구분 — 하이라이트 방식 분기
-    grp.add(mesh);
+    const g = geoCache[gk] || (geoCache[gk] = b.cyl
+      ? (geo => ({ geo, edge: new THREE.EdgesGeometry(geo, 30) }))(new THREE.CylinderGeometry(w/2, w/2, bh, 48))
+      : { geo: _lvRoundedBox(THREE, w, bh, l, Math.min(0.014, bh*0.25)), edge: new THREE.EdgesGeometry(new THREE.BoxGeometry(w, bh, l)) });
+    const mesh = new THREE.Mesh(g.geo, b.cyl ? mats : mats[0]);
+    mesh.position.set(b.x*S + w/2, d.z*S + bh/2, b.y*S + l/2);
+    mesh.castShadow = mesh.receiveShadow = true;
+    const baseEdge = col(_psdDarken(b.color, 0.5));
+    const edge = new THREE.LineSegments(g.edge, new THREE.LineBasicMaterial({ color: baseEdge.clone(), transparent: true, opacity: 0.38 }));
+    edge.position.copy(mesh.position);
+    grp.add(mesh, edge);
+    const c = { b, mesh, mats, edge, baseEdge, top: mesh.position.y + bh/2, op: 1, glow: 0 };
+    mesh.userData.cargo = c;
+    cargo.push(c); meshes.push(mesh);
+  });
+  const white = new THREE.Color(0xffffff);
 
-    /* ── 품목 치수(가로/세로/높이) 라벨 — 품목별 최상단 블록 위에 1회 ── */
-    const isTopBlock = topBlockByIdx[b.idx] &&
-      Math.abs((topBlockByIdx[b.idx]._top) - (b.z + b.h)) < 0.5 &&
-      topBlockByIdx[b.idx].x === b.x && topBlockByIdx[b.idx].y === b.y;
-    if (isTopBlock && !dimShownIdx[b.idx]) {
-      dimShownIdx[b.idx] = true;
-      let dimLines;
-      if (b.cyl) {
-        // 원지(세워 적재): 지름(가로=세로) × 높이(폭)
-        dimLines = [`지름 ${(b.diamMm/10).toFixed(0)}cm`, `높이 ${(b.h/10).toFixed(0)}cm`];
-      } else {
-        // 판지/기타: 가로(W) × 세로(L) × 높이(H)
-        dimLines = [`가로 ${(b.w/10).toFixed(0)} · 세로 ${(b.l/10).toFixed(0)}cm`, `높이 ${(b.h/10).toFixed(0)}cm`];
-      }
-      /* [요청] 3D 시각화 블록 위에 품목코드(SKUKEY) 함께 표시 — 치수 라벨 맨 윗줄에 추가.
-         blocks 생성 시 b.sku(순수 SKUKEY)를 기록해 둠. 없으면 label(DESC01 축약)로 대체. */
-      const skuCode = (b.sku || b.label || '').trim();
-      if (skuCode) dimLines.unshift(`[${skuCode}]`);
-      const d = _lvDimSprite(dimLines);
-      const topY = (b.z + b.h)*S;
-      const cx = b.x*S + bw/2, cz = b.y*S + bl/2;
-      d.spr.position.set(cx, topY + carH*0.10, cz);
-      const sw = carW*0.30;
-      d.spr.scale.set(sw, sw / d.ratio, 1);
-      // [요청] 하단 테이블 선택 시 '해당 품목의 치수 라벨만' 표시하기 위해 품목 인덱스 기록.
-      //  isDimLabel=true 인 스프라이트는 highlight(idx) 에서 선택 품목만 visible, 나머지는 숨김.
-      d.spr.userData.itemIdx   = b.idx;
-      d.spr.userData.isDimLabel = true;
-      grp.add(d.spr);
+  // ── 목재 파렛트: 바닥에 닿는 판지는 화물별로, 원지는 구역 하나로 깐다 ──
+  if (palH > 0 && blocks.length) {
+    const bases = blocks.filter(b => !b.cyl && b.z*S < palH + 0.002).map(b => [b.x*S, b.y*S, b.w*S, b.l*S]);
+    const rolls = blocks.filter(b => b.cyl);
+    if (rolls.length) {
+      const x = Math.min(...rolls.map(b => b.x)), y = Math.min(...rolls.map(b => b.y));
+      bases.push([x*S, y*S, (Math.max(...rolls.map(b => b.x + b.w)) - x)*S, (Math.max(...rolls.map(b => b.y + b.l)) - y)*S]);
     }
+    const parts = [], t = palH*0.2;
+    bases.forEach(([x, z, w, l]) => {
+      const n = Math.max(2, Math.round(l/0.15)), p = l/n;
+      for (let i = 0; i < n; i++) parts.push([x + w/2, palH - t/2 - 0.001, z + p*(i + 0.5), w*0.995, t, p*0.84]);
+      const m = Math.max(3, Math.round(w/0.6) + 1), sw = Math.min(0.1, w*0.14);
+      for (let i = 0; i < m; i++) parts.push([x + sw/2 + (w - sw)*i/(m - 1), palH*0.4, z + l/2, sw, palH*0.8, l*0.985]);
+    });
+    const woodTex = _lvCanvasTex(THREE, 256, 64, (c, w, h) => {
+      c.fillStyle = '#b98f61'; c.fillRect(0, 0, w, h);
+      for (let y = 2; y < h; y += 5) { c.strokeStyle = `rgba(92,60,28,${0.12 + ((y*13) % 7)/40})`; c.lineWidth = 1.2;
+        c.beginPath(); c.moveTo(0, y); c.bezierCurveTo(w*0.3, y + 3, w*0.6, y - 3, w, y + 1); c.stroke(); }
+    });
+    const wood = new THREE.InstancedMesh(unitBox, new THREE.MeshStandardMaterial({ map: woodTex, roughness: 0.86 }), parts.length);
+    const o = new THREE.Object3D();
+    parts.forEach((p, i) => { o.position.set(p[0], p[1], p[2]); o.scale.set(p[3], p[4], p[5]); o.updateMatrix(); wood.setMatrixAt(i, o.matrix); });
+    wood.castShadow = wood.receiveShadow = true;
+    grp.add(wood);
+  }
+
+  // ── 오버레이 UI (라벨 토글 · 안내 · 툴팁 · 카메라 프리셋) ──
+  const esc = s => String(s ?? '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+  const ui = document.createElement('div');
+  ui.className = 'lv3d-ui';
+  const meta = placement.meta || {}, notes = [];
+  if (meta.rollOverflow > 0) notes.push(`<div class="lv3d-note warn">⚠ 원지 적재 초과: ${meta.rollPlaced}/${meta.rollNeeded}롤 배치 (${meta.rollOverflow}롤은 차량 용량 초과로 미배치)</div>`);
+  if (meta.rollZigzag) notes.push('<div class="lv3d-note">원지 지그재그 적재 (너비 초과 → 엇갈림 배치)</div>');
+  ui.innerHTML = `
+    <svg class="lv3d-leads"></svg><div class="lv3d-labels"></div>
+    <div class="lv3d-notes">${notes.join('')}</div>
+    <button type="button" class="lv3d-btn lv3d-lbl-toggle" aria-pressed="false">라벨 모두 보기</button>
+    <div class="lv3d-cams"><button type="button" class="lv3d-btn" data-cam="iso">등각뷰</button><button type="button" class="lv3d-btn" data-cam="top">상단뷰</button><button type="button" class="lv3d-btn" data-cam="side">측면뷰</button><button type="button" class="lv3d-btn" data-cam="reset">리셋</button></div>
+    <div class="lv3d-tip" role="tooltip"></div>`;
+  container.appendChild(ui);
+  const tip = ui.querySelector('.lv3d-tip'), leads = ui.querySelector('.lv3d-leads'), lblBtn = ui.querySelector('.lv3d-lbl-toggle');
+  const labels = Object.keys(info).map(k => {
+    const el = document.createElement('div'), o = info[k];
+    el.className = 'lv3d-label';
+    el.innerHTML = `<b><i style="background:${o.top.color}"></i>${esc(o.code)}</b><span>${esc(o.short)} · ${esc(o.qty.replace(/^(판지|원지) /, ''))}</span>`;
+    ui.querySelector('.lv3d-labels').appendChild(el);
+    return { idx: +k, el, c: cargo.find(x => x.b === o.top) };
   });
 
-  // ── 축/방향 라벨 스프라이트 (앞/진행방향) ──
-  function _makeLabel(text, color) {
-    const cv = document.createElement('canvas');
-    cv.width = 256; cv.height = 64;
-    const c2 = cv.getContext('2d');
-    c2.fillStyle = 'rgba(15,23,42,.0)'; c2.fillRect(0,0,256,64);
-    c2.font = 'bold 34px sans-serif'; c2.fillStyle = color||'#93c5fd';
-    c2.textAlign='center'; c2.textBaseline='middle';
-    c2.fillText(text, 128, 34);
-    const tex = new THREE.CanvasTexture(cv);
-    const spr = new THREE.Sprite(new THREE.SpriteMaterial({ map:tex, transparent:true }));
-    spr.scale.set(carW*0.5, carW*0.13, 1);
-    return spr;
-  }
-  const frontLbl = _makeLabel('▲ 진행방향(앞)', '#86efac');
-  // 진행방향 라벨을 적재함 앞면(Z=0)에 가깝게 배치.
-  //   X = 적재함 너비 중앙(carW/2)  → 좌우 중앙 정렬
-  //   Y = 바닥 근처(살짝 위)          → 상단 규격/높이 라벨과 간섭 회피
-  //   Z = 앞면 바깥으로 소폭 오프셋    → '가로(너비)' 치수 라벨보다 조금 더 바깥에 두어
-  //                                     서로 겹치지 않으면서 적재함과 가깝게 표시
-  //   (기존: -carL*0.06 - carL/2 로 적재함에서 carL 절반 이상 떨어져 너무 멀었음)
-  {
-    const _lblScale2 = Math.max(carW, carL) * 0.16;
-    const _dimZ = Math.max(carL*0.10, _lblScale2*0.5);   // 가로(너비) 치수 라벨의 앞쪽 오프셋
-    frontLbl.position.set(carW/2, carH*0.06, -(_dimZ + _lblScale2*0.9));
-    grp.add(frontLbl);
-  }
+  // ── 상태 ──
+  let dirty = true, showAll = false, hiIdx = null, hover = null, pin = null, mouse = null, moved = false;
+  let camAnim = null, autoFit = 'iso';
 
-  // ── OrbitControls ──
+  // ── OrbitControls + 카메라 프리셋 ──
   let controls = null;
   if (THREE.OrbitControls) {
     controls = new THREE.OrbitControls(camera, renderer.domElement);
-    controls.target.set(0, carH*0.3, 0);
     controls.enableDamping = true;
     controls.dampingFactor = 0.08;
-    controls.maxDistance = diag*6;
-    controls.minDistance = diag*0.25;
-    controls.update();
-  } else {
-    camera.lookAt(0, carH*0.4, 0);
+    controls.addEventListener('start', () => { camAnim = null; autoFit = null; });
+    controls.addEventListener('change', () => { dirty = true; });
   }
+  const target = new THREE.Vector3();
+  const VIEW = { iso: [1, 0.68, 0.42], top: [0.0015, 1, 0], side: [1, 0.26, 0] };   // 진행방향(-Z)은 화면 오른쪽
+  // 적재함·캡·치수선이 모두 들어오는 최소 거리
+  const fitView = name => {
+    const dir = new THREE.Vector3(...VIEW[name]).normalize();
+    const lo = [-carW/2 - 0.1, GROUND, -carL/2 - (cabGap + cabD) - 2.3*U];
+    const hi = [carW/2 + 0.7*U, carH, carL/2 + 0.7*U];
+    const to = new THREE.Vector3((lo[0] + hi[0])/2, carH*0.42, (lo[2] + hi[2])/2);
+    const right = new THREE.Vector3(0, 1, 0).cross(dir).normalize(), up = dir.clone().cross(right);
+    const ty = Math.tan(camera.fov*Math.PI/360), tx = ty*camera.aspect;
+    let dist = 0, sum = [Infinity, -Infinity];
+    const pts = [];
+    for (let i = 0; i < 8; i++) pts.push(new THREE.Vector3(i & 1 ? hi[0] : lo[0], i & 2 ? hi[1] : lo[1], i & 4 ? hi[2] : lo[2]).sub(to));
+    pts.forEach(p => { sum = [Math.min(sum[0], p.dot(up)), Math.max(sum[1], p.dot(up))]; });
+    const shift = up.clone().multiplyScalar((sum[0] + sum[1])/2);
+    pts.forEach(p => { p.sub(shift); const z = p.dot(dir); dist = Math.max(dist, Math.abs(p.dot(right))/tx + z, Math.abs(p.dot(up))/ty + z); });
+    to.add(shift);
+    return { to, sph: new THREE.Spherical().setFromVector3(dir.multiplyScalar(dist*1.03)) };
+  };
+  const applyCam = (to, sph) => {
+    target.copy(to);
+    camera.position.setFromSpherical(sph).add(to);
+    if (controls) { controls.target.copy(to); controls.update(); } else camera.lookAt(to);
+    dirty = true;
+  };
+  const goView = (name, animate) => {
+    const f = fitView(name);
+    autoFit = name;
+    if (controls) { controls.minDistance = span*0.2; controls.maxDistance = Math.max(span*7, f.sph.radius*2); }
+    if (!animate) { camAnim = null; applyCam(f.to, f.sph); return; }
+    const from = controls ? controls.target.clone() : target.clone();
+    const s0 = new THREE.Spherical().setFromVector3(camera.position.clone().sub(from));
+    let dt = f.sph.theta - s0.theta;
+    dt = Math.atan2(Math.sin(dt), Math.cos(dt));
+    camAnim = { t0: performance.now(), from, s0, dt, f };
+  };
+  goView('iso', false);
+
+  const setPin = c => { pin = c; placeTip(); refresh(); };
+  ui.querySelector('.lv3d-cams').addEventListener('click', e => {
+    const cam = e.target.dataset && e.target.dataset.cam;
+    if (!cam) return;
+    if (cam === 'reset') {
+      setPin(null);
+      if (hiIdx != null) {
+        _lvHiliteState[containerId] = null; store.highlight(null); clearRowHilite();
+      }
+    }
+    goView(cam === 'reset' ? 'iso' : cam, true);
+  });
+  lblBtn.addEventListener('click', () => {
+    showAll = !showAll;
+    lblBtn.textContent = showAll ? '라벨 숨기기' : '라벨 모두 보기';
+    lblBtn.setAttribute('aria-pressed', showAll);
+    dirty = true;
+  });
+
+  // ── Hover / 클릭 ──
+  const ray = new THREE.Raycaster(), ndc = new THREE.Vector2(), cvEl = renderer.domElement;
+  const pick = () => {
+    const r = cvEl.getBoundingClientRect();
+    ndc.set(mouse.x/r.width*2 - 1, 1 - mouse.y/r.height*2);
+    ray.setFromCamera(ndc, camera);
+    const list = hiIdx == null ? meshes : meshes.filter(m => m.userData.cargo.b.idx === hiIdx);
+    const hit = ray.intersectObjects(list, false)[0];
+    return hit ? hit.object.userData.cargo : null;
+  };
+  const at = e => { const r = cvEl.getBoundingClientRect(); return { x: e.clientX - r.left, y: e.clientY - r.top }; };
+  let down = null;
+  cvEl.addEventListener('pointermove', e => {
+    if (e.buttons) { if (hover) { hover = null; placeTip(); refresh(); } moved = false; return; }
+    if (e.pointerType === 'touch') return;
+    mouse = at(e); moved = true;
+  });
+  cvEl.addEventListener('pointerleave', () => { moved = false; if (hover) { hover = null; placeTip(); refresh(); } });
+  cvEl.addEventListener('pointerdown', e => { down = e.button === 0 ? { x: e.clientX, y: e.clientY } : null; });
+  cvEl.addEventListener('pointerup', e => {
+    if (!down || Math.hypot(e.clientX - down.x, e.clientY - down.y) > 5) return;
+    mouse = at(e);
+    const c = pick();
+    setPin(c && c === pin ? null : c);
+  });
+
+  const v3 = new THREE.Vector3();
+  const project = c => {
+    v3.set(c.mesh.position.x, c.top, c.mesh.position.z).add(grp.position).project(camera);
+    return v3.z > 1 ? null : { x: (v3.x + 1)/2*container.clientWidth, y: (1 - v3.y)/2*renderer.domElement.clientHeight };
+  };
+  function placeTip() {
+    const c = hover || pin;
+    cvEl.style.cursor = hover ? 'pointer' : 'grab';
+    if (!c) { tip.classList.remove('on'); return; }
+    if (tip._c !== c) {
+      const o = info[c.b.idx], b = c.b;
+      const tier = (b.totalTiers || 1) > 1 ? ` <em>(선택: ${b.tier}/${b.totalTiers}${b.unitKind || '단'})</em>` : '';
+      tip.innerHTML = `<b><i style="background:${b.color}"></i>${esc(o.code)}</b>` +
+        (o.name && o.name !== o.code ? `<small>${esc(o.name)}</small>` : '') +
+        `<span>${esc(o.dims)}</span><span>${esc(o.qty)}${tier}</span>` +
+        (b.sokStackLabel ? `<span>합짐 ${esc(b.sokStackLabel)}</span>` : '');
+      tip._c = c;
+    }
+    const p = hover ? mouse : project(c);
+    if (!p) { tip.classList.remove('on'); return; }
+    const w = tip.offsetWidth, h = tip.offsetHeight, cw = container.clientWidth, ch = cvEl.clientHeight;
+    let x = hover ? p.x + 16 : p.x - w/2, y = hover ? p.y + 16 : p.y - h - 14;
+    if (hover && x + w > cw - 8) x = p.x - w - 14;
+    if (hover && y + h > ch - 8) y = p.y - h - 14;
+    tip.style.transform = `translate(${Math.round(Math.max(8, Math.min(x, cw - w - 8)))}px,${Math.round(Math.max(8, Math.min(y, ch - h - 8)))}px)`;
+    tip.classList.add('on');
+  }
+
+  // 켜진 라벨끼리 겹치지 않도록 위·옆으로 비켜 놓고 지시선으로 화물과 잇는다.
+  function placeLabels() {
+    const placed = [], lines = [], cw = container.clientWidth, ch = cvEl.clientHeight;
+    if (pin && !hover && tip.classList.contains('on')) {   // 고정 툴팁 자리는 비워 둔다
+      const r = tip.getBoundingClientRect(), o = container.getBoundingClientRect();
+      placed.push({ x: r.left - o.left, y: r.top - o.top, w: r.width, h: r.height });
+    }
+    const on = labels.filter(l => (hiIdx != null ? l.idx === hiIdx : showAll) && !(pin && !hover && pin.b.idx === l.idx)).map(l => ({ l, p: project(l.c) })).filter(o => o.p);
+    labels.forEach(l => { l.el.style.display = 'none'; });
+    on.forEach(o => { o.l.el.style.display = 'block'; });
+    on.forEach(o => { o.w = o.l.el.offsetWidth; o.h = o.l.el.offsetHeight; });
+    on.sort((a, b) => b.p.y - a.p.y).forEach(({ l, p, w, h }) => {
+      let best = null;
+      for (const dx of [0, -0.55, 0.55, -1.1, 1.1, -1.7, 1.7]) for (let k = 0; k < 14; k++) {
+        const x = Math.max(6, Math.min(p.x - w/2 + dx*w, cw - w - 6)), y = p.y - 18 - h - k*(h/2 + 2);
+        if (y < 40 || y + h > ch - 6) continue;
+        if (placed.some(q => x < q.x + q.w + 4 && q.x < x + w + 4 && y < q.y + q.h + 3 && q.y < y + h + 3)) continue;
+        const cost = Math.abs(x + w/2 - p.x) + (p.y - y);
+        if (!best || cost < best.cost) best = { x, y, w, h, cost };
+        break;
+      }
+      if (!best) { l.el.style.display = 'none'; return; }
+      placed.push(best);
+      l.el.style.transform = `translate(${Math.round(best.x)}px,${Math.round(best.y)}px)`;
+      lines.push(`<line x1="${p.x.toFixed(1)}" y1="${p.y.toFixed(1)}" x2="${(best.x + w/2).toFixed(1)}" y2="${(best.y + h).toFixed(1)}"/><circle cx="${p.x.toFixed(1)}" cy="${p.y.toFixed(1)}" r="2.2"/>`);
+    });
+    leads.innerHTML = lines.join('');
+  }
+
+  // ── 하이라이트: 목표값만 정하고 렌더 루프에서 부드럽게 따라간다 ──
+  function refresh() {
+    const act = hover || pin;
+    cargo.forEach(c => {
+      const sel = hiIdx != null && c.b.idx === hiIdx;
+      c.toOp = hiIdx == null || sel ? 1 : (c.b.cyl ? 0.16 : 0.07/Math.max(1, info[c.b.idx].sok/3));
+      c.toGlow = c === act ? 0.09 : act && act.b.idx === c.b.idx ? 0.035 : sel ? 0.05 : 0;
+    });
+    dirty = true;
+  }
+  refresh();
+  let lastT = 0;
+  const animate = () => {
+    const now = performance.now(), rate = 1 - Math.exp(-Math.min(200, now - lastT)/70);   // 프레임 속도와 무관하게 약 0.3초
+    lastT = now;
+    let busy = false;
+    cargo.forEach(c => {
+      if (c.op === c.toOp && c.glow === c.toGlow) return;
+      busy = true;
+      const step = (a, b) => Math.abs(b - a) < 0.002 ? b : a + (b - a)*rate;
+      c.op = step(c.op, c.toOp); c.glow = step(c.glow, c.toGlow);
+      const solid = c.op > 0.995, k = Math.min(1, c.glow/0.09);
+      c.mats.forEach(m => {
+        if (m.transparent === solid) { m.transparent = !solid; m.depthWrite = solid; m.needsUpdate = true; }
+        m.opacity = c.op; m.emissiveIntensity = c.glow;
+      });
+      if (c.mesh.castShadow !== c.op > 0.5) { c.mesh.castShadow = c.op > 0.5; renderer.shadowMap.needsUpdate = true; }
+      c.edge.material.color.copy(c.baseEdge).lerp(white, k);
+      c.edge.material.opacity = c.op*(0.38 + 0.57*k) + (c.op < 0.5 && !c.b.cyl && info[c.b.idx].sok < 3 ? 0.03 : 0);
+    });
+    return busy;
+  };
 
   // ── 리사이즈 ──
   function onResize() {
-    const w2 = Math.max(320, container.clientWidth || W);
-    const h2 = Math.max(360, container.clientHeight || H);
+    const w2 = Math.max(320, container.clientWidth || W), h2 = Math.max(360, container.clientHeight || H);
     camera.aspect = w2/h2; camera.updateProjectionMatrix();
     renderer.setSize(w2, h2);
+    if (autoFit && !camAnim) goView(autoFit, false);   // 직접 돌려 본 뒤에는 시점을 유지
+    dirty = true;
   }
   window.addEventListener('resize', onResize);
 
@@ -13609,78 +13909,38 @@ function _lvRender3D(containerId, placement, opts) {
     }
   } catch(_) { _ro = null; }
 
-  // 씬 스토어 먼저 등록 → tick 에서 animId 갱신
-  const store = { renderer, animId: 0, controls, onResize, grp, THREE, ro: _ro };
+  const store = { renderer, scene, envRT, ui, animId: 0, controls, onResize, grp, camera, cargo, THREE, ro: _ro };
   _lv3dScenes[containerId] = store;
 
-  // [요청2] 하단 테이블 ↔ 3D 하이라이트 API 등록.
-  //  idx=특정 품목 인덱스면 그 품목만 선명, 나머지는 반투명(dim). idx=null 이면 전체 복원.
-  store.highlight = (idx) => {
-    grp.traverse(obj => {
-      // ── [요청] 품목 치수 라벨(품목코드·가로·세로·높이) 스프라이트 표시 제어 ──
-      //  · 미선택(idx=null): 모든 품목 라벨 표시(기존 동작 유지).
-      //  · 특정 품목 선택: 선택된 품목의 라벨만 표시, 나머지는 숨김(화면 정리).
-      if (obj.userData && obj.userData.isDimLabel) {
-        obj.visible = (idx == null) || (obj.userData.itemIdx === idx);
-        return;
-      }
-      // 블록 본체(Mesh)와 테두리(LineSegments) 모두 품목 인덱스가 기록된 대상만 처리
-      const hasIdx = obj.userData && obj.userData.itemIdx !== undefined;
-      if (!hasIdx) return;
-      if (!(obj.isMesh || obj.isLineSegments)) return;
-      const on  = (idx == null) || (obj.userData.itemIdx === idx);
-      const sel = (idx != null) && on;   // 특정 품목이 선택된 상태에서의 '선택 대상'
-      if (!obj.material) return;
-
-      // 원통(원지)과 박스(판지)는 형태가 달라 하이라이트 방식을 분기한다.
-      //  · 원통: 서로 떨어져 있어 비선택을 '적당히' 흐리게(너무 투명하면 선택이 되레
-      //          묻혀 보임). 선택은 발광+원색 유지로 선명하게.
-      //  · 박스(판지): 서로 붙어 있어 비선택을 과감히 흐리게 + 테두리 강조로 구분.
-      const isCyl = (obj.userData.isEdge
-                      ? !!obj.userData.isCylEdge
-                      : !!obj.userData.isCyl);
-      const dimOpacity = isCyl ? 0.16 : 0.06;   // 원통은 0.16(형태 유지), 판지는 0.06
-
-      if (obj.userData.isEdge) {
-        // ── 테두리(LineSegments) ──
-        //  · 미선택 상태(idx=null): 원래 테두리 색 복원
-        //  · 선택: (판지만) 흰색 외곽선으로 또렷하게. 원통은 원래 테두리색 유지(흰 테두리는 원통에 부자연)
-        //  · 비선택: 흐리게
-        obj.material.transparent = !(idx == null);
-        if (idx == null) {
-          obj.material.opacity = 1.0;
-          if (obj.userData.baseColorHex != null) obj.material.color.set(obj.userData.baseColorHex);
-        } else if (sel) {
-          obj.material.opacity = 1.0;
-          if (!isCyl) {
-            obj.material.color.set(0xffffff);   // 판지 선택 외곽선 강조
-          } else if (obj.userData.baseColorHex != null) {
-            obj.material.color.set(obj.userData.baseColorHex);
-          }
-        } else {
-          obj.material.opacity = dimOpacity;    // 비선택 외곽선 흐림
-          if (obj.userData.baseColorHex != null) obj.material.color.set(obj.userData.baseColorHex);
-        }
-        obj.material.needsUpdate = true;
-        return;
-      }
-
-      // ── 블록 본체(Mesh) ──
-      obj.material.transparent = !on;
-      obj.material.opacity = on ? 1.0 : dimOpacity;
-      // 선택 대상은 발광(emissive)으로 부각. 원통은 더 강한 발광으로 선명도 보강.
-      if (obj.material.emissive) {
-        obj.material.emissive.set(sel ? (isCyl ? 0x888866 : 0x666655) : 0x000000);
-      }
-      obj.material.needsUpdate = true;
-    });
+  // [요청2] 하단 테이블 ↔ 3D 하이라이트. idx 품목만 선명하고 나머지는 흐리게, null 이면 전체 복원.
+  store.highlight = idx => {
+    hiIdx = idx;
+    if (pin && idx != null && pin.b.idx !== idx) { pin = null; placeTip(); }
+    refresh();
   };
 
-  // ── 렌더 루프 ──
+  // ── 렌더 루프 (변화가 있을 때만 그린다) ──
   function tick() {
     store.animId = requestAnimationFrame(tick);
-    if (controls) controls.update();
+    if (camAnim) {
+      const a = camAnim, t = Math.min(1, (performance.now() - a.t0)/550), e = 1 - Math.pow(1 - t, 3), m = THREE.MathUtils.lerp;
+      applyCam(a.from.clone().lerp(a.f.to, e), new THREE.Spherical(
+        m(a.s0.radius, a.f.sph.radius, e), Math.max(0.0015, m(a.s0.phi, a.f.sph.phi, e)), a.s0.theta + a.dt*e));
+      if (t >= 1) camAnim = null;
+    } else if (controls) controls.update();
+    if (moved) {
+      moved = false;
+      const c = pick();
+      if (c !== hover) { hover = c; refresh(); }
+      placeTip();
+    }
+    if (animate()) dirty = true;
+    if (!dirty) return;
+    dirty = false;
+    orientFloorText();
     renderer.render(scene, camera);
+    if (pin && !hover) placeTip();
+    placeLabels();
   }
   tick();
 }
@@ -16104,6 +16364,39 @@ function psopSapTabInit() {
   psopLoadSapList();
 }
 
+/* 다른 차량과 나눠 실은 채 SAP 분할이 안 된 납품문서 표시 (선적목록·배차확정탭 공용) */
+function _psSharedBadge(docs) {
+  if (!docs || !docs.length) return '';
+  return `<span class="ps-shared-badge" title="SAP 납품분할이 필요한 납품문서&#10;${docs.join('&#10;')}">분할 필요 ${docs.length}</span>`;
+}
+
+/* 배차탭 선적목록의 '분할 필요' 표시. 저장된 배차(가선적번호)만 서버 기준으로 조회하며,
+   차량 구성이 같으면 다시 조회하지 않는다. force=true 는 분할·선적 후 재조회용. */
+let _psopShared = { key: '', docs: {} };
+async function _psopLoadSharedDocs(force) {
+  const paint = () => document.querySelectorAll('#psop-vehicle-area .ps-shared-slot').forEach(el => {
+    el.innerHTML = _psSharedBadge(_psopShared.docs[el.dataset.no]);
+  });
+  const nos = [...new Set((psopState.vehicles || []).map(v => String(v.STDLNR || v._origDispatchNo || '').trim()).filter(Boolean))].sort();
+  const key = nos.join();
+  if (!force && key === _psopShared.key) { paint(); return; }
+  const cur = _psopShared = { key, docs: {} };
+  if (nos.length) {
+    try {
+      const res = await fetch('/api/ps-sap/shared-docs', {
+        method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({ stdlnrs: nos })
+      });
+      const d = await res.json();
+      if (!res.ok || !d.ok) throw new Error(d.error || `HTTP ${res.status}`);
+      cur.docs = d.docs || {};
+    } catch(e) {
+      console.warn('[분할필요] 공유 납품문서 조회 실패:', e.message);
+      cur.key = null;   // 다음 렌더에서 다시 조회
+    }
+  }
+  if (cur === _psopShared) paint();
+}
+
 async function psopLoadSapList() {
   const dtFrom  = (document.getElementById('sap-dt-from')?.value  || '').replace(/-/g,'');
   const dtTo    = (document.getElementById('sap-dt-to')?.value    || '').replace(/-/g,'');
@@ -16143,6 +16436,7 @@ async function psopLoadSapList() {
     if (kgEl) kgEl.textContent = totalKgSum.toLocaleString(undefined, {maximumFractionDigits:1});
     /* SAP 탭 배지 갱신 */
     if (typeof psopUpdateTabBadges === 'function') psopUpdateTabBadges();
+    _psopLoadSharedDocs(true);
   } catch(e) {
     wrap.innerHTML = `<div class="psd-empty-state" style="color:#ef5350">오류: ${e.message}</div>`;
   }
@@ -16285,7 +16579,7 @@ async function _sapRenderLeft() {
 
     const cellMap = {
       chk:      `<td class="center"><input type="checkbox" ${chk} onclick="event.stopPropagation();_sapToggleCheck('${r.STDLNR}',this.checked)"></td>`,
-      stdlnr:   `<td style="font-family:monospace;white-space:nowrap" title="${r.STDLNR}">${r.STDLNR}</td>`,
+      stdlnr:   `<td style="font-family:monospace;white-space:nowrap" title="${r.STDLNR}">${r.STDLNR}${_psSharedBadge(r.SHARED_DOCS)}</td>`,
       sapstknum:`<td style="font-family:monospace;white-space:nowrap" title="${sapStk}">${sapStk}</td>`,
       rqshpd:   `<td class="center" style="white-space:nowrap">${rqTxt}</td>`,
       dptnky:   `<td style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${dptnCell}</td>`,
@@ -16548,7 +16842,7 @@ function _sapSwitchView(view) {
          원지는 서버 roll_layout 으로, 판지 배치/합짐은 _lvComputePlacement 가 산출한다. */
       const _slc = cache.loadCons || {};
       const placement = _lvComputePlacement(cache.items || [], cache.veh, 0, 0, 0, cache.roll_layout || null, (_slc.boardStack||0), { stack:!!_slc.boardSokStack, maxItems:_slc.boardSokMaxItems||0, sizeRatio:_slc.boardSokSizeRatio||0, groupByPtnr:!!_slc.groupByPtnr });
-      requestAnimationFrame(() => _lvRender3D('sap-load-3d', placement, { title: cache.cartype }));
+      requestAnimationFrame(() => _lvRender3D('sap-load-3d', placement, { title: cache.cartype, items: cache.items || [] }));
     }
   } else {
     if (d3Wrap)     d3Wrap.style.display = 'none';
@@ -16571,11 +16865,7 @@ function _sapCloseLoadModal(e) {
 }
 
 /* ── 팔레트 색상 ── */
-const _sapPalette = [
-  '#3b82f6','#10b981','#f59e0b','#ef4444','#8b5cf6',
-  '#06b6d4','#84cc16','#f97316','#ec4899','#14b8a6',
-  '#a78bfa','#fbbf24','#34d399','#60a5fa','#fb7185',
-];
+const _sapPalette = _psdPalette;
 function _sapItemColor(idx) { return _sapPalette[idx % _sapPalette.length]; }
 
 /* ── SKUKEY 파싱 유틸 (기존 _psdParseSkuKeyDims 동일 로직) ── */
@@ -19903,7 +20193,7 @@ function psopRenderVehicleArea() {
       <td class="center" style="padding:4px 4px">
         <input type="checkbox" ${chked} onclick="event.stopPropagation();psopToggleVehicle('${pid}',this.checked)">
       </td>
-      <td style="padding:4px 4px;white-space:nowrap">${shpnrTxt}${loadViewBtn}</td>
+      <td style="padding:4px 4px;white-space:nowrap">${shpnrTxt}${loadViewBtn}<span class="ps-shared-slot" data-no="${shpnr || origNo || ''}"></span></td>
       <td style="padding:4px 4px;white-space:nowrap">${methodCell}</td>
       <td style="padding:4px 4px">
         <span class="psd-car-badge ${ccls}" style="font-size:11px">🚛 ${cartype}</span>
@@ -19934,6 +20224,7 @@ function psopRenderVehicleArea() {
         📥 여기로 드래그하면 새 배차를 생성합니다
       </div>
     </div>`;
+  _psopLoadSharedDocs();
 
   // 선택된 차량이 있으면 하단 납품문서 유지
   if (psopState.vehSelPid) {
@@ -20482,11 +20773,7 @@ function psopCloseLoadModal(e) {
 }
 
 /* ── 팔레트 색상 (SKU별 고유색) ── */
-const _psopPalette = [
-  '#3b82f6','#10b981','#f59e0b','#ef4444','#8b5cf6',
-  '#06b6d4','#84cc16','#f97316','#ec4899','#14b8a6',
-  '#a78bfa','#fbbf24','#34d399','#60a5fa','#fb7185',
-];
+const _psopPalette = _psdPalette;
 function _psopItemColor(idx) { return _psopPalette[idx % _psopPalette.length]; }
 
 /* ══════════════════════════════════════════════════
@@ -23197,6 +23484,7 @@ async function psopSaveDispatch() {
 
     // 배차저장으로 SAP선적 내역이 바뀌었으므로, 다음 SAP 탭 진입 시 1회 자동 조회되도록 리셋
     _sapState.initialized = false;
+    _psopShared.key = null;           // 같은 가선적번호로 다시 저장해도 '분할 필요'를 새로 조회
     psopState._offlineMode = false;   // 저장 후 미연동 모드 해제(다음 저장은 연동 기본)
     // 저장 후 인메모리 비우기 (미저장 pending 제거)
     psopState.vehicles = [];
