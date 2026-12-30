@@ -395,6 +395,13 @@ public class AutoDispatchService {
                 } catch (Exception mvEx) {
                     log.warn("[차량최소화] 탐색 중 예외(기본 배차 결과 사용): {}", mvEx.getMessage());
                 }
+            } else if ("PS".equals(scope)) {
+                // 다른 목적식도 부피 때문에 못 싣는 차가 있으면, 3D 를 확인하며 나눈 결과로 바꾼다.
+                double[] b0 = planScore(dx, grpVehicles);
+                if (b0[1] > 0) {
+                    List<Map<String, Object>> alt = dispatchOnce(dx, grpItems, 1, 0);
+                    if (planScore(dx, alt)[1] < b0[1]) grpVehicles = alt;
+                }
             }
             allVehicles.addAll(grpVehicles);
 
@@ -845,7 +852,7 @@ public class AutoDispatchService {
     // ════════════════════════════════════════════════════════════════
     //  차량 최소화 — 같은 그룹을 여러 방식으로 배차해 보고 가장 나은 결과를 쓴다
     //    비교 순서: ① 실을 수 없는 차(3D·중량) 수 ② 차량 수 ③ 톤수 합 ④ 납품문서가 나뉜 수
-    //    차량 수가 기본 방식보다 늘어나는 결과는 쓰지 않는다(필요 대수만 노트로 알린다).
+    //    부피(3D) 때문에 못 싣는 차가 있으면 대수를 늘려서라도 모두 싣는다.
     // ════════════════════════════════════════════════════════════════
 
     /** 한 그룹을 배차할 때 공통으로 쓰는 값 */
@@ -992,16 +999,17 @@ public class AutoDispatchService {
         if (!rolls.isEmpty() && x.cp.roll3dCheck) {
             RollPhysics3D r = verifyRolls3D(rolls, x.skumaMap, vi, x.cp, x.inchMaps, ct);
             if (!r.fits && !r.summary.contains("스킵")) return false;
-            floor += r.usedFloorRatio;
+            floor += r.usedLengthM;
         }
         if (!boards.isEmpty() && x.cp.board3dCheck) {
             BoardPhysics3D b = verifyBoards3D(boards, x.skumaMap, vi, x.cp, str(v.get("forklift_yn")));
             if (!b.fits && !b.summary.contains("스킵")) return false;
-            floor += b.usedFloorRatio;
+            floor += b.usedLengthM;
         }
         // 원지 옆 바닥에 판지를 나란히 싣는 차량은 두 바닥 길이의 합도 적재함 안에 들어야 한다.
-        boolean stacked = "Y".equals(str(v.get("unified_dispatch_yn"))) && !x.cp.mixBoardBottomForce;
-        return stacked || !x.cp.mix3dCheck || rolls.isEmpty() || boards.isEmpty() || floor <= 102.0;
+        //  (원지 위에 올려 싣는 통합 차량은 배차할 때 높이까지 확인했다.)
+        return "Y".equals(str(v.get("load_stacked_yn"))) || !x.cp.mix3dCheck
+            || rolls.isEmpty() || boards.isEmpty() || floor <= vi.lengthM + 0.001;
     }
 
     /** {차량 수, 실을 수 없는 차 수, 톤수 합(kg), 차량별 납품문서 수 합} — 작을수록 좋다. */
@@ -1121,7 +1129,11 @@ public class AutoDispatchService {
 
         double baseKg = planKg(x, base);
         List<Map<String, Object>> best = base; double[] bs = baseScore;
-        double needCars = 0;   // 모두 싣는 데 필요한 대수(기본 방식보다 많을 때만 기록)
+        if (bs[1] > 0) {   // 탐색 시간이 모자라도 못 싣는 차는 나누도록 먼저 한 번 나눠 본다
+            List<Map<String, Object>> alt = dispatchOnce(x, items, 1, 0);
+            double[] sc = planScore(x, alt);
+            if (Math.abs(planKg(x, alt) - baseKg) <= 1.0 && better(sc, bs, true)) { best = alt; bs = sc; }
+        }
         for (List<Set<String>> part : partitions) {
             if (x.timeUp()) { log.warn("[차량최소화] 탐색 시간 상한 도달 — {}", x.dptnm); break; }
             List<List<List<Map<String, Object>>>> tries = new ArrayList<>();
@@ -1135,18 +1147,14 @@ public class AutoDispatchService {
                 for (List<Map<String, Object>> cand : List.of(plan, mergeVehicles(x, plan))) {
                     if (Math.abs(planKg(x, cand) - baseKg) > 1.0) continue;   // 물량이 달라진 결과는 쓰지 않는다
                     double[] sc = planScore(x, cand);
-                    if (sc[0] > baseScore[0]) {
-                        if (sc[1] == 0 && (needCars == 0 || sc[0] < needCars)) needCars = sc[0];
-                        continue;
-                    }
                     if (better(sc, bs, true)) { best = cand; bs = sc; }
                 }
             }
         }
-        if (bs[1] > 0 && needCars > 0) {
-            String warn = String.format("[차량최소화-확인] %.0f대로는 3D 검증을 통과하지 못하는 차가 %.0f대 있음 — 모두 실으려면 %.0f대 필요",
-                bs[0], bs[1], needCars);
-            for (Map<String, Object> v : best) if (!isLoadable(x, v)) addNote(v, warn);
+        if (bs[1] > 0) {
+            for (Map<String, Object> v : best) if (!isLoadable(x, v)) {
+                addNote(v, "[적재불가-확인] 더 나눠도 이 납품처에 들어갈 수 있는 차에 실을 수 없음 — 진입톤수 또는 차량을 확인");
+            }
         }
         if (best != base) {
             String msg = String.format("[차량최소화] 기본 방식 %.0f대(차량한도 합 %.1f톤) → %.0f대(%.1f톤)",
@@ -1268,7 +1276,9 @@ public class AutoDispatchService {
             //  ※ 원지 분할은 '중량을 쪼개는 것'이 아니라 '롤(1롤) 개수 단위 정수' 로만
             //    수행한다(rollIntegerOnly, 기본 Y). 1롤 미만 소수 분할은 하지 않는다.
             boolean splitEligible = cp.rollSplitAllowed && isRoll(sk)
-                && ("R".equals(uom) || itemRollKg(it, skumaMap, cp.rollSingleKg) > bigCap);
+                && ("R".equals(uom) || itemRollKg(it, skumaMap, cp.rollSingleKg) > bigCap
+                    || (cp.packMode > 0 && cp.roll3dCheck && !verifyRolls3D(List.of(it), skumaMap,
+                            vehInfo.getOrDefault(bigCar, VehInfo.EMPTY), cp, inchMaps, bigCar).fits));
             if (splitEligible) {
                 int totalRolls = Math.max(1, itemRollCount(it, skumaMap, cp.rollSingleKg)); // 전체 롤 수(정수)
                 double totalKgIt = itemRollKg(it, skumaMap, cp.rollSingleKg);
@@ -1908,7 +1918,7 @@ public class AutoDispatchService {
         //    · 자투리(나머지 R>0, 1PLT 미만)에는 _BULK_REMNANT=1 플래그를 달아 미리보기/목록에 표시.
         //    · 각 청크를 '독립 판지 아이템'으로 bin-packing 에 넣어 차량 분배가 PLT 경계로만 일어나게 한다.
         //  (끝자리 'A' 속포장 / PLT당개수 미조회 / 제약 N 이면 기존 로직 그대로 → 무영향)
-        if (cp.boardBulkPltOnly) {
+        if (cp.boardBulkPltOnly || (cp.packMode > 0 && cp.allowSplit && cp.board3dCheck)) {
             List<Map<String, Object>> bulkExpanded = new ArrayList<>();
             for (Map<String, Object> it : boardItems) {
                 String bsk       = str(it.get("SKUKEY"));
@@ -1917,7 +1927,11 @@ public class AutoDispatchService {
                 double  bPltPer  = dbl(it.get("PLT_PER_UNIT"));   // 1PLT당 연수(R)
                 double  bQtyR    = dbl(it.get("QTSHPO"));         // 납품 연수(R)
                 // 벌크 + PLT당개수 유효 + 1PLT 초과(=쪼갤 여지) 일 때만 PLT 경계 분할
-                if (bIsBulk && bPltPer > 0 && bQtyR > bPltPer + 1e-6) {
+                boolean canCut = bPltPer > 0 && bQtyR > bPltPer + 1e-6;
+                // 벌크가 아니어도 가장 큰 차에 3D 로 다 못 실으면 PLT 단위로 나눠 여러 대에 싣는다.
+                boolean over3d = canCut && !bIsBulk && cp.packMode > 0 && cp.allowSplit && cp.board3dCheck
+                    && !verifyBoards3D(List.of(it), skumaMap, bigVi, cp, pi.forkliftYn).fits;
+                if (canCut && ((bIsBulk && cp.boardBulkPltOnly) || over3d)) {
                     double bItKg  = boardKg(it, skumaMap);
                     double bItCbm = getItemCbm(it, skumaMap);
                     // 소수 연수(예: 13.2R = 4.4R×3)를 그대로 유지한다. 조각 합계는 항상 원본 수량과 같다.
@@ -1928,9 +1942,9 @@ public class AutoDispatchService {
                     for (double q : pltQtys) {
                         boolean remnant = q < round3(bPltPer);
                         if (remnant) remR = q; else fullPlt++;
-                        bulkExpanded.add(_mkBulkPltChunk(it, q, bQtyR, bItKg, bItCbm, seq++, remnant));
+                        bulkExpanded.add(_mkBulkPltChunk(it, q, bQtyR, bItKg, bItCbm, seq++, remnant && bIsBulk));
                     }
-                    boardSplitNotes.add(String.format(
+                    if (bIsBulk) boardSplitNotes.add(String.format(
                         "[벌크PLT분할] %s %s %sR → 온전PLT %d개(각 %sR)%s (PLT당개수 %sR, 속분할 금지)",
                         str(it.get("SHPOKY")), bsk, qtyText(bQtyR), fullPlt, qtyText(bPltPer),
                         remR > 0 ? " + 자투리PLT 1개(" + qtyText(remR) + "R)" : "", qtyText(bPltPer)));
@@ -2325,12 +2339,12 @@ public class AutoDispatchService {
                 boolean okArea = !cp.mix3dCheck || (usedFloorAreaM2 + bFloorArea) <= vehFloorAreaSpare;
                 boolean okH    = !cp.mix3dCheck || bH <= vehEffH + 0.001;
 
-                if (okKg && cp.packMode > 0 && cp.mix3dCheck && cp.board3dCheck) {
-                    // 면적 근사 대신 실제 판지 배치 길이로 확인(원지 점유 + 판지 점유 ≤ 적재함)
+                if (okKg && cp.mix3dCheck && cp.board3dCheck) {
+                    // 실제 판지 배치 길이로 확인(원지 점유 + 판지 점유 ≤ 적재함 길이)
                     List<Map<String, Object>> t = new ArrayList<>(moved);
                     t.add(bi);
                     BoardPhysics3D bp = verifyBoards3D(t, skumaMap, vInfo, cp, str(rv.get("forklift_yn")));
-                    okArea = bp.fits && usedPct + bp.usedFloorRatio <= 102.0;
+                    okArea = okH = bp.fits && usedPct / 100.0 * vehLenM + bp.usedLengthM <= vehLenM + 0.001;
                 }
 
                 if (okKg && okArea && okH) {
@@ -2382,6 +2396,49 @@ public class AutoDispatchService {
                 remaining.size(), _sb.toString().trim());
         }
         return remaining;  // 담지 못한 판지 (별도 배차 대상)
+    }
+
+    /** 원지+판지를 한 차에 실을 수 있는지 확인한 결과 */
+    private static class UnifiedFit { boolean ok, stacked; double neededH, effH; String reason = ""; }
+
+    /** 원지와 판지가 이 차에 함께 실리는가. 바닥에 나란히 놓는 것을 먼저 보고, 안 되면
+     *  원지 위 적재(MIX_BOARD_BOTTOM_FORCE=N 일 때만)를 실제 판지 1단 높이로 확인한다. */
+    private UnifiedFit unifiedFit(List<Map<String, Object>> rolls, List<Map<String, Object>> boards, String ct,
+                                  Map<String, VehInfo> vehInfo, Map<String, SkuInfo> skumaMap, InchMaps inchMaps,
+                                  ConstraintParams cp, String forkliftYn) {
+        UnifiedFit u = new UnifiedFit();
+        VehInfo vi = vehInfo.getOrDefault(ct, VehInfo.EMPTY);
+        u.effH = rollEffH(ct, forkliftYn, vehInfo, cp);
+        if (cp.rollMaxHeightM > 0) u.effH = Math.min(u.effH, cp.rollMaxHeightM);
+        double rollH = 0, boardH = 0, rollLen = 0, boardLen = 0;
+        if (cp.roll3dCheck) {
+            RollPhysics3D r = verifyRolls3D(rolls, skumaMap, vi, cp, inchMaps, ct);
+            if (!r.fits && !r.summary.contains("스킵")) { u.reason = "원지 3D 적재불가(" + ct + ")"; return u; }
+            rollH = r.stackHeightM + cp.rollHeightMarginM; rollLen = r.usedLengthM;
+        } else {
+            for (Map<String, Object> it : rolls) {
+                double h = rollWidthMm(it, skumaMap, str(it.get("SKUKEY"))) / 1000.0;
+                int t = cp.rollTiersWithin(u.effH, h);
+                rollH = Math.max(rollH, h * t + cp.rollTierGapM() * (t - 1) + cp.rollHeightMarginM);
+            }
+        }
+        if (cp.board3dCheck) {
+            BoardPhysics3D b = verifyBoards3D(boards, skumaMap, vi, cp, forkliftYn);
+            if (!b.fits && !b.summary.contains("스킵")) { u.reason = "판지 3D 적재불가(" + ct + ")"; return u; }
+            boardH = b.maxHeightM; boardLen = b.usedLengthM;
+        } else {
+            for (Map<String, Object> it : boards) boardH = Math.max(boardH, Math.min(calcBoardHeight(it, skumaMap), cp.maxBoardHeightM));
+        }
+        if (!cp.mix3dCheck || rollLen + boardLen <= vi.lengthM + 0.001) {
+            u.neededH = Math.max(rollH, boardH);
+            u.ok = u.neededH <= u.effH * 1.02;
+        }
+        if (!u.ok && !cp.mixBoardBottomForce && rollH + boardH <= u.effH + 0.001 && boardLen <= rollLen + 0.001) {
+            u.ok = true; u.stacked = true; u.neededH = rollH + boardH;
+        }
+        if (!u.ok) u.reason = String.format("바닥 길이 원지%.2fm+판지%.2fm > 적재함%.2fm, 위로 쌓으면 높이 %.2fm(가용 %.2fm) — %s",
+            rollLen, boardLen, vi.lengthM, rollH + boardH, u.effH, ct);
+        return u;
     }
 
     // ════════════════════════════════════════════════════════════════
@@ -2469,65 +2526,19 @@ public class AutoDispatchService {
             return false;
         }
 
-        // 4) 높이 검증: 원지 다단 높이 + 판지 높이 <= 차량 가용높이
-        double effH = rollEffH(vehCar, pi.forkliftYn, vehInfo, cp);
-        if (cp.rollMaxHeightM > 0) effH = Math.min(effH, cp.rollMaxHeightM);
-
-        // 원지 다단 높이 산정.
-        //  [개선] 기존엔 단수를 min(maxStack,3) 로 '고정'해 원지폭×최대단수 로 계산 →
-        //    실제 3D 배치(단수최소화 ROLL_STACK_MINIMIZE_YN=Y 등)에서는 1단(예:0.94m)으로
-        //    담기는데도 사전판정이 3.0m 로 과대평가되어, 통합 가능한 물량이 '높이초과'로
-        //    재질분리(차량 2대) 되는 문제가 있었다.
-        //  [수정] 3D 검증 활성 시, 실제 3D 검증기(verifyRolls3D)의 확정 적재높이(stackHeightM)를
-        //    그대로 사용 → 두 로직의 단수 산정이 100% 일치. (검증 불가/비활성 시 기존 고정
-        //    단수 계산으로 폴백 → 무영향)
-        double rollStackH = 0.0;
-        boolean rollStackHByG3D = false;
-        if (cp.roll3dCheck && !rollItems.isEmpty()) {
-            try {
-                RollPhysics3D up3d = verifyRolls3D(rollItems, skumaMap, vi, cp, inchMaps, vehCar);
-                // 실제 3D 로 담기고(fits) 높이가 산출됐을 때만 그 높이 사용.
-                if (up3d != null && up3d.fits && up3d.stackHeightM > 0) {
-                    rollStackH = up3d.stackHeightM + cp.rollHeightMarginM;
-                    rollStackHByG3D = true;
-                }
-            } catch (Exception e) {
-                log.warn("[통합배차] 원지 3D 높이 산정 실패(기존 고정단수로 폴백): {}", e.getMessage());
-            }
+        // 4) 3D 검증: 고른 차에 안 실리면, 합산중량을 담는 더 큰 허용 차량을 작은 것부터 확인한다.
+        UnifiedFit uf = unifiedFit(rollItems, boardItems, vehCar, vehInfo, skumaMap, inchMaps, cp, pi.forkliftYn);
+        for (Map<String, Object> c : smallFirst(validCars)) {
+            if (uf.ok) break;
+            String ct = str(c.get("CARTYPE"));
+            VehInfo cv = vehInfo.getOrDefault(ct, VehInfo.EMPTY);
+            if (cv.loadKg < unifiedKg || sortKey(ct, carOrder) >= sortKey(vehCar, carOrder)) continue;
+            UnifiedFit f = unifiedFit(rollItems, boardItems, ct, vehInfo, skumaMap, inchMaps, cp, pi.forkliftYn);
+            if (f.ok) { uf = f; vehCar = ct; vi = cv; cap = cv.loadKg; }
         }
-        if (!rollStackHByG3D) {
-            // 폴백: 기존 방식(원지폭 × 고정 단수 + 안전마진)
-            int actualStack = Math.min(cp.maxStack, 3);
-            for (Map<String, Object> it : rollItems) {
-                String sk = str(it.get("SKUKEY"));
-                if (!isRoll(sk)) continue;
-                double rollWmm = rollWidthMm(it, skumaMap, sk);
-                double h = rollWmm / 1000.0 * actualStack + cp.rollHeightMarginM
-                         + (cp.rollTierPallet ? cp.rollTierGapM() * (actualStack - 1) : 0.0);
-                if (h > rollStackH) rollStackH = h;
-            }
-        }
-        // 판지 높이: 단일단(1단) 강제 시 1개 두께만, 아니면 계산 높이
-        double boardH = 0.0;
-        for (Map<String, Object> it : boardItems) {
-            double bh = Math.min(calcBoardHeight(it, skumaMap), cp.maxBoardHeightM);
-            if (bh <= 0) bh = cp.maxBoardHeightM;
-            if (bh > boardH) boardH = bh;
-        }
-        // 혼적 Z축 배치 방식에 따른 높이 합산:
-        //  · 판지 하단 고정강제(mixBoardBottomForce=Y): 원지와 판지가 바닥에 '나란히'(Y축 분리)
-        //    배치되므로 높이는 둘 중 큰 값(겹치지 않음).
-        //  · 그 외(원지 하단/판지 상단 적층): 원지 높이 + 판지 높이 합산.
-        //  · 판지 1단 강제(mixBoardSingleTier=Y): 판지 높이는 1단만 반영(위 boardH가 이미 단일 블록 높이).
-        double neededH = cp.mixBoardBottomForce
-            ? Math.max(rollStackH, boardH)
-            : (rollStackH + boardH);
-
-        if (neededH > effH + 0.001) {
-            String reason = String.format(
-                "[통합배차-불가] 적재높이 필요 %.2fm > 차량 가용 %.2fm(%s) → 한 차량 통합 불가, 재질별 분리 배차 "
-                + "(판지 1단적재(MIX_BOARD_SINGLE_TIER_YN=Y) 또는 판지 하단고정(MIX_BOARD_BOTTOM_FORCE=Y)로 높이 절감 가능)",
-                neededH, effH, vehCar);
+        double neededH = uf.neededH, effH = uf.effH;
+        if (!uf.ok) {
+            String reason = "[통합배차-불가] " + uf.reason + " → 한 차량 통합 불가, 재질별 분리 배차";
             if (!cp.quiet) log.info("[AutoDispatch]{}", reason);
             _lastUnifiedFallbackReason = reason;
             return false;
@@ -2560,7 +2571,9 @@ public class AutoDispatchService {
             rollKg, boardKgSum, unifiedKg, vehCar, cap, fill,
             costVal > 0 ? String.format(" / 운송비%,.0f원", costVal) : ""));
         // 혼적 Z축 배치 노트
-        if (cp.mixBoardBottomForce) {
+        if (!uf.stacked) {
+            notes.add("[혼적-Z축] 원지와 판지를 바닥에 나란히 배치(Y축 분리)");
+        } else if (cp.mixBoardBottomForce) {
             notes.add("[혼적-Z축] 판지 하단 고정강제 — 원지·판지 모두 바닥 배치(Y축 분리), 상하 적층 안함");
         } else {
             notes.add("[혼적-Z축] 원지 하단(바닥) / 판지 상단 배치 (파손 방지)");
@@ -2588,6 +2601,7 @@ public class AutoDispatchService {
         vrow.put("hl_autoplt_qty", hlAutoPltQtyOf(cp, mergedItems));
         vrow.put("material_type", "MIXED");          // 원지+판지 통합 혼적 차량
         vrow.put("material_mix_yn", "Y");
+        vrow.put("load_stacked_yn", uf.stacked ? "Y" : "N"); // 원지 위에 판지를 올려야 실리는 차
         vrow.put("unified_dispatch_yn", "Y");         // 통합배차로 생성됨 표식
         vrow.put("roll_count",    totalRc);
         vrow.put("board_moved_cnt", boardItems.size());
@@ -4563,6 +4577,7 @@ public class AutoDispatchService {
         int     totalRolls;     // 검증 대상 총 롤 수
         int     maxCapacity;    // 해당 차량의 최대 수용 롤 수 (3D 기준)
         double  usedFloorRatio; // 바닥 점유율 (%)
+        double  usedLengthM;    // 바닥 점유 길이 (m)
         double  stackHeightM;   // 최고 단 높이 (m)
         String  summary;        // 요약 메시지
         List<String> layerNotes = new ArrayList<>(); // 레이어별 배치 상세
@@ -4582,6 +4597,7 @@ public class AutoDispatchService {
         boolean fits;           // 차량에 물리적으로 적재 가능한가
         int     totalBundles;   // 검증 대상 총 번들 수
         double  usedFloorRatio; // 바닥 점유율 (%)
+        double  usedLengthM;    // 바닥 점유 길이 (m)
         double  maxHeightM;     // 최고 Shelf 높이 (m)
         double  usedVolM3;      // 적재 물품 총 체적 (m³)
         String  summary;        // 요약 메시지
@@ -4673,7 +4689,7 @@ public class AutoDispatchService {
             items = sortHeavyFrontWithinPtnr(items, skumaMap, cp);
         }
 
-        Map<Integer, RollLayer> layerMap = new LinkedHashMap<>(); // key = 직경 50mm 버킷
+        Map<Integer, RollLayer> layerMap = new LinkedHashMap<>(); // key = 바닥 가로폭(mm) — 폭이 같으면 한 줄에 이어 싣는다
 
         int totalRolls = 0;
         for (Map<String, Object> it : items) {
@@ -4725,10 +4741,12 @@ public class AutoDispatchService {
                 tier1 = im.getOrDefault(grm, 0);
             }
 
-            // 직경 50mm 단위 버킷으로 그룹화 (소수점 오차 흡수)
-            int bucket = (int)(Math.ceil(diamMm / 50.0) * 50);
-            layerMap.computeIfAbsent(bucket, k -> new RollLayer(k, finalWidthMm))
-                    .addRolls(qty, widthMm, diamMm, footMm, tier1, inch, grm);
+            // 바닥 가로폭이 같은 롤끼리 묶는다(직경 역산값으로 나누면 줄이 새로 시작돼 길이가 과대 계산된다).
+            int bucket = (int) Math.round(footMm);
+            RollLayer ly = layerMap.computeIfAbsent(bucket, k -> new RollLayer(k, finalWidthMm));
+            ly.addRolls(qty, widthMm, diamMm, footMm, tier1, inch, grm);
+            ly.maxDiamMm = Math.max(ly.maxDiamMm, diamMm);
+            for (int i = 0; i < qty; i++) ly.rolls.add(new RollUnit(widthMm, inch + "/" + grm, tier1));
         }
 
         if (totalRolls == 0) return RollPhysics3D.fail("원통형 롤 없음");
@@ -4743,6 +4761,7 @@ public class AutoDispatchService {
 
         double usedLengthMm = 0.0; // Y축 점유 길이 누적
         int    totalCap     = 0;
+        boolean capacityOver = false; // 1단 정원(DS_INCH)·차폭 초과
 
         for (Map.Entry<Integer, RollLayer> e : layerMap.entrySet()) {
             RollLayer layer = e.getValue();
@@ -4790,137 +4809,50 @@ public class AutoDispatchService {
                 }
             }
 
-            // 세워 적재: 1단 높이 = 원지 높이(widthMm)+단간격. 높이가 차량 가용높이보다 작아야 2단 이상 가능.
-            //  heightTierCap = 차량 높이가 물리적으로 허용하는 최대 단수(Hard Cap maxStack 이내).
-            int heightTierCap = cp.rollTiersWithin(heightCapMm / 1000.0, widthMm / 1000.0);
-
-            // ── 1단 적재 총 개수 결정 ────────────────────────────────
-            //  DS_INCH MAX_COUNT(tier1Count) 가 있으면 그 값을 1단 총 개수의 상한으로 사용.
-            //  없으면 (cols × 차량길이수용행) 기하 추정으로 fallback.
-            int tier1Count = layer.tier1Count;                      // DS_INCH 1단 총 개수
+            // ── 기둥(바닥 한 자리) 구성: 롤마다 실제 높이로, 높이 상한·최대 단수 안에서 쌓는다 ──
+            int tier1Count = layer.tier1Count;                      // DS_INCH 1단 총 개수(대표값, 화면 전달용)
             boolean useInch = tier1Count > 0;
+            final double gapMm = cp.rollTierGapM() * 1000.0;
+            List<RollColumn> columns = stackRolls(layer.rolls, heightCapMm, gapMm, cp.maxStack);
+            int capTiers = columns.stream().mapToInt(c -> c.count).max().orElse(1);
+            double layerLengthMm = rollFloorLengthMm(columns.size(), cols, zz, zzDyOffMm, colPitchMm);
+            boolean over = overInchCapacity(columns) || (footMm > carWmm && layer.maxDiamMm > carWmm);
 
-            // ── [단수 최소화 — 방식 A] 바닥 우선 안정 적재 ─────────────────────
-            //  ROLL_STACK_MINIMIZE_YN=Y 이면, 적재함 바닥(Y축 길이)에 이 레이어의 롤이
-            //  '필요 최소 단수'로 깔리도록 maxTiers 를 낮춘다. (바닥 여유가 있으면 3단→1단)
-            //   바닥 1단 정원(floorCapacity):
-            //     · DS_INCH 있으면 tier1Count (차량/인치/평량별 1단 최대 개수)
-            //     · 없으면 cols × (차량길이에 깔 수 있는 최대 행수) 기하 추정
-            //   필요 최소 단수 = ceil(전체롤 / 바닥정원), 단 [1 .. heightTierCap] 로 clamp.
-            // ── [용량/배치 분리] 차량최소화 우선 + 다단불필요 시 1단 안정적재 ──────────
-            //  (목적) 차량 대수 최소화를 위해 '적재 가능 여부(fits)·수용량'은 항상 '최대 단수
-            //   (capTiers=heightTierCap)' 기준으로 판정한다(다단으로 한 대에 최대한 채움).
-            //   단수최소화(ROLL_STACK_MINIMIZE_YN=Y)는 '실제 배치 단수(placeTiers)'에만 적용하되,
-            //   그마저도 '그 낮춘 단수로도 이 차량에 길이상 담길 때만' 낮춘다. 즉 1단으로 충분한
-            //   물량이면 1단으로 깔아 안정성을 높이고, 1단/저단으로는 길이초과가 나는 물량이면
-            //   단수를 낮추지 않아(다단 유지) 불필요한 추가 차량 분할을 막는다.
-            //  (기존 버그) maxTiers 를 단수최소화로 낮춘 값 하나로 'fits 판정 길이'까지 계산 →
-            //   롤수가 조금만 많아도 1단 깔기로 Y축(길이)이 늘어 OVERFLOW → 과다 분할(예: 8롤씩).
-            final int capTiers = Math.max(1, heightTierCap);     // 용량/fits 판정용(최대 단수)
-            int placeTiers = capTiers;                            // 실제 배치/표시용 단수
-            if (cp.rollStackMinimize) {
-                int floorCapacity;
-                if (useInch) {
-                    floorCapacity = Math.max(1, tier1Count);
-                } else {
-                    int maxRows = Math.max(1, (int) (carLmm / Math.max(1.0, footMm)));
-                    floorCapacity = Math.max(1, cols * maxRows);
-                }
-                int neededTiers = (int) Math.ceil((double) layer.totalRolls / floorCapacity);
-                int minimized   = Math.max(1, Math.min(capTiers, neededTiers));
-                // 낮춘 배치단수(minimized)로도 이 차량에 '길이상' 담기는지 선검사 → 담길 때만 낮춤.
-                //  (담지 못하면 다단 유지 = 차량최소화 우선, 뒤단 fits 판정은 capTiers 기준으로 수행)
-                int rowsMin, floorRollsMin, floorGroupsMin;
-                if (useInch) {
-                    floorRollsMin  = Math.min((int)Math.ceil((double)layer.totalRolls/Math.max(1,minimized)), Math.max(1,tier1Count));
-                    floorGroupsMin = (int)Math.ceil((double)layer.totalRolls/Math.max(1,tier1Count*minimized));
-                    rowsMin = (int)Math.ceil((double)floorRollsMin/Math.max(1,cols))*Math.max(1,floorGroupsMin);
-                } else {
-                    rowsMin = (int)Math.ceil((double)layer.totalRolls/Math.max(1,cols*minimized));
-                }
-                double lenMin = rowsMin * colPitchMm + (zz && rowsMin > 0 ? zzDyOffMm : 0.0);
-                boolean minimizedFits = lenMin <= carLmm * (1.02 + cp.rollDeadSpacePct/100.0);
-                if (minimized < placeTiers && minimizedFits) {
+            // ── [단수 최소화] ROLL_STACK_MINIMIZE_YN=Y: 길이·정원 안에 들어오는 가장 낮은 단수로 배치 ──
+            //  적재 가능 판정은 최대 단수 기준 그대로 두고, 표시·높이에만 낮춘 단수를 쓴다.
+            List<RollColumn> placed = columns;
+            if (cp.rollStackMinimize && !over) {
+                for (int t = 1; t < capTiers; t++) {
+                    List<RollColumn> low = stackRolls(layer.rolls, heightCapMm, gapMm, t);
+                    if (overInchCapacity(low)
+                        || rollFloorLengthMm(low.size(), cols, zz, zzDyOffMm, colPitchMm) > carLmm + 0.5) continue;
+                    placed = low;
                     result.layerNotes.add(String.format(
-                        "[3D-원지(단수최소화)] 바닥우선 적재 ON(ROLL_STACK_MINIMIZE_YN=Y): "
-                        + "바닥정원%d개/롤%d개 → 필요단수%d단 (높이상한%d단) ⇒ %d단으로 낮춤(1단충분시 안정성↑)",
-                        floorCapacity, layer.totalRolls, neededTiers, capTiers, minimized));
-                    placeTiers = minimized;
-                } else if (minimized < capTiers && !minimizedFits) {
-                    result.layerNotes.add(String.format(
-                        "[3D-원지(단수최소화-보류)] 단수 하향 시 길이초과(%.0fmm>%.0fmm) → 차량최소화 우선으로 다단(%d단) 유지",
-                        lenMin, carLmm, capTiers));
+                        "[3D-원지(단수최소화)] 롤%d개를 %d단 → %d단으로 낮춰도 적재함 길이 안에 들어옴", layer.totalRolls, capTiers, t));
+                    break;
                 }
             }
+            int placeTiers = placed.stream().mapToInt(c -> c.count).max().orElse(1);
+            result.stackHeightM = Math.max(result.stackHeightM,
+                placed.stream().mapToDouble(c -> c.heightMm).max().orElse(0) / 1000.0);
+            usedLengthMm += layerLengthMm;
+            totalCap += columns.size() * capTiers;
+            capacityOver |= over;
 
-            // ── 용량/fits 판정은 capTiers(최대 단수) 기준, 실제 배치 단수는 placeTiers ──
-            //  usedLengthMm/totalCap(fits·수용량)에는 capTiers 를, 표시/높이에는 placeTiers 사용.
-            int maxTiers = capTiers;   // 아래 길이·수용량 계산은 '용량판정용(최대 단수)'
-            int perSlice, rows;
-            double layerLengthMm;
-            if (useInch) {
-                // ── [Y축 점유 과대계산 버그수정] ────────────────────────────
-                //  DS_INCH MAX_COUNT(tier1Count)는 '1단(바닥 1개층)에 실을 수 있는 최대
-                //  롤 수'의 상한이다. 이를 바닥면적(Y축 점유) 계산에 그대로 쓰면 안 되고,
-                //  '실제 롤 수(layer.totalRolls)'가 바닥에 몇 행 깔리는지로 계산해야 한다.
-                //
-                //  (버그) 기존 rows = ceil(tier1Count / cols) × floorGroups →
-                //         실제 3롤뿐인데 1단 정원(예:5)만큼 5행을 점유로 잡아 Y축 과대
-                //         (예: 5행×1100=5500mm) → 불필요한 OVERFLOW/차량 과대선정 유발.
-                //  (수정) 바닥에 실제로 깔리는 롤 수 = ceil(전체롤 / maxTiers)  (단수만큼
-                //         수직 적층되므로 바닥 개수는 그만큼 줄어듦). 단, 1단 정원(tier1Count)
-                //         을 넘을 수 없으므로 min(바닥롤수, tier1Count) 로 상한.
-                //         그 바닥 롤을 cols 열로 분배 → rows = ceil(바닥롤수 / cols).
-                int floorRolls = (int) Math.ceil((double) layer.totalRolls / Math.max(1, maxTiers));
-                floorRolls = Math.min(floorRolls, Math.max(1, tier1Count)); // 1단 정원 상한
-                // 1단 정원을 초과하는 물량은 추가 '1단 그룹'으로 뒤에 이어 배치
-                int floorGroups = (int) Math.ceil(
-                    (double) layer.totalRolls / Math.max(1, tier1Count * maxTiers));
-                rows = (int) Math.ceil((double) floorRolls / Math.max(1, cols))
-                       * Math.max(1, floorGroups);
-                perSlice = cols * maxTiers;
-                // Y축(길이) 점유:
-                //  · 비지그재그(1열/평행2열): rows × colPitchMm
-                //  · 지그재그(#648 단일 나열): 바닥 N개를 좌/우 번갈아 y=k·dyOff 로 깔면
-                //    Y총길이 = (N−1)·dyOff + colPitchMm. (N = 바닥 롤 수 = floorRolls×floorGroups 근사)
-                if (zz) {
-                    int floorRollsZ = (int) Math.ceil((double) layer.totalRolls / Math.max(1, maxTiers));
-                    layerLengthMm = Math.max(0, floorRollsZ - 1) * zzDyOffMm + colPitchMm;
-                } else {
-                    layerLengthMm = rows * colPitchMm;
-                }
-                usedLengthMm += layerLengthMm;
-                totalCap += tier1Count * maxTiers * floorGroups;
-            } else {
-                perSlice = cols * maxTiers; // 깊이 슬라이스(사이클)당 수용 롤 수 = 열 × 단
-                rows = (int) Math.ceil((double) layer.totalRolls / perSlice);
-                // Y축(길이): 지그재그(#648 단일 나열)는 (바닥N−1)·dyOff + colPitchMm, 아니면 rows·colPitchMm
-                if (zz) {
-                    int floorRollsZ = (int) Math.ceil((double) layer.totalRolls / Math.max(1, maxTiers));
-                    layerLengthMm = Math.max(0, floorRollsZ - 1) * zzDyOffMm + colPitchMm;
-                } else {
-                    layerLengthMm = rows * colPitchMm;
-                }
-                usedLengthMm += layerLengthMm;
-                totalCap += rows * perSlice;
-            }
-
-            // 용량판정(capTiers)과 실제 배치단수(placeTiers)를 구분 표기.
             result.layerNotes.add(String.format(
-                "[3D-원지(세워적재)] 직경그룹%dmm/가로폭(너비)%dmm/높이%dmm: 롤%d개 / %s / 배치=%d열%s×%d단(실배치)×%d행(용량%d단기준) / Y축점유=%.0fmm",
-                (int)diamMm, (int)footMm, (int)widthMm, layer.totalRolls,
+                "[3D-원지(세워적재)] 가로폭(너비)%dmm/평균높이%dmm: 롤%d개 / %s / 배치=%d열%s, 바닥 %d자리 × 최대 %d단(실배치 %d단), Y축점유 %.0fmm%s",
+                (int) footMm, (int) widthMm, layer.totalRolls,
                 useInch ? String.format("1단수량(DS_INCH %s/%s)=%d개", layer.inchLabel, layer.grmCond, tier1Count)
                         : "1단수량(기하추정)",
-                cols, zz ? "(지그재그)" : "(평행)", placeTiers, rows, capTiers, layerLengthMm));
+                cols, zz ? "(지그재그)" : "(평행)", columns.size(), capTiers, placeTiers, layerLengthMm,
+                over ? " → 1단 정원 또는 차폭 초과" : ""));
 
-            // 이 레이어 실제 배치 단수(placeTiers)를 저장 → stackHeightM(높이)은 '실배치 단수' 기준.
-            //  (fits·수용량은 위에서 capTiers(최대 단수)로 이미 계산됨 — 차량최소화 우선)
             layer.chosenTiers = placeTiers;
             if (cp.rollTierPallet && placeTiers > 1) {
                 result.layerNotes.add(String.format(
                     "[3D-원지-단사이파렛트] %d단 적재 기준 단 사이 목재 파렛트 %.0fcm × %d층 추가 → 적재높이 %.2fm",
                     placeTiers, cp.rollTierGapM() * 100.0, placeTiers - 1,
-                    (widthMm * placeTiers) / 1000.0 + cp.rollTierGapM() * (placeTiers - 1)));
+                    placed.stream().mapToDouble(c -> c.heightMm).max().orElse(0) / 1000.0));
             }
 
             // ── 프런트 시각화 동기화용 레이아웃 정보 저장 ──
@@ -4940,22 +4872,10 @@ public class AutoDispatchService {
             result.rollLayout.add(lo);
         }
 
-        final double heightCapFinal = heightCapMm; // 람다 캡처용
-        final double TIER_GAP_MM = cp.rollTierGapM() * 1000.0;
         result.maxCapacity  = totalCap;
-        // 최고 적재 높이 = 원지 폭 × 단수 + 단간격 (세워 적재)
-        //  단수는 레이어별로 '확정된 단수(chosenTiers, 단수최소화 반영)'를 사용.
-        //  (chosenTiers 가 0이면 — 이론상 없음 — 높이상한 기준으로 폴백 계산)
-        result.stackHeightM = layerMap.values().stream()
-            .mapToDouble(l -> {
-                int t = (l.chosenTiers > 0)
-                    ? l.chosenTiers
-                    : cp.rollTiersWithin(heightCapFinal / 1000.0, l.repWidthMm / 1000.0);
-                return l.repWidthMm * t + TIER_GAP_MM * (t - 1);
-            })
-            .max().orElse(0) / 1000.0;
+        result.usedLengthM  = usedLengthMm / 1000.0;
         result.usedFloorRatio = carLmm > 0 ? Math.min(100.0, usedLengthMm / carLmm * 100.0) : 0.0;
-        // Dead Space 허용 비율(ROLL_3D_DEAD_SPACE_PCT) 반영: 기본 2% + 설정 비율만큼 여유 허용
+        // 길이는 적재함을 넘을 수 없다. 여유는 Dead Space 허용 비율(ROLL_3D_DEAD_SPACE_PCT)로 설정한 만큼만 준다.
         double rollMargin = 1.02 + (cp.rollDeadSpacePct / 100.0);
         // ── [A안] 적재 가능 판정 = 길이(Y축) AND 높이(Z축) 모두 충족 ──────────────
         //  (기존) fits = 길이만 검사 → 원지 다단 높이가 차량 유효높이/ROLL_MAX_HEIGHT_M 을
@@ -4964,7 +4884,7 @@ public class AutoDispatchService {
         //  높이 상한(heightCapMm) = min(차량 유효높이, ROLL_MAX_HEIGHT_M×1000).
         //  적재높이(stackHeightM) 가 상한×여유마진 을 넘으면 heightOver=true → 적재불가.
         result.heightCapM  = heightCapMm / 1000.0;
-        result.lengthOver  = (usedLengthMm > carLmm * rollMargin);
+        result.lengthOver  = capacityOver || usedLengthMm > carLmm * (1.0 + cp.rollDeadSpacePct / 100.0) + 0.5;
         result.heightOver  = (result.stackHeightM * 1000.0 > heightCapMm * rollMargin);
         result.fits        = !result.lengthOver && !result.heightOver;
 
@@ -5065,7 +4985,52 @@ public class AutoDispatchService {
     }
 
     /** 원지 레이어 그룹 보조 클래스 */
+    /** 롤 1개: 세운 높이(mm), 인치/평량, 그 인치·평량의 1단 정원(0=미등록) */
+    private record RollUnit(double heightMm, String kind, int tier1) {}
+
+    /** 바닥 한 자리에 쌓은 롤 묶음 */
+    private static class RollColumn {
+        double heightMm; int count; RollUnit bottom;
+    }
+
+    /** 큰 롤부터, 높이가 가장 꽉 차는 자리에 올린다. 올릴 자리가 없으면 새 자리를 쓴다. */
+    private static List<RollColumn> stackRolls(List<RollUnit> rolls, double capMm, double gapMm, int maxTiers) {
+        List<RollUnit> sorted = new ArrayList<>(rolls);
+        sorted.sort(Comparator.comparingDouble((RollUnit r) -> r.heightMm()).reversed());
+        List<RollColumn> cols = new ArrayList<>();
+        for (RollUnit r : sorted) {
+            RollColumn best = null;
+            for (RollColumn c : cols) {
+                if (c.count < maxTiers && c.heightMm + gapMm + r.heightMm() <= capMm + 0.5
+                    && (best == null || c.heightMm > best.heightMm)) best = c;
+            }
+            if (best == null) {
+                best = new RollColumn();
+                best.heightMm = r.heightMm(); best.bottom = r; best.count = 1;
+                cols.add(best);
+            } else { best.heightMm += gapMm + r.heightMm(); best.count++; }
+        }
+        return cols;
+    }
+
+    /** 바닥에 닿는 롤 수가 차량유형관리의 1단 정원(인치·평량별)을 넘는가 */
+    private static boolean overInchCapacity(List<RollColumn> cols) {
+        Map<String, Integer> n = new HashMap<>();
+        for (RollColumn c : cols) {
+            if (c.bottom.tier1() > 0 && n.merge(c.bottom.kind(), 1, Integer::sum) > c.bottom.tier1()) return true;
+        }
+        return false;
+    }
+
+    /** 바닥 자리 n개가 차지하는 적재함 길이(mm) */
+    private static double rollFloorLengthMm(int n, int cols, boolean zigzag, double dyOffMm, double pitchMm) {
+        if (n <= 0) return 0;
+        return zigzag ? (n - 1) * dyOffMm + pitchMm : Math.ceil((double) n / Math.max(1, cols)) * pitchMm;
+    }
+
     private static class RollLayer {
+        final List<RollUnit> rolls = new ArrayList<>();
+        double maxDiamMm = 0;   // 중량으로 역산한 직경 최대값
         int    bucket;
         double repDiamMm  = 0;  // 대표 직경 (평균)
         double repWidthMm = 0;  // 대표 높이(=출고예정정보 높이(cm) 원천, slice(9,13)) (평균)
@@ -5222,12 +5187,14 @@ public class AutoDispatchService {
             double thicknessUm = dbl(it.get("THICKNESS"));           // TMS_THICKNESS(µm)
             int[]  bdims       = parseSkyueyDims(sk);
             int    gsm         = (bdims != null && bdims.length > 0 && bdims[0] > 0) ? bdims[0] : 300;
+            //    PLT당 개수를 알면 1단에 실제로 쌓이는 연수(가득 찬 PLT=PLT당 개수, 1PLT 미만=납품연수)로 계산한다.
+            double tierR = pltPerUnit > 0 ? Math.min(qtyR, pltPerUnit) : danUnitR;
             double onePltCm;
             if (thicknessUm > 0 && pltCnt > 0) {
-                onePltCm = (qtyR * 500.0 * thicknessUm) / pltCnt / 10000.0;
+                onePltCm = (pltPerUnit > 0 ? tierR : qtyR / pltCnt) * 500.0 * thicknessUm / 10000.0;
             } else {
                 double oneReamCm = Math.max(gsm / 1_200_000.0 * 500.0, 0.02) * 100.0;  // 1연 두께(cm)
-                onePltCm = Math.max(1.0, danUnitR) * oneReamCm;
+                onePltCm = (pltPerUnit > 0 ? tierR : Math.max(1.0, danUnitR)) * oneReamCm;
             }
             double hDanMm     = Math.max(1.0, onePltCm * 10.0);      // 1단 높이(mm)
             hDanMm            = Math.min(hDanMm, hCapMm);            // 상한 clamp
@@ -5240,7 +5207,7 @@ public class AutoDispatchService {
                 double remR   = qtyR - danCount * pltPerUnit;                // 잔여 연수
                 sokCount      = remR > 1e-6 ? Math.max(1, (int) Math.round(remR * sokPerR)) : 0;
                 double rPerSok = 1.0 / sokPerR;                              // 1속당 연수
-                hSokMm        = Math.min(Math.max(1.0, hDanMm * (rPerSok / Math.max(1.0, danUnitR))), hCapMm);
+                hSokMm        = Math.min(Math.max(1.0, hDanMm * (rPerSok / Math.max(1e-6, tierR))), hCapMm);
             } else {
                 // 벌크 / 메타 미비 → 전량 단(파렛트)
                 danCount = Math.max(1, pltCnt);
@@ -5361,9 +5328,10 @@ public class AutoDispatchService {
                     }
                     if (members.size() >= 2) {
                         // 2종 이상 합짐 성립 → 합성 블록 1개(바닥면적=base 최대, 높이=멤버 높이 합, count=1 셀)
-                        double hCap = cp.maxBoardHeightM > 0 ? cp.maxBoardHeightM * 1000.0 : Double.MAX_VALUE;
-                        double stackHclamped = Math.min(stackH, hCap);
-                        BoardBlock comp = new BoardBlock(base.wMm, base.lMm, stackHclamped, 1, base.skukey, false);
+                        // 높이 상한을 넘는 양은 옆 자리에 나눠 쌓는다(넘는 높이를 잘라내면 못 싣는 양이 통과된다).
+                        int stackCells = (int) Math.max(1, Math.ceil(stackH / heightCapMm - 1e-6));
+                        double stackHclamped = stackCells > 1 ? heightCapMm : stackH;
+                        BoardBlock comp = new BoardBlock(base.wMm, base.lMm, stackHclamped, stackCells, base.skukey, false);
                         comp.isSokStack = true;
                         comp.sokStackMembers = members;
                         merged.add(comp);
@@ -5398,14 +5366,11 @@ public class AutoDispatchService {
         //                    tiers = floor(heightCapMm / blk.hMm) (최소 1)
         //  기존 버그: Z축 적층이 전혀 없어 얇고 넓은 판지 번들을 전부 1단으로만
         //  깔아 Y축(바닥)이 항상 초과 → 불필요한 차량 업그레이드 발생.
-        double curY       = 0.0;  // 현재 Shelf Y 시작 위치(누적 바닥 점유 길이)
-        double curX       = 0.0;  // 현재 Shelf X 사용량
-        double curShelfL  = 0.0;  // 현재 Shelf 길이(L 방향)
         double maxZ       = 0.0;  // 전체 실제 최고 적층 높이
         boolean overflow  = false;
 
+        List<double[]> cells = new ArrayList<>();   // 바닥에 놓이는 자리 {가로, 세로}
         for (BoardBlock blk : blocks) {
-            int remaining = blk.count;
 
             // ★ Z축 적층 단수: 차량 가용높이/설정최대높이 상한 내에서 stack
             //   [판지 최대 적재단수] BOARD_MAX_STACK_TIER(cp.boardMaxStack)는 'PLT(단) 단수' 제약이다.
@@ -5428,72 +5393,25 @@ public class AutoDispatchService {
             //     tiersRaw 가 이미 제약 이하이면 제약 무관 / count>1 이면 같은 규격 블록이 여러 개(분리 적층)
             log.debug("[판지단수진단] SKU={} isPlt={} boardMaxStack={} hMm={} heightCapMm={} tiersRaw={} -> tiers={} blkCount={}",
                 blk.skukey, blk.isPlt, cp.boardMaxStack, Math.round(blk.hMm), Math.round(heightCapMm), tiersRaw, tiers, blk.count);
-            double stackHmm = blk.hMm * tiers;                 // 실제 적층 높이
-            maxZ = Math.max(maxZ, stackHmm);
-
-            while (remaining > 0) {
-                // 블록 방향 선택: 차량 너비(X)에 더 잘 맞는 방향
-                double bw, bl;
-                if (blk.wMm <= carWmm && blk.lMm <= carWmm) {
-                    double rem1 = carWmm - (Math.floor(carWmm / blk.wMm) * blk.wMm);
-                    double rem2 = carWmm - (Math.floor(carWmm / blk.lMm) * blk.lMm);
-                    bw = rem1 <= rem2 ? blk.wMm : blk.lMm;
-                    bl = rem1 <= rem2 ? blk.lMm : blk.wMm;
-                } else if (blk.wMm <= carWmm) {
-                    bw = blk.wMm; bl = blk.lMm;
-                } else if (blk.lMm <= carWmm) {
-                    bw = blk.lMm; bl = blk.wMm;
-                } else {
-                    result.shelfNotes.add(String.format(
-                        "[3D-판지] %s 번들크기(%.0f×%.0fmm)가 차량너비(%.0fmm) 초과 → 수동검토", blk.skukey, blk.wMm, blk.lMm, carWmm));
-                    overflow = true;
-                    remaining = 0;
-                    continue;
-                }
-
-                // 현재 Shelf에 X방향으로 몇 개 열(col)이 들어가는지
-                int colsInShelf = (int)(carWmm / bw);
-                if (colsInShelf <= 0) { overflow = true; remaining = 0; continue; }
-
-                // 새 Shelf 행이 필요한가? (X 다 찼거나, 첫 배치)
-                if (curX + bw > carWmm + 0.5) {
-                    curY += curShelfL;
-                    curX = 0; curShelfL = bl;
-                }
-                if (curShelfL <= 0) curShelfL = bl;
-
-                // Y축 범위 초과 검사 (바닥 길이)
-                if (curY + bl > carLmm + 0.5) {
-                    overflow = true;
-                    result.shelfNotes.add(String.format(
-                        "[3D-판지] %s: Y축 점유 초과(%.0fmm > 차량길이%.0fmm) → 수용불가", blk.skukey, curY + bl, carLmm));
-                    remaining = 0;
-                    continue;
-                }
-
-                // ★ 이 Shelf 행 배치 가능 수량 = 남은 X열 수 × Z축 단수(tiers)
-                //   [이슈3] Z축 우선 소비: 한 X열을 tiers 단까지 가득 쌓고 다음 열로 진행한다.
-                //   colsUsed = ceil(place / tiers) 로 "실제 사용한 열 수"만 바닥으로 집계하므로,
-                //   잔여 속이 적을 때 여러 열에 1단씩 펼쳐지지 않고 한 열에 쌓여 바닥점유가 최소화된다.
-                //   (예: 속 3개 + tiers=10 → colsUsed=1, 한 열에 3단 적층 — 바닥 1칸만 점유)
-                int colsAvail = (int)((carWmm - curX) / bw);
-                if (colsAvail <= 0) colsAvail = colsInShelf;
-                int cellCap  = colsAvail * tiers;
-                int place    = Math.min(cellCap, remaining);
-                int colsUsed = (int) Math.ceil((double) place / tiers); // 소비한 X열 수(올림, Z축 우선)
-                curX += bw * colsUsed;
-                remaining -= place;
-
-                // X 가득 찬 경우 다음 Shelf 행 준비
-                if (curX + bw > carWmm + 0.5 && remaining > 0) {
-                    curY += curShelfL;
-                    curX = 0; curShelfL = bl;
-                }
+            maxZ = Math.max(maxZ, blk.hMm * Math.min(tiers, Math.max(1, blk.count)));   // 실제 적층 높이
+            if (Math.min(blk.wMm, blk.lMm) > carWmm + 0.5) {
+                result.shelfNotes.add(String.format(
+                    "[3D-판지] %s 번들크기(%.0f×%.0fmm)가 차량너비(%.0fmm) 초과 → 수동검토", blk.skukey, blk.wMm, blk.lMm, carWmm));
+                overflow = true;
+                continue;
             }
+            int n = (int) Math.ceil((double) blk.count / tiers);
+            for (int i = 0; i < n; i++) cells.add(new double[]{ blk.wMm, blk.lMm });
+        }
+        double usedLenMm = boardFloorLengthMm(cells, carWmm);
+        if (usedLenMm > carLmm + 0.5) {
+            overflow = true;
+            result.shelfNotes.add(String.format("[3D-판지] Y축 점유 초과(%.0fmm > 차량길이%.0fmm) → 수용불가", usedLenMm, carLmm));
         }
 
         result.maxHeightM = maxZ / 1000.0;
-        result.usedFloorRatio = carLmm > 0 ? Math.min(100.0, (curY + curShelfL) / carLmm * 100.0) : 0.0;
+        result.usedFloorRatio = carLmm > 0 ? Math.min(100.0, usedLenMm / carLmm * 100.0) : 0.0;
+        result.usedLengthM    = usedLenMm / 1000.0;
 
         // 높이 초과 여부 — Dead Space 허용 비율(BOARD_3D_DEAD_SPACE_PCT) 반영
         //  적층 높이(maxZ)는 heightCapMm 상한 내에서 산출되므로 통상 초과 없음.
@@ -5504,10 +5422,38 @@ public class AutoDispatchService {
         result.summary = String.format(
             "[3D-판지검증] %s / 총%d번들 / Y축점유%.0fmm/%.0fmm / 최고높이%.2fm/%.2fm(상한%.2fm) / 바닥점유%.0f%% / %s",
             result.fits ? "적재가능" : "적재불가(차량업그레이드필요)",
-            totalBundles, curY + curShelfL, carLmm,
+            totalBundles, usedLenMm, carLmm,
             result.maxHeightM, vi.effectiveHeightM, heightCapMm / 1000.0,
             result.usedFloorRatio, result.fits ? "OK" : "OVERFLOW");
         return result;
+    }
+
+    /** 판지 바닥 자리들을 줄 단위로 놓을 때 필요한 적재함 길이(mm). 회전 방식 3가지 중 가장 짧은 값.
+     *  긴 것부터 놓고, 먼저 만든 줄에 폭이 남으면 그 줄에 넣는다. 줄 길이는 그 줄에서 가장 긴 판지다. */
+    private static double boardFloorLengthMm(List<double[]> cells, double carWmm) {
+        double best = Double.MAX_VALUE;
+        for (int mode = 0; mode < 3; mode++) {
+            List<double[]> l = new ArrayList<>();
+            for (double[] c : cells) {
+                double a = Math.max(c[0], c[1]), b = Math.min(c[0], c[1]);
+                boolean longAcross;                       // 긴 변을 차폭 방향으로 놓는가
+                if (a > carWmm + 0.5) longAcross = false;
+                else if (mode == 1)   longAcross = true;
+                else if (mode == 2)   longAcross = false;
+                else longAcross = carWmm - Math.floor(carWmm / a) * a <= carWmm - Math.floor(carWmm / b) * b;
+                l.add(longAcross ? new double[]{ a, b } : new double[]{ b, a });
+            }
+            l.sort(Comparator.comparingDouble((double[] c) -> c[1]).reversed());
+            List<double[]> rows = new ArrayList<>();      // {사용 폭, 줄 길이}
+            for (double[] c : l) {
+                double[] row = null;
+                for (double[] r : rows) if (r[0] + c[0] <= carWmm + 0.5) { row = r; break; }
+                if (row == null) { row = new double[]{ 0, c[1] }; rows.add(row); }
+                row[0] += c[0];
+            }
+            best = Math.min(best, rows.stream().mapToDouble(r -> r[1]).sum());
+        }
+        return best;
     }
 
     /** 판지 번들 블록 보조 클래스 */
