@@ -1425,7 +1425,13 @@ public class SapRfcService {
                 "  SI.QTSHPO AS SI_QTSHPO, SI.UOMKEY AS SI_UOMKEY, " +
                 "  M.NETWGT AS M_NETWGT, " +
                 "  SH.RQSHPD AS SH_RQSHPD, SH.CARTON AS SH_CARTON, SH.VEHINO AS SH_VEHINO, " +
-                "  SH.DRIVER AS SH_DRIVER, SH.DRIVERCEL AS SH_DRIVERCEL, SH.TDLNR AS SH_TDLNR, " +
+                "  SH.TDLNR AS SH_TDLNR, " +
+                // 기사명·연락처는 차량번호와 같이 배차 단위 값만 쓴다(납품문서 단위 SH 값은 다른 차량에 번진다).
+                //   차량선택으로 저장한 값이 없으면 배정 차량의 차량마스터 값을 표시한다.
+                (hasDriverColumns()
+                    ? "  COALESCE(TRIM(PH.DRIVER_NM), TRIM(VH.DRIVER_NAME)) AS EFF_DRIVER, " +
+                      "  COALESCE(TRIM(PH.DRIVER_TEL), TRIM(VH.CONTACT_NO)) AS EFF_DRIVERCEL, "
+                    : "  TRIM(VH.DRIVER_NAME) AS EFF_DRIVER, TRIM(VH.CONTACT_NO) AS EFF_DRIVERCEL, ") +
                 "  SH.LMODAT AS SH_LMODAT, SH.DPTNKY AS SH_DPTNKY, " +
                 "  PH.NOTE AS PH_NOTE, PH.FIX_YN AS PH_FIX_YN, PH.TOTAL_KG AS PH_TOTAL_KG, " +
                 "  PH.CARTYPE AS PH_CARTYPE, PH.STATUS AS PH_STATUS, " +
@@ -1445,8 +1451,12 @@ public class SapRfcService {
                 // ★[PR-B 고정차량] 배차단위 차량번호(PH.NOTE)로만 VHCMA 조인 → 고정차량여부(FIX_YN).
                 //   [PR-B22] SH.CARNO 폴백 제거 — SHPOKY 단위 폴백이 bleed(중복 표시)를 유발해 롤백.
                 //   PH.NOTE 가 공백이면 조인 대상 없음 → FIX_YN 공백(무영향).
-                "LEFT JOIN KNRAWMS.VHCMA VH ON TRIM(VH.VEHICLE_NO) = TRIM(PH.NOTE) " +
-                "     AND TRIM(COALESCE(PH.NOTE,'')) <> '' " +
+                //   차량마스터 PK 는 (VEHICLE_NO, OWNRKY)라 같은 번호가 둘일 수 있다. 1행만 붙여야 품목 건수·수량이
+                //   부풀지 않는다. NOTE 가 공백이면 TRIM 결과가 NULL 이라 붙지 않는다.
+                "LEFT JOIN (SELECT TRIM(VEHICLE_NO) AS VEHICLE_NO, FIX_YN, DRIVER_NAME, CONTACT_NO, " +
+                "             ROW_NUMBER() OVER (PARTITION BY TRIM(VEHICLE_NO) " +
+                "               ORDER BY CASE WHEN USE_YN = 'N' THEN 1 ELSE 0 END, OWNRKY) AS RN " +
+                "             FROM KNRAWMS.VHCMA) VH ON VH.VEHICLE_NO = TRIM(PH.NOTE) AND VH.RN = 1 " +
                 "WHERE " + LIVE_ROW_SQL + " AND " + whereSql;
 
             String sql =
@@ -1486,8 +1496,8 @@ public class SapRfcService {
                 "       THEN MAX(CASE WHEN TRIM(COALESCE(V.PH_FIX_YN,'')) = 'Y' THEN 'Y' ELSE 'N' END) " +
                 "       ELSE MAX(NULLIF(TRIM(V.VH_FIX_YN),'')) END AS FIX_YN, " +
                 "  MAX(NULLIF(TRIM(V.SH_VEHINO),'')) AS VEHINO, " +
-                "  MAX(NULLIF(TRIM(V.SH_DRIVER),'')) AS DRIVER, " +
-                "  MAX(NULLIF(TRIM(V.SH_DRIVERCEL),'')) AS DRIVERCEL, " +
+                "  MAX(V.EFF_DRIVER) AS DRIVER, " +
+                "  MAX(V.EFF_DRIVERCEL) AS DRIVERCEL, " +
                 "  MAX(NULLIF(TRIM(V.SH_TDLNR),'')) AS TDLNR, " +
                 "  MAX(V.SH_LMODAT) AS LMODAT, " +
                 "  MAX(V.PH_CARTYPE) AS PH_CARTYPE, " +
@@ -1899,19 +1909,54 @@ public class SapRfcService {
         } catch (Exception e) { return errMap(e); }
     }
 
+    /**
+     * 가선적번호에 차량을 배정한다. 입력: { stdlnr, vehicle_no, driver_name, contact_no }
+     *
+     * <p>차량번호·기사명·연락처를 모두 배차 헤더(가선적번호당 1행)에 저장하므로, 한 납품문서를 여러 차량이
+     * 나눠 실어도 서로 섞이지 않는다. SAP 선적생성 후에도 변경할 수 있다. 배차 차종(CARTYPE)은 적재 검증
+     * 기준이라 바꾸지 않는다.</p>
+     */
     @Transactional
     public Map<String, Object> assignVehicle(Map<String, Object> body) {
-        Long dispHId = toLong(body.get("disp_h_id"));
-        if (dispHId == null) return err("disp_h_id 필수");
+        String stdlnr = str(body.get("stdlnr")), vehicleNo = str(body.get("vehicle_no"));
+        String driver = str(body.get("driver_name")), contact = str(body.get("contact_no"));
+        if (stdlnr.isEmpty() || vehicleNo.isEmpty()) return err("가선적번호와 차량번호는 필수입니다.");
         try {
-            // TMS_PS_DISPATCH_H → MariaDB tmsJdbc
-            tmsJdbc.update(
-                "UPDATE KNRAWMS.TMS_PS_DISPATCH_H SET VHCLNO=?, DRIVER_NM=?, DRIVER_TEL=?, LMODAT=? WHERE DISP_H_ID=?",
-                str(body.get("vhclno")), str(body.get("driver_nm")), str(body.get("driver_tel")),
-                LocalDate.now().format(YMDFORMAT), dispHId
-            );
-            return Map.of("ok", true);
+            String masterFix = wmsJdbc.queryForObject(
+                "SELECT MAX(TRIM(FIX_YN)) FROM KNRAWMS.VHCMA WHERE TRIM(VEHICLE_NO) = ?", String.class, vehicleNo);
+            boolean driverCols = hasDriverColumns();
+            // 같은 차량을 다시 고르면 수기로 지정한 고정여부를 유지하고, 다른 차량이면 차량마스터 값을 따른다.
+            List<Object> args = new ArrayList<>(List.of(vehicleNo, "Y".equals(str(masterFix)) ? "Y" : "N", vehicleNo));
+            if (driverCols) { args.add(driver); args.add(contact); }
+            args.add(stdlnr);
+            int updated = tmsJdbc.update(
+                "UPDATE KNRAWMS.TMS_PS_DISPATCH_H SET FIX_YN = CASE WHEN TRIM(NOTE) = ? THEN FIX_YN ELSE ? END, NOTE = ? " +
+                (driverCols ? ", DRIVER_NM = ?, DRIVER_TEL = ? " : "") +
+                "WHERE DISPATCH_NO = ? AND COALESCE(STATUS,' ') NOT IN ('CANCELLED','TEMP')", args.toArray());
+            if (updated == 0) return err("저장된 배차를 찾을 수 없습니다: " + stdlnr);
+            if (!driverCols)
+                log.warn("[차량배정] TMS_PS_DISPATCH_H 에 DRIVER_NM/DRIVER_TEL 컬럼이 없어 차량번호만 저장 (sql/FIX_PS_DISPATCH_H_ADD_DRIVER.sql 실행 필요)");
+            log.info("[차량배정] 가선적번호={}, 차량번호={}, 기사명={}", stdlnr, vehicleNo, driver);
+            String fixYn = tmsJdbc.queryForObject(
+                "SELECT MAX(FIX_YN) FROM KNRAWMS.TMS_PS_DISPATCH_H WHERE DISPATCH_NO = ?", String.class, stdlnr);
+            return Map.of("ok", true, "carno", vehicleNo, "driver", driver, "drivercel", contact, "fix_yn", str(fixYn));
         } catch (Exception e) { return errMap(e); }
+    }
+
+    private volatile boolean driverColumnsFound;
+
+    /** 배차 헤더에 기사 컬럼이 있는지. 없으면 매번 다시 확인하므로 DDL 실행 후 재기동이 필요 없다. */
+    private boolean hasDriverColumns() {
+        if (driverColumnsFound) return true;
+        try {
+            Integer cnt = wmsJdbc.queryForObject(
+                "SELECT COUNT(*) FROM ALL_TAB_COLUMNS WHERE OWNER='KNRAWMS' AND TABLE_NAME='TMS_PS_DISPATCH_H' " +
+                "AND COLUMN_NAME IN ('DRIVER_NM','DRIVER_TEL')", Integer.class);
+            driverColumnsFound = cnt != null && cnt == 2;
+        } catch (Exception e) {
+            log.warn("[차량배정] 기사 컬럼 확인 실패(차량마스터 값으로 표시): {}", e.getMessage());
+        }
+        return driverColumnsFound;
     }
 
     // ════════════════════════════════════════════════════════════════

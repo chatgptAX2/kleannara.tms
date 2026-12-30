@@ -17517,12 +17517,10 @@ async function _sapVehPickSearch() {
       return;
     }
 
-    const tbody = _sapVehPickState.rows.map(v => {
+    const tbody = _sapVehPickState.rows.map((v, i) => {
       const useYn = v.USE_YN === 'Y' ? '<span style="color:#4caf50;font-weight:700">사용</span>'
                                       : '<span style="color:#ef5350">미사용</span>';
-      const dn = (v.DRIVER_NAME||'').replace(/'/g,'&#39;');
-      const cn = (v.CONTACT_NO||'').replace(/'/g,'&#39;');
-      return `<tr style="cursor:pointer" onclick="_sapVehPickSelect('${v.VEHICLE_NO}','${dn}','${cn}')">
+      return `<tr style="cursor:pointer" onclick="_sapVehPickSelect(${i})">
         <td style="font-family:monospace;font-size:11px;white-space:nowrap">${v.VEHICLE_NO}</td>
         <td style="font-size:11px">${v.VEHICLE_KIND||'-'}</td>
         <td style="font-size:11px">${v.VEHICLE_CLASS||'-'}</td>
@@ -17551,30 +17549,28 @@ async function _sapVehPickSearch() {
   }
 }
 
-async function _sapVehPickSelect(vehicleNo, driverName, contactNo) {
-  if (!confirm(`차량 ${vehicleNo} (${driverName})을 배정하시겠습니까?`)) return;
+async function _sapVehPickSelect(idx) {
+  const veh = _sapVehPickState.rows[idx];
+  if (!veh) return;
+  const stdlnr = _sapVehPickState.stdlnr, s = v => String(v ?? '').trim();
+  const vehicleNo = s(veh.VEHICLE_NO), driver = s(veh.DRIVER_NAME), label = vehicleNo + (driver ? ` (${driver})` : '');
+  if (!confirm(`가선적번호 ${stdlnr}에 차량 ${label}을 배정하시겠습니까?`)) return;
   try {
     const res = await fetch('/api/ps-sap/assign-vehicle', {
       method:'POST', headers:{'Content-Type':'application/json'},
-      body: JSON.stringify({
-        stdlnr:      _sapVehPickState.stdlnr,
-        vehicle_no:  vehicleNo,
-        driver_name: driverName,
-        contact_no:  contactNo,
-      })
+      body: JSON.stringify({ stdlnr, vehicle_no: vehicleNo, driver_name: driver, contact_no: s(veh.CONTACT_NO) })
     });
     const data = await res.json();
     if (!data.ok) throw new Error(data.error);
-    showToast(`✅ ${vehicleNo} (${driverName}) 배정 완료`);
+    showToast(`✅ ${stdlnr} · ${label} 배정 완료`);
     document.getElementById('sap-veh-pick-modal')?.remove();
-    // 그리드 로우 업데이트 (재조회 없이 로우 직접 로컰 갱신)
-    const row = _sapState.rows.find(r => r.STDLNR === _sapVehPickState.stdlnr);
-    if (row) {
-      row.CARNO     = vehicleNo;
-      row.DRIVER    = driverName;
-      row.DRIVERCEL = contactNo;
-      row.CARTON    = data.carton || row.CARTON;  // 차량유형 업데이트 (CARCLASS_CD: Z010 등)
-    }
+    // 재조회 없이 배차확정 목록과 배차탭 선적목록(저장된 배차)에 바로 반영
+    const row = _sapState.rows.find(r => r.STDLNR === stdlnr);
+    if (row) Object.assign(row, { CARNO: data.carno, DRIVER: data.driver, DRIVERCEL: data.drivercel, FIX_YN: data.fix_yn });
+    const saved = (psopState.vehicles || []).filter(v => s(v.STDLNR) === stdlnr);
+    saved.forEach(v => Object.assign(v, { vehicle_no: data.carno, VEHICLE_NO: data.carno, carno: data.carno, CARNO: data.carno,
+                                          fix_yn: data.fix_yn, FIX_YN: data.fix_yn }));
+    if (saved.length) psopRenderVehicleArea();
     await _sapRenderLeft();
   } catch(e) {
     showToast(`❌ 배정 실패: ${e.message}`);
