@@ -58,6 +58,12 @@ public class SapController {
             "docs", sapRfcService.sharedDocs(body.getOrDefault("stdlnrs", java.util.List.of()))));
     }
 
+    // ── 적재뷰 타이틀 (차량번호·SAP 선적번호) ───────────────────────
+    @GetMapping("/ps-sap/load-title")
+    public ResponseEntity<Map<String, Object>> loadViewTitle(@RequestParam String stdlnr) {
+        return ResponseEntity.ok(sapRfcService.loadViewTitle(stdlnr));
+    }
+
     // ── SAP 선적 아이템 ────────────────────────────────────────────
     @PostMapping("/ps-sap/items")
     public ResponseEntity<Map<String, Object>> sapItems(@RequestBody Map<String, Object> body) {

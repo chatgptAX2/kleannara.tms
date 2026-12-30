@@ -1659,6 +1659,21 @@ public class SapRfcService {
         return (a != null && !a.isEmpty()) ? a : (b == null ? "" : b);
     }
 
+    /** 적재뷰 타이틀용 최신 차량번호·SAP 선적번호. 없으면 빈 문자열. (SELECT 전용) */
+    public Map<String, Object> loadViewTitle(String stdlnr) {
+        String no = str(stdlnr);
+        if (no.isEmpty()) return err("stdlnr 필수");
+        try {
+            List<Object> args = new ArrayList<>();
+            String where = dispatchRowsWhere(no, args);
+            String stknum = wmsJdbc.queryForObject(
+                "SELECT MAX(TRIM(SI.STKNUM)) FROM KNRAWMS.TMS_SHPDI SI WHERE " + where, String.class, args.toArray());
+            List<String> carno = wmsJdbc.queryForList(
+                "SELECT NOTE FROM KNRAWMS.TMS_PS_DISPATCH_H WHERE DISPATCH_NO = ?", String.class, no);
+            return Map.of("ok", true, "stknum", str(stknum), "carno", carno.isEmpty() ? "" : str(carno.get(0)));
+        } catch (Exception e) { return errMap(e); }
+    }
+
     public Map<String, Object> sapItems(Map<String, Object> body) {
         // ── 우선순위1: stknum(=TMS_SHPDI.STDLNR) 기반 적재뷰용 아이템 + 차량제원 ──
         //   프론트 _sapShowLoadImage 계약: {stknum, cartype} → {ok, items[], veh}

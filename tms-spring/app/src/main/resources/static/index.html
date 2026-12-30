@@ -2899,7 +2899,7 @@ textarea.sql-input{width:100%;min-height:110px;padding:14px;background:var(--bg)
 .psd-load-modal-overlay{position:fixed;inset:0;z-index:10050;background:rgba(0,0,0,.65);display:flex;align-items:center;justify-content:center;padding:16px}
 .psd-load-modal{background:var(--surface);border:1px solid var(--border);border-radius:12px;box-shadow:0 20px 60px rgba(0,0,0,.4);width:min(960px,96vw);max-height:90vh;display:flex;flex-direction:column;overflow:hidden}
 .psd-load-modal-hdr{padding:12px 16px;background:var(--th-bg);border-bottom:1px solid var(--border);display:flex;align-items:center;gap:10px;flex-shrink:0}
-.psd-load-modal-title{font-size:14px;font-weight:700;color:var(--text);flex:1}
+.psd-load-modal-title{font-size:14px;font-weight:700;color:var(--text);flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .psd-load-modal-close{width:28px;height:28px;border:none;background:transparent;color:var(--text3);font-size:18px;cursor:pointer;border-radius:6px;display:flex;align-items:center;justify-content:center;flex-shrink:0}
 .psd-load-modal-close{color:var(--text3)}
 .psd-load-modal-close:hover{background:var(--surface2);color:var(--text)}
@@ -12210,6 +12210,27 @@ function _psdIsBoard(sk) {
 let _psdLoadView = 'front';   // 'front' | 'side'
 let _psdLoadDispatchNo = null;
 
+/* 적재뷰 타이틀: 차량톤수 · 차량번호 · SAP 선적번호 · 납품처명. 값이 없는 항목은 뺀다.
+   납품처가 여럿이면 '첫 납품처 외 N'으로 줄이고 전체는 마우스를 올리면 보인다. */
+function _lvSetTitle(elId, t) {
+  const el = document.getElementById(elId);
+  if (!el) return;
+  const s = v => String(v ?? '').trim();
+  const names = [...new Set((t.items || []).map(it => s(it.DPTNM || it.DPTNKY)).filter(Boolean))];
+  if (!names.length && s(t.dptnm)) names.push(s(t.dptnm));
+  const make = dptn => '🚛 ' + [s(t.cartype), s(t.carno), s(t.stknum) && `선적번호 ${s(t.stknum)}`, dptn].filter(Boolean).join(' · ');
+  el.textContent = make(names.length > 1 ? `${names[0]} 외 ${names.length - 1}` : names[0]);
+  el.title = make(names.join(', '));
+}
+
+/* 저장된 배차의 최신 차량번호·SAP 선적번호. 조회에 실패하면 null */
+async function _lvFetchTitle(stdlnr) {
+  try {
+    const d = await (await fetch('/api/ps-sap/load-title?stdlnr=' + encodeURIComponent(stdlnr))).json();
+    return d && d.ok ? d : null;
+  } catch(e) { return null; }
+}
+
 async function psdShowLoadImage(dispatch_no) {
   _psdLoadDispatchNo = dispatch_no;
   _psdLoadView = 'front';
@@ -12223,8 +12244,15 @@ async function psdShowLoadImage(dispatch_no) {
   const veh = vehInfo[v.cartype] || null;
 
   /* 모달 제목 */
-  document.getElementById('psd-load-modal-title').textContent =
-    `🚛 ${v.cartype||'?'} · ${dispatch_no} · ${psdFmtDate(v.rqshpd||v.RQSHPD)} 적재 시각화`;
+  const title = { cartype: v.cartype, carno: v.vehicle_no || v.VEHICLE_NO || v.carno || v.CARNO,
+                  dptnm: v.dptnm || v.DPTNM, items: v.items };
+  _lvSetTitle('psd-load-modal-title', title);
+  if (!String(dispatch_no).startsWith('__')) {   // '__' 로 시작하면 저장 전 미리보기라 서버 정보가 없다
+    _lvFetchTitle(dispatch_no).then(d => {
+      if (d && _psdLoadDispatchNo === dispatch_no)
+        _lvSetTitle('psd-load-modal-title', { ...title, stknum: d.stknum, carno: d.carno || title.carno });
+    });
+  }
 
   /* 탭 생성 */
   const tabsEl = document.getElementById('psd-load-tabs');
@@ -16696,7 +16724,8 @@ let _sapLoadView       = 'front';  // 'front' | 'side'
 let _sapLoadStknum     = null;
 let _sapLoadItemsCache = {};       // stknum → {items, veh, cartype}
 
-async function _sapShowLoadImage(stknum, cartype, carclassCd) {
+/* info: 목록이 이미 아는 표시값 { carno, stknum, dptnm }. editing=true 면 화면에서 고친 차량번호를 서버값보다 우선한다. */
+async function _sapShowLoadImage(stknum, cartype, carclassCd, info) {
   _sapLoadStknum = stknum;
   _sapLoadView   = 'front';
 
@@ -16704,13 +16733,26 @@ async function _sapShowLoadImage(stknum, cartype, carclassCd) {
   const overlay  = document.getElementById('sap-load-modal-overlay');
   const spinner  = document.getElementById('sap-load-spinner');
   const content  = document.getElementById('sap-load-content');
-  const titleEl  = document.getElementById('sap-load-modal-title');
   const tabsEl   = document.getElementById('sap-load-tabs');
 
   spinner.style.display  = 'flex';
   content.style.display  = 'none';
   overlay.style.display  = 'flex';
-  titleEl.textContent    = `🖼 ${cartype||stknum} · ${stknum} 적재 시각화`;
+  const row   = info || (_sapState.rows || []).find(r => r.STDLNR === stknum) || {};
+  const title = { cartype: cartype || (carclassCd ? `[${carclassCd}]` : ''), carno: row.carno ?? row.CARNO,
+                  stknum: row.stknum ?? row.SAP_STKNUM, dptnm: row.dptnm ?? row.DPTNKYNM };
+  const paintTitle = () => {
+    if (_sapLoadStknum !== stknum) return;       // 그 사이 다른 차량을 열었으면 무시
+    title.items = (_sapLoadItemsCache[stknum] || {}).items;
+    _lvSetTitle('sap-load-modal-title', title);
+  };
+  paintTitle();
+  _lvFetchTitle(stknum).then(d => {
+    if (!d) return;
+    title.stknum = d.stknum;
+    if (!row.editing) title.carno = d.carno;
+    paintTitle();
+  });
   tabsEl.innerHTML = `
     <button class="psd-load-tab active" id="sap-tab-front" onclick="_sapSwitchView('front')">정면뷰 (폭×높이)</button>
     <button class="psd-load-tab"        id="sap-tab-side"  onclick="_sapSwitchView('side')">측면뷰 (길이×높이)</button>
@@ -16810,6 +16852,7 @@ async function _sapShowLoadImage(stknum, cartype, carclassCd) {
       if (_sc) sapCons = { _autoMeta: { constraints: _sc } };
     } catch(_e) { /* 폴백 없음 */ }
     _sapLoadItemsCache[stknum] = { items, veh: vehObj, cartype, roll_layout: rollLayout, loadCons: sapCons ? _lvExtractLoadConstraints(sapCons) : null };
+    paintTitle();
   }
 
   spinner.style.display = 'none';
@@ -20728,7 +20771,10 @@ async function psopShowLoadImage(pendingId) {
                 : (_orig   && String(_orig).trim())   ? String(_orig).trim()
                 : null;
   if (stdlnr) {
-    return _sapShowLoadImage(stdlnr, v.cartype || v.CARTYPE || '', v.carclass_cd || '');
+    return _sapShowLoadImage(stdlnr, v.cartype || v.CARTYPE || '', v.carclass_cd || '', {
+      carno: v.vehicle_no || v.VEHICLE_NO || v.carno || v.CARNO || '', dptnm: v.dptnm || v.DPTNM || '',
+      editing: !(_stdlnr && String(_stdlnr).trim()),
+    });
   }
 
   /* STDLNR 미채번(미저장 신규 배차)은 서버 조회 대상이 없으므로,
