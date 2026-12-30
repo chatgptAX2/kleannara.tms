@@ -1802,6 +1802,8 @@ public class SapRfcService {
                             out.put("roll3d_fits",        layout.get("roll3d_fits"));
                             out.put("board_max_height_m", layout.get("board_max_height_m"));
                         }
+                        // 현재 품목·차량 기준 배치 좌표. 스냅샷 좌표가 현재 품목과 맞지 않을 때도 쓰므로 항상 전달한다.
+                        if (layout.get("load_plan") != null) out.put("load_plan", layout.get("load_plan"));
                         // applied_constraints 는 스냅샷 유무와 무관하게 항상 전달(판지 속합짐 반영용).
                         if (layout.get("applied_constraints") != null) {
                             out.put("applied_constraints", layout.get("applied_constraints"));

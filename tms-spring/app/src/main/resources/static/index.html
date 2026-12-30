@@ -12242,6 +12242,8 @@ async function psdShowLoadImage(dispatch_no) {
   /* TMS_DS_VEHICLE 제원 로드 */
   const vehInfo = await _psdGetVehInfo();
   const veh = vehInfo[v.cartype] || null;
+  await _lvEnsurePlan(v, veh);
+  if (_psdLoadDispatchNo !== dispatch_no) return;   // 응답을 기다리는 동안 다른 배차를 열었다
 
   /* 모달 제목 */
   const title = { cartype: v.cartype, carno: v.vehicle_no || v.VEHICLE_NO || v.carno || v.CARNO,
@@ -12293,7 +12295,7 @@ function _psdSwitchView(view) {
       const veh = vi[v.cartype] || null;
       // 적용된 원지 최대높이/단수 제약을 미리보기에도 반영(과높이 적재 표시 방지)
       const _lc = _lvExtractLoadConstraints(v);
-      const placement = _lvComputePlacement(v.items || [], veh, _lc.rollStack, _lc.rollMaxH, _lc.boardMaxH, v.roll_layout || null, _lc.boardStack, { stack:_lc.boardSokStack, maxItems:_lc.boardSokMaxItems, sizeRatio:_lc.boardSokSizeRatio, groupByPtnr:_lc.groupByPtnr, rollTierPalletMm:_lc.rollTierPalletMm });
+      const placement = _lvComputePlacement(v.items || [], veh, _lc.rollStack, _lc.rollMaxH, _lc.boardMaxH, v.roll_layout || null, _lc.boardStack, { stack:_lc.boardSokStack, maxItems:_lc.boardSokMaxItems, sizeRatio:_lc.boardSokSizeRatio, groupByPtnr:_lc.groupByPtnr, rollTierPalletMm:_lc.rollTierPalletMm }, v.load_plan);
       /* 컨테이너가 레이아웃 잡힌 뒤 렌더 (clientWidth 확보) */
       requestAnimationFrame(() => _lvRender3D('psd-load-3d', placement, { title: v.cartype, items: v.items || [] }));
     });
@@ -12491,6 +12493,101 @@ function _lvExtractLoadConstraints(v){
   };
 }
 
+/* 화물이 차지한 범위에 바닥 파렛트를 깔고 화물을 그 위로 올린다. 반환: 파렛트 위치(화물이 없으면 null) */
+function _lvLiftOnPallet(blocks, carWmm, carLmm, palHgtMm) {
+  if (!blocks.length) return null;
+  let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+  blocks.forEach(b => {
+    minX = Math.min(minX, b.x); maxX = Math.max(maxX, b.x + b.w);
+    minY = Math.min(minY, b.y); maxY = Math.max(maxY, b.y + b.l);
+  });
+  if (palHgtMm > 0) blocks.forEach(b => { b.z = (b.z || 0) + palHgtMm; });
+  const x = Math.max(0, minX), y = Math.max(0, minY);
+  return { x, y, w: Math.min(carWmm, maxX) - x, l: Math.min(carLmm, maxY) - y, h: palHgtMm };
+}
+
+/* 서버 배치(load_plan)의 품목 순번 → 현재 품목 순번. 품목·수량·차량 규격이 다르면 null(배치를 쓸 수 없음).
+   저장·납품분할 뒤에는 문서번호와 순서가 바뀔 수 있어, 문서가 같은 것을 먼저 찾고 없으면 품목·수량으로 찾는다. */
+function _lvPlanIndex(plan, items, veh) {
+  if (!plan || !Array.isArray(plan.blocks) || !Array.isArray(plan.items) || !items || plan.items.length !== items.length) return null;
+  const d = _lvVehDims(veh);
+  if (Math.abs(d.len*1000 - plan.car_l) > 1 || Math.abs(d.wid*1000 - plan.car_w) > 1) return null;
+  const cur = items.map(it => ({ sku: String(it.SKUKEY || '').trim(), key: `${String(it.SHPOKY ?? '').trim()}|${String(it.SHPOIT ?? '').trim()}`, qty: parseFloat(it.QTSHPO || 0) }));
+  const used = new Set(), map = [];
+  for (const byKey of [true, false]) {
+    plan.items.forEach((p, i) => {
+      if (map[i] != null) return;
+      const k = cur.findIndex((c, ci) => !used.has(ci) && c.sku === p.sku && Math.abs(c.qty - p.qty) <= 0.011 && (!byKey || c.key === p.key));
+      if (k >= 0) { map[i] = k; used.add(k); }
+    });
+  }
+  return used.size === items.length ? map : null;
+}
+
+/* 배차엔진이 계산한 좌표를 그대로 화면 블록으로 바꾼다. 쓸 수 없으면 null(호출부가 화면 자체 계산으로 표시). */
+function _lvPlacementFromPlan(plan, items, veh) {
+  const map = _lvPlanIndex(plan, items, veh);
+  if (!map) return null;
+  const dims = _lvVehDims(veh), carWmm = dims.wid*1000, carLmm = dims.len*1000, palHgtMm = (dims.palHgt || 0)*1000;
+  const itemOf = b => items[map[b.i]] || {};
+  const nameOf = it => String(it.DESC01 || it.SKUKEY || '').slice(0, 20);
+  const sokLabel = {};                       // 같은 자리에 합짐한 품목별 속 수
+  plan.blocks.forEach(b => {
+    if (!b.sok) return;
+    const k = `${b.x}|${b.y}`;
+    (sokLabel[k] = sokLabel[k] || []).push(`${nameOf(itemOf(b)).slice(0, 10)}(${b.n || 1}속)`);
+  });
+  const blocks = [], no = {};
+  plan.blocks.forEach(b => {
+    const it = itemOf(b), idx = map[b.i], roll = b.t === 'R';
+    for (let k = 0; k < (b.n || 1); k++) {
+      no[idx] = (no[idx] || 0) + 1;
+      const o = { x: b.x, y: b.y, z: b.z + k*b.h, w: b.w, l: b.l, h: b.h, color: _psdItemColor(idx), type: roll ? 'roll' : 'board',
+        label: nameOf(it), idx, sku: String(it.SKUKEY || '').trim(), cyl: roll,
+        dptnky: String(it.DPTNKY ?? it.dptnky ?? '').trim(), dptnm: String(it.DPTNM ?? it.dptnm ?? '').trim() };
+      if (roll) Object.assign(o, { vertical: true, diamMm: b.w, widMm: b.h, rollNo: no[idx], tier: b.tier, totalTiers: b.tiers, zigzag: !!b.zz },
+                              b.pal ? { tierPalMm: b.pal } : {});
+      else {
+        const multi = b.sok > 1;
+        Object.assign(o, { no: no[idx], unitKind: b.t === 'S' ? '속' : '단', tier: b.sok ? 0 : b.tier + k, totalTiers: b.sok ? 0 : b.tiers,
+          sokStack: multi, sokStackLabel: multi ? sokLabel[`${b.x}|${b.y}`].join('·') : '', sokMemberCnt: b.n || 1 });
+      }
+      blocks.push(o);
+    }
+  });
+  const pallet = _lvLiftOnPallet(blocks, carWmm, carLmm, palHgtMm);
+  const rolls = blocks.filter(b => b.cyl), pal = blocks.filter(b => b.tierPalMm).length;
+  const narrowed = rolls.find(b => b.w + 1 < (_lvRollWidthMm(b.sku) || 0)), zz = rolls.find(b => b.zigzag);
+  return {
+    blocks, pallet,
+    car: { L: carLmm, W: carWmm, H: dims.effHgt*1000, palHgt: palHgtMm, fullH: (dims.hgt || 0)*1000 },
+    meta: {
+      rollZigzag: !!zz, rollTouch: zz ? (zz.w*(1 + _LV_ZZ_RATIO) <= carWmm + 0.5 ? 2 : 1) : 0,
+      rollPitch: narrowed ? { from: _lvRollWidthMm(narrowed.sku), to: narrowed.w } : null,
+      tierPalletCnt: pal, tierPalletMm: plan.tier_pallet_mm || 0,
+      rollNeeded: rolls.length + (plan.miss_rolls || 0), rollPlaced: rolls.length, rollOverflow: plan.miss_rolls || 0,
+      boardOverflow: plan.miss_boards || 0, relaxed: plan.relaxed || '', stacked: !!plan.stacked, heightOver: !!plan.height_over
+    }
+  };
+}
+
+/* 차량에 맞는 서버 배치가 없으면(수동배차·편집·재조회) 현재 제약조건으로 계산해 붙인다. 실패하면 화면 자체 계산으로 표시한다. */
+async function _lvEnsurePlan(v, veh) {
+  if (!(v.items || []).length || _lvPlanIndex(v.load_plan, v.items, veh)) return;
+  try {
+    const r = await (await fetch('/api/ps-dispatch/load-layout', {
+      method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({ items: v.items, cartype: v.cartype })
+    })).json();
+    if (!r || !r.ok) return;
+    v.load_plan = r.load_plan || null;
+    if (!(v.roll_layout || []).length && (r.roll_layout || []).length) {
+      v.roll_layout = r.roll_layout;
+      v.applied_constraints = r.applied_constraints;
+      v._autoMeta = undefined;
+    }
+  } catch(e) { console.warn('[적재뷰] 배치 계산 실패(화면 자체 계산으로 표시):', e); }
+}
+
 /* ────────────────────────────────────────────────────────────────
    ★ 실제 배치 좌표 산출 — 백엔드 verifyRolls3D / verifyBoards3D 의
    Shelf + Z축 다단 적층 로직을 클라이언트에서 그대로 포팅.
@@ -12498,7 +12595,10 @@ function _lvExtractLoadConstraints(v){
    좌표계(mm): 원점=적재함 좌하 앞모서리, X=너비, Y=길이(차량 진행방향), Z=높이.
    "정돈된 형태" = 알고리즘이 산출하는 격자 셀 위치를 그대로 사용(랜덤 없음).
    ──────────────────────────────────────────────────────────────── */
-function _lvComputePlacement(items, veh, ROLL_MAX_STACK, ROLL_MAX_HEIGHT_M, BOARD_MAX_HEIGHT_M, rollLayout, BOARD_MAX_STACK, BOARD_SOK) {
+function _lvComputePlacement(items, veh, ROLL_MAX_STACK, ROLL_MAX_HEIGHT_M, BOARD_MAX_HEIGHT_M, rollLayout, BOARD_MAX_STACK, BOARD_SOK, loadPlan) {
+  // 배차엔진 좌표가 있으면 그대로 쓴다. 아래 계산은 좌표가 없는 이전 저장 배차용이다.
+  const fromPlan = _lvPlacementFromPlan(loadPlan, items, veh);
+  if (fromPlan) return fromPlan;
   const dims = _lvVehDims(veh);
   const carWmm = dims.wid * 1000.0;
   const carLmm = dims.len * 1000.0;
@@ -13225,23 +13325,7 @@ function _lvComputePlacement(items, veh, ROLL_MAX_STACK, ROLL_MAX_HEIGHT_M, BOAR
      화물이 실제 점유한 X(너비)/Y(길이) 범위를 구해 그 위에만 파렛트를 깔고,
      화물은 파렛트 높이(palHgt)만큼 위로 들어올린다(파렛트 위에 적재). */
   const palHgtMm = (dims.palHgt || 0) * 1000.0;
-  let pallet = null;
-  if (blocks.length > 0) {
-    let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
-    blocks.forEach(b => {
-      minX = Math.min(minX, b.x);           maxX = Math.max(maxX, b.x + b.w);
-      minY = Math.min(minY, b.y);           maxY = Math.max(maxY, b.y + b.l);
-    });
-    pallet = {
-      x: Math.max(0, minX),
-      y: Math.max(0, minY),
-      w: Math.min(carWmm, maxX) - Math.max(0, minX),   // 화물 너비와 동일
-      l: Math.min(carLmm, maxY) - Math.max(0, minY),   // 화물 길이와 동일
-      h: palHgtMm
-    };
-    // 화물을 파렛트 위로 올림 (Z += palHgt)
-    if (palHgtMm > 0) blocks.forEach(b => { b.z = (b.z || 0) + palHgtMm; });
-  }
+  const pallet = _lvLiftOnPallet(blocks, carWmm, carLmm, palHgtMm);
 
   return {
     blocks,
@@ -13745,7 +13829,12 @@ function _lvRender3D(containerId, placement, opts) {
   const meta = placement.meta || {}, notes = [];
   if (meta.rollOverflow > 0) notes.push(`<div class="lv3d-note warn">⚠ 원지 적재 초과: ${meta.rollPlaced}/${meta.rollNeeded}롤 배치 (${meta.rollOverflow}롤은 차량 용량 초과로 미배치)</div>`);
   if (meta.tierPalletCnt > 0) notes.push(`<div class="lv3d-note">원지 단 사이 목재 파렛트 ${meta.tierPalletCnt}개 추가 (두께 ${(meta.tierPalletMm/10).toFixed(0)}cm)</div>`);
-  if (meta.rollZigzag) notes.push('<div class="lv3d-note">원지 지그재그 적재 (너비 초과 → 엇갈림 배치)</div>');
+  if (meta.boardOverflow > 0) notes.push(`<div class="lv3d-note warn">⚠ 판지 적재 초과: ${meta.boardOverflow}개(단·속)는 적재함에 들어가지 않아 표시하지 않음</div>`);
+  if (meta.rollZigzag) notes.push(`<div class="lv3d-note">원지 지그재그 적재 (${meta.rollTouch ? `이웃 롤과 ${meta.rollTouch}면 맞닿음` : '너비 초과 → 엇갈림 배치'})</div>`);
+  if (meta.rollPitch) notes.push(`<div class="lv3d-note">원지는 차량별 1단 정원 간격으로 배치 (너비 ${(meta.rollPitch.from/10).toFixed(0)}cm → ${(meta.rollPitch.to/10).toFixed(1)}cm)</div>`);
+  if (meta.heightOver) notes.push('<div class="lv3d-note warn">⚠ 화물 높이가 적재 가능 높이를 넘음</div>');
+  if (meta.stacked) notes.push('<div class="lv3d-note">바닥이 부족해 판지를 원지 위에 적재</div>');
+  if (meta.relaxed) notes.push(`<div class="lv3d-note">모두 싣기 위해 ${meta.relaxed === 'PTNR' ? '납품처 구분을' : '중량 큰 품목 우선 순서를'} 일부 조정</div>`);
   ui.innerHTML = `
     <svg class="lv3d-leads"></svg><div class="lv3d-labels"></div>
     <div class="lv3d-notes">${notes.join('')}</div>
@@ -14042,7 +14131,7 @@ function _psdBottomFootprintPx(vizItems, isFront, SCALE, boxW) {
    적재함 규격은 박스 바깥에 표기, 품목 높이 수치 표시.
    반환: { vizItems } (범례/요약 테이블용)
    ────────────────────────────────────────────────────────────────── */
-function _lvRenderLoadCanvas2D(canvas, wrap, items, veh, view, rollLayout, loadCons) {
+function _lvRenderLoadCanvas2D(canvas, wrap, items, veh, view, rollLayout, loadCons, loadPlan) {
   const ctx = canvas.getContext('2d');
   const _vd = _lvVehDims(veh);
   const carLen = _vd.len, carWid = _vd.wid, carHgt = _vd.hgt;
@@ -14087,7 +14176,7 @@ function _lvRenderLoadCanvas2D(canvas, wrap, items, veh, view, rollLayout, loadC
 
   /* ── 실제 배치 좌표 (3D와 동일) — 원지 최대높이/단수 + 판지 최대단수 제약 반영 ── */
   const _lc = loadCons || { rollStack:0, rollMaxH:0, boardMaxH:0, boardStack:0 };
-  const placement = _lvComputePlacement(items||[], veh, _lc.rollStack||0, _lc.rollMaxH||0, _lc.boardMaxH||0, rollLayout || null, _lc.boardStack||0, { stack:!!_lc.boardSokStack, maxItems:_lc.boardSokMaxItems||0, sizeRatio:_lc.boardSokSizeRatio||0, groupByPtnr:!!_lc.groupByPtnr, rollTierPalletMm:_lc.rollTierPalletMm||0 });
+  const placement = _lvComputePlacement(items||[], veh, _lc.rollStack||0, _lc.rollMaxH||0, _lc.boardMaxH||0, rollLayout || null, _lc.boardStack||0, { stack:!!_lc.boardSokStack, maxItems:_lc.boardSokMaxItems||0, sizeRatio:_lc.boardSokSizeRatio||0, groupByPtnr:!!_lc.groupByPtnr, rollTierPalletMm:_lc.rollTierPalletMm||0 }, loadPlan);
   const carWmm = placement.car.W, carLmm = placement.car.L;
   const palHmm = placement.car.palHgt || 0;
 
@@ -14392,7 +14481,7 @@ function _psdRenderLoadCanvas(v, veh) {
   const wrap   = document.getElementById('psd-load-canvas-wrap');
   if (!canvas || !wrap) return;
   /* 공용 2D 렌더러로 위임 (원지 세워적재/단수표시/규격표시/높이표시 일원화) */
-  const { vizItems, legendItems } = _lvRenderLoadCanvas2D(canvas, wrap, v.items || [], veh, _psdLoadView === 'side' ? 'side' : 'front', v.roll_layout || null, _lvExtractLoadConstraints(v));
+  const { vizItems, legendItems } = _lvRenderLoadCanvas2D(canvas, wrap, v.items || [], veh, _psdLoadView === 'side' ? 'side' : 'front', v.roll_layout || null, _lvExtractLoadConstraints(v), v.load_plan);
   const items = v.items || [];
 
 
@@ -16818,6 +16907,7 @@ async function _sapShowLoadImage(stknum, cartype, carclassCd, info) {
 
     /* 1차: /api/ps-sap/items — {stknum,cartype} → {ok, items[], roll_layout[]} */
     let rollLayout = null;   // 제약조건 기반 3D 배치(서버 산출) — 없으면 기하 추정 fallback
+    let loadPlan = null;     // 배차엔진 배치 좌표 — 이전 저장 배차에는 없다
     let srvCons = null;      // ★[속합짐] 서버 응답 applied_constraints(현재 활성 제약) — 새 세션/새로고침 후 합짐 반영용
     try {
       const res  = await fetch('/api/ps-sap/items', {
@@ -16831,12 +16921,17 @@ async function _sapShowLoadImage(stknum, cartype, carclassCd, info) {
         /* ★[3D 재현] 우선순위:
            ① load_layout_json(배차 당시 저장 스냅샷) → 배차 시점 3D 물리검증 결과 그대로 재현
            ② data.roll_layout(현재 제약조건 실시간 산출) → 스냅샷 없을 때 fallback */
+        let snap = null;
         if (data.load_layout_json) {
           try {
-            const snap = JSON.parse(data.load_layout_json);
+            snap = JSON.parse(data.load_layout_json);
             if (snap && Array.isArray(snap.roll_layout)) rollLayout = snap.roll_layout;
           } catch(_e) { /* 파싱 실패 시 아래 실시간 산출값 사용 */ }
         }
+        /* 좌표: 배차 당시 저장분 → 저장분이 없거나 이후 품목이 바뀌었으면 현재 기준 계산값.
+           좌표 없이 저장된 이전 배차는 배차 당시 설정을 유지하려고 기존 방식으로 그린다. */
+        if (!snap || snap.load_plan_live) loadPlan = data.load_plan || null;
+        else if (snap.load_plan) loadPlan = _lvPlanIndex(snap.load_plan, raw, vehObj) ? snap.load_plan : (data.load_plan || null);
         if (rollLayout == null && Array.isArray(data.roll_layout)) rollLayout = data.roll_layout;
         // ★[속합짐] 서버가 내려준 현재 활성 제약(applied_constraints) 보관 — 새 세션/새로고침 후에도
         //   전역 스냅샷 없이 판지 속합짐(BOARD_SOK_*)을 반영하기 위함.
@@ -16898,7 +16993,7 @@ async function _sapShowLoadImage(stknum, cartype, carclassCd, info) {
                   || ((typeof psopState !== 'undefined' && psopState && psopState.lastAppliedConstraints) || null);
       if (_sc) sapCons = { _autoMeta: { constraints: _sc } };
     } catch(_e) { /* 폴백 없음 */ }
-    _sapLoadItemsCache[stknum] = { items, veh: vehObj, cartype, roll_layout: rollLayout, loadCons: sapCons ? _lvExtractLoadConstraints(sapCons) : null };
+    _sapLoadItemsCache[stknum] = { items, veh: vehObj, cartype, roll_layout: rollLayout, load_plan: loadPlan, loadCons: sapCons ? _lvExtractLoadConstraints(sapCons) : null };
     paintTitle();
   }
 
@@ -16931,7 +17026,7 @@ function _sapSwitchView(view) {
       /* ★[속합짐] sap/배차확정탭 3D 에도 판지 속합짐 반영 — 캐시에 보관한 loadCons(BOARD_SOK_*) 전달.
          원지는 서버 roll_layout 으로, 판지 배치/합짐은 _lvComputePlacement 가 산출한다. */
       const _slc = cache.loadCons || {};
-      const placement = _lvComputePlacement(cache.items || [], cache.veh, 0, 0, 0, cache.roll_layout || null, (_slc.boardStack||0), { stack:!!_slc.boardSokStack, maxItems:_slc.boardSokMaxItems||0, sizeRatio:_slc.boardSokSizeRatio||0, groupByPtnr:!!_slc.groupByPtnr, rollTierPalletMm:_slc.rollTierPalletMm||0 });
+      const placement = _lvComputePlacement(cache.items || [], cache.veh, 0, 0, 0, cache.roll_layout || null, (_slc.boardStack||0), { stack:!!_slc.boardSokStack, maxItems:_slc.boardSokMaxItems||0, sizeRatio:_slc.boardSokSizeRatio||0, groupByPtnr:!!_slc.groupByPtnr, rollTierPalletMm:_slc.rollTierPalletMm||0 }, cache.load_plan);
       requestAnimationFrame(() => _lvRender3D('sap-load-3d', placement, { title: cache.cartype, items: cache.items || [] }));
     }
   } else {
@@ -17004,7 +17099,7 @@ function _sapRenderLoadCanvas() {
   /* 공용 2D 렌더러로 위임 (PS배차와 동일 로직 공유) */
   /* ★[속합짐] sap/배차확정탭 정면·측면 2D 에도 판지 속합짐 반영 — 캐시 loadCons(BOARD_SOK_*) 전달.
      3D(_sapSwitchView)와 동일 제약을 써서 2D/3D 합짐 결과가 일치하도록 한다. */
-  const { vizItems, legendItems } = _lvRenderLoadCanvas2D(canvas, wrap, items || [], veh, _sapLoadView === 'side' ? 'side' : 'front', (cache && cache.roll_layout) || null, (cache && cache.loadCons) || null);
+  const { vizItems, legendItems } = _lvRenderLoadCanvas2D(canvas, wrap, items || [], veh, _sapLoadView === 'side' ? 'side' : 'front', (cache && cache.roll_layout) || null, (cache && cache.loadCons) || null, cache && cache.load_plan);
 
 
   /* ── 범례 ── */
@@ -20826,19 +20921,6 @@ async function psopShowLoadImage(pendingId) {
   const vehInfo = await _psopGetVehInfo();
   const veh = vehInfo[v.cartype] || null;
 
-  /* 수동배차·편집으로 서버 배치가 없는 원지 배차는 현재 제약조건으로 배치를 계산해 온다(저장 후 적재뷰와 동일). */
-  let layout = null;
-  if (!(v.roll_layout || []).length && (v.items || []).some(it => _lvIsRoll((it.SKUKEY || '').trim()))) {
-    try {
-      const r = await (await fetch('/api/ps-dispatch/load-layout', {
-        method:'POST', headers:{'Content-Type':'application/json'},
-        body: JSON.stringify({ items: v.items, cartype: v.cartype })
-      })).json();
-      if (r && r.ok) layout = r;
-    } catch(e) { console.warn('[적재뷰] 원지 배치 계산 실패(기하 추정으로 표시):', e); }
-    if (_psopLoadDispatchNo !== pendingId) return;   // 응답을 기다리는 동안 다른 배차를 열었다
-  }
-
   /* PS배차 모달 상태에 이 차량을 임시 등록하여 재사용 */
   const proxyNo = '__PSOP__' + pendingId;
   const proxyV = Object.assign({}, v, {
@@ -20850,7 +20932,6 @@ async function psopShowLoadImage(pendingId) {
     //   받도록 _autoMeta/applied_constraints 를 프록시 차량에 전이(없으면 전역 폴백 사용).
     _autoMeta: v._autoMeta || (psopState.lastAppliedConstraints
                  ? { method:'AUTO', constraints: psopState.lastAppliedConstraints } : undefined),
-    ...(layout ? { roll_layout: layout.roll_layout || [], _autoMeta: undefined, applied_constraints: layout.applied_constraints } : {}),
   });
   psdState.vehicles = psdState.vehicles || [];
   const exIdx = psdState.vehicles.findIndex(x => x.dispatch_no === proxyNo);
@@ -21617,7 +21698,7 @@ function psopDropToVehDocArea(ev) {
 }
 
 /* 품목이 바뀌면 배차 당시 배치는 맞지 않으므로 버린다. 적재뷰·저장 후 조회 시 현재 품목으로 다시 계산한다. */
-function _psopResetLayout(veh) { veh.roll_layout = []; veh._loadLayout = ''; }
+function _psopResetLayout(veh) { veh.roll_layout = []; veh.load_plan = null; veh._loadLayout = ''; }
 
 /* ── 차량에 아이템 추가 (인메모리) ──────────────── */
 function psopAddItemsToVehicleMem(pid, items) {
@@ -22785,7 +22866,13 @@ async function psopSaveAutoResult(vehicles, autoMeta) {
       physics3d_board_max_height:  v.physics3d_board_max_height ?? null,
       board_max_height_m:          v.board_max_height_m ?? null,
       material_type:               v.material_type || '',
+      load_plan:                   v.load_plan || undefined,   // 적재뷰 좌표
     };
+    // 좌표가 많은 차는 저장하지 않고 조회할 때 서버가 같은 방식으로 다시 계산한다(저장 컬럼에 긴 값이 들어가지 않게).
+    if (_loadLayoutObj.load_plan && new TextEncoder().encode(JSON.stringify(_loadLayoutObj)).length > 3900) {
+      _loadLayoutObj.load_plan = undefined;
+      _loadLayoutObj.load_plan_live = true;
+    }
     psopState.vehicles.push({
       _pendingId:   pid,
       cartype:      v.cartype,
@@ -22826,6 +22913,7 @@ async function psopSaveAutoResult(vehicles, autoMeta) {
       _tempNo:         _tempNos[_vi] || null,
       // 3D 배치 스냅샷(원지/판지 물리검증 결과) — 인메모리 3D + 저장 전송용
       roll_layout:     v.roll_layout || [],
+      load_plan:       v.load_plan || null,
       _loadLayout:     JSON.stringify(_loadLayoutObj),
       items:        v.items || [],
     });
