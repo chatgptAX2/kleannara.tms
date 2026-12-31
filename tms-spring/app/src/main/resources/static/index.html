@@ -12378,15 +12378,15 @@ function _lvIsBoard(sk){ sk=String(sk||''); if(sk.length<17||sk[8]!=='-')return 
 function _lvSkuDims(sk){ sk=String(sk||''); if(sk.length<17)return{gsm:null,widthMm:null,lengthMm:null}; return {gsm:parseInt(sk.slice(5,8),10),widthMm:parseInt(sk.slice(9,13),10),lengthMm:parseInt(sk.slice(13,17),10)}; }
 /* 원지 너비(mm) — 출고예정정보 '너비(mm)' 컬럼(_WIDTH)과 동일 규칙.
    인치코드(SKUKEY 3~5번째 자리) + 평량(gsm, 6~8번째 자리) 기준:
-     12인치 → 1500 / 3인치 & gsm<=240 → 1400 / 3인치 & gsm>240 → 1100.
+     3인치 → 1100 / 12인치 & gsm<=240 → 1400 / 12인치 & gsm>240 → 1500.
    ★ 세워 적재 시 이 값이 원통의 '가로폭(footprint 지름)' = X축 폭이 된다. */
 function _lvRollWidthMm(sk){
   sk=String(sk||''); if(sk.length<8) return null;
   const m=sk.toLowerCase().slice(2,5);
   const is12=PSD_INCH12.has(m);
   const is3 =PSD_INCH3.has(m);
-  if(is12) return 1500;
-  if(is3){ const g=parseInt(sk.slice(5,8),10); return (isNaN(g)||g<=240)?1400:1100; }
+  if(is3) return 1100;
+  if(is12) return parseInt(sk.slice(5,8),10)<=240 ? 1400 : 1500;
   return null;
 }
 /* 원지 인치 라벨 — 백엔드 getInch 와 동일(SKUKEY 3~5자리). "12인치"/"3인치"/"" */
@@ -12409,9 +12409,11 @@ function _lvGetGrm(sk){
 function _lvFindRollLayout(rollLayout, sk){
   if (!Array.isArray(rollLayout) || !rollLayout.length) return null;
   const inch=_lvGetInch(sk), grm=_lvGetGrm(sk);
+  const foot=_lvRollWidthMm(sk);
   let byInchGrm=null, byInch=null;
   for (const lo of rollLayout){
     const li=String(lo.inch||''), lg=String(lo.grm_cond||'');
+    if (li===inch && lg===grm && foot && Math.abs(lo.foot_mm-foot)<=1) return lo;   // 같은 평량 구분 안에서도 너비가 다를 수 있다
     if (li===inch && lg===grm && byInchGrm==null) byInchGrm=lo;
     if (li===inch && byInch==null) byInch=lo;
   }
@@ -12512,8 +12514,8 @@ function _lvPlanIndex(plan, items, veh) {
   if (!plan || !Array.isArray(plan.blocks) || !Array.isArray(plan.items) || !items || plan.items.length !== items.length) return null;
   const d = _lvVehDims(veh);
   if (Math.abs(d.len*1000 - plan.car_l) > 1 || Math.abs(d.wid*1000 - plan.car_w) > 1) return null;
-  // 롤 간격을 실제 너비보다 좁게 저장한 이전 좌표는 쓰지 않는다(현재 기준으로 다시 계산).
-  if (plan.blocks.some(b => b.t === 'R' && b.w + 1 < (_lvRollWidthMm((plan.items[b.i] || {}).sku) || 0))) return null;
+  // 롤 너비 기준이 지금과 다른 이전 좌표는 쓰지 않는다(현재 기준으로 다시 계산).
+  if (plan.blocks.some(b => { const f = b.t === 'R' && _lvRollWidthMm((plan.items[b.i] || {}).sku); return f && Math.abs(b.w - f) > 1; })) return null;
   const cur = items.map(it => ({ sku: String(it.SKUKEY || '').trim(), key: `${String(it.SHPOKY ?? '').trim()}|${String(it.SHPOIT ?? '').trim()}`, qty: parseFloat(it.QTSHPO || 0) }));
   const used = new Set(), map = [];
   for (const byKey of [true, false]) {
@@ -24662,8 +24664,8 @@ function _ssColDefs() {
         const m=String(r.SKUKEY||'').toLowerCase().slice(2,5);
         const inch=['a11','ab1','ag1','am1','111','s11','i11','k11','sm1'].includes(m)?'12인치'
                   :['ar1','ae1','aj1','al1','sr1','ir1','rw1'].includes(m)?'3인치':'';
-        if(inch==='12인치') return '1,500';
-        if(inch==='3인치'){ const g=Number(String(r.SKUKEY||'').slice(5,8)); return g<=240?'1,400':'1,100'; }
+        if(inch==='3인치') return '1,100';
+        if(inch==='12인치'){ const g=Number(String(r.SKUKEY||'').slice(5,8)); return g<=240?'1,400':'1,500'; }
         return '';
       }, w:62, align:'right' },
     { key:'_HEIGHT',    label:'높이(cm)',

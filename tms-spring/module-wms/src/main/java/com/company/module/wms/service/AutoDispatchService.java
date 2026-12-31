@@ -2501,7 +2501,8 @@ public class AutoDispatchService {
             double z = 0;
             for (int t = 0; t < c.rolls.size(); t++) {
                 RollUnit u = c.rolls.get(t);
-                Map<String, Object> b = planBlock(idx.get(u.item()), "R", c.x, c.y, z, c.pitchMm, c.pitchMm, u.heightMm(), 1);
+                double in = (c.pitchMm - u.footMm()) / 2;     // 넓은 롤 위의 좁은 롤은 가운데에 놓는다
+                Map<String, Object> b = planBlock(idx.get(u.item()), "R", c.x + in, c.y + in, z, u.footMm(), u.footMm(), u.heightMm(), 1);
                 b.put("tier", t + 1);
                 b.put("tiers", c.rolls.size());
                 if (c.zigzag) b.put("zz", 1);
@@ -3133,11 +3134,11 @@ public class AutoDispatchService {
             Map<String, Integer> r3  = m.inch3.getOrDefault(ct, Collections.emptyMap());
             boolean real = cp.roll3dCheck && w > 0 && l > 0;
             Map<String, Integer> c12 = new HashMap<>(), c3 = new HashMap<>();
+            c12.put("LT300",        real ? rollSlots(1500, w, l) : r12.getOrDefault("LT300", 0));
+            c12.put("LT300_NARROW", real ? rollSlots(1400, w, l) : r12.getOrDefault("LT300", 0));
+            c12.put("GE300",        real ? rollSlots(1500, w, l) : r12.getOrDefault("GE300", 0));
             for (String g : new String[]{ "LT300", "GE300" })
-                c12.put(g, real ? rollSlots(1500, w, l) : r12.getOrDefault(g, 0));
-            c3.put("LT300",        real ? rollSlots(1400, w, l) : r3.getOrDefault("LT300", 0));
-            c3.put("LT300_NARROW", real ? rollSlots(1100, w, l) : r3.getOrDefault("LT300", 0));
-            c3.put("GE300",        real ? rollSlots(1100, w, l) : r3.getOrDefault("GE300", 0));
+                c3.put(g, real ? rollSlots(1100, w, l) : r3.getOrDefault(g, 0));
             m.cap12.put(ct, c12);
             m.cap3.put(ct, c3);
         }
@@ -3806,10 +3807,10 @@ public class AutoDispatchService {
         } catch (Exception e) { return "LT300"; }
     }
 
-    /** 1단 적재 가능 수를 세는 단위. 3인치 평량 241~299 는 너비가 1100mm 라 1400mm 인 LT300 과 따로 센다. */
+    /** 1단 적재 가능 수를 세는 단위. 12인치 평량 240 이하는 너비가 1400mm 라 1500mm 인 LT300(241~299)과 따로 센다. */
     private String rollKey(String sk) {
         String g = getGrm(sk);
-        return "LT300".equals(g) && "3인치".equals(getInch(sk)) && rollFootprintWidthMm(sk) < 1400 ? "LT300_NARROW" : g;
+        return "LT300".equals(g) && "12인치".equals(getInch(sk)) && rollFootprintWidthMm(sk) < 1500 ? "LT300_NARROW" : g;
     }
 
     private boolean isRoll(String sk) {
@@ -3849,18 +3850,18 @@ public class AutoDispatchService {
      * 원지 '너비(mm)' — 프런트 출고예정정보 '너비(mm)' 컬럼(_WIDTH) 및
      * 적재 시뮬레이션 _lvRollWidthMm 와 동일 규칙.
      *   · 인치코드(SKUKEY 3~5번째 자리) + 평량(gsm, 6~8번째 자리) 기준.
-     *   · 12인치 → 1500 / 3인치 & gsm<=240 → 1400 / 3인치 & gsm>240 → 1100.
+     *   · 3인치 → 1100 / 12인치 & gsm<=240 → 1400 / 12인치 & gsm>240 → 1500.
      * ★ 세워 적재(수직 원통) 시 이 값이 바닥 원의 '가로폭(footprint 지름)' = X축 폭.
      *    판정 불가 시 0 반환(호출부에서 직경 fallback).
      */
     private double rollFootprintWidthMm(String sk) {
         String inch = getInch(sk);
-        if ("12인치".equals(inch)) return 1500.0;
-        if ("3인치".equals(inch)) {
+        if ("3인치".equals(inch)) return 1100.0;
+        if ("12인치".equals(inch)) {
             try {
                 int g = Integer.parseInt(sk.substring(5, 8));
-                return g <= 240 ? 1400.0 : 1100.0;
-            } catch (Exception e) { return 1400.0; }
+                return g <= 240 ? 1400.0 : 1500.0;
+            } catch (Exception e) { return 1500.0; }
         }
         return 0.0;
     }
@@ -5163,7 +5164,7 @@ public class AutoDispatchService {
                                int mode, boolean byPtnr) {
         Map<String, List<RollUnit>> grp = new LinkedHashMap<>();
         for (RollUnit u : units)
-            grp.computeIfAbsent((mode < 2 && byPtnr ? u.ptnr() : "") + "|" + u.footMm(), k -> new ArrayList<>()).add(u);
+            grp.computeIfAbsent((mode < 2 && byPtnr ? u.ptnr() : "") + "|" + stackGroup(u), k -> new ArrayList<>()).add(u);
         List<RollColumn> cols = new ArrayList<>();
         for (List<RollUnit> l : grp.values()) cols.addAll(stackRolls(l, capMm, gapMm, maxTiers));
         cols.sort(Comparator.comparingInt((RollColumn c) -> c.rank));
@@ -5222,10 +5223,16 @@ public class AutoDispatchService {
         return new double[]{ mirror ? carWmm - d - x : x, y };
     }
 
-    /** 큰 롤부터, 높이가 가장 꽉 차는 자리에 올린다. 올릴 자리가 없으면 새 자리를 쓴다. */
+    /** 한 자리에 함께 쌓을 수 있는 롤끼리 묶는 값. 12인치는 너비 1500mm 위에 1400mm 를 올릴 수 있어 함께 묶는다. */
+    private static String stackGroup(RollUnit u) {
+        return u.kind().startsWith("12인치") ? "12인치" : String.valueOf(u.footMm());
+    }
+
+    /** 넓은 롤부터(좁은 롤 위에 넓은 롤을 올리지 않는다), 같은 너비면 높은 롤부터, 높이가 가장 꽉 차는 자리에 올린다.
+     *  올릴 자리가 없으면 새 자리를 쓴다. */
     private static List<RollColumn> stackRolls(List<RollUnit> rolls, double capMm, double gapMm, int maxTiers) {
         List<RollUnit> sorted = new ArrayList<>(rolls);
-        sorted.sort(Comparator.comparingDouble((RollUnit r) -> -r.heightMm())
+        sorted.sort(Comparator.comparingDouble((RollUnit r) -> -r.footMm()).thenComparingDouble(r -> -r.heightMm())
             .thenComparing(RollUnit::kind).thenComparingInt(RollUnit::rank));
         List<RollColumn> cols = new ArrayList<>();
         for (RollUnit r : sorted) {
