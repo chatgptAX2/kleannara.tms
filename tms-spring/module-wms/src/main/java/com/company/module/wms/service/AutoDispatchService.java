@@ -175,6 +175,7 @@ public class AutoDispatchService {
         List<Map<String, Object>> carOrder = loadCarOrder(scope);
         Map<String, VehInfo>       vehInfo  = loadVehInfo(scope);
         InchMaps                   inchMaps = loadInchMaps();
+        fillFloorCaps(inchMaps, vehInfo, cp);
 
         // SKUMA 로드
         Map<String, SkuInfo> skumaMap = loadSkumaMap();
@@ -1273,8 +1274,8 @@ public class AutoDispatchService {
         String bigCar = validCars.isEmpty() ? "판별불가" : str(validCars.get(0).get("CARTYPE"));
         double bigCap = vehInfo.getOrDefault(bigCar, VehInfo.EMPTY).loadKg;
         if (bigCap <= 0) bigCap = 99_999_999.0;
-        Map<String, Integer> bI12 = inchMaps.inch12.getOrDefault(bigCar, Collections.emptyMap());
-        Map<String, Integer> bI3  = inchMaps.inch3.getOrDefault(bigCar, Collections.emptyMap());
+        Map<String, Integer> bI12 = inchMaps.cap12.getOrDefault(bigCar, Collections.emptyMap());
+        Map<String, Integer> bI3  = inchMaps.cap3.getOrDefault(bigCar, Collections.emptyMap());
 
         // ALLOW_SPLIT 사전 분할
         List<Map<String, Object>> splitItems = new ArrayList<>();
@@ -1284,7 +1285,7 @@ public class AutoDispatchService {
             String sk    = str(it.get("SKUKEY"));
             String uom   = str(it.get("UOMKEY"));
             String inch  = getInch(sk);
-            String grm   = getGrm(sk);
+            String grm   = rollKey(sk);
             int maxRc    = (inch.equals("12인치") ? bI12 : bI3).getOrDefault(grm, 0);
 
             // ── 원지 사전 분할 대상 판정 ────────────────────────────────────────
@@ -1456,7 +1457,7 @@ public class AutoDispatchService {
         for (Map<String, Object> it : cp.packMode > 0 ? new ArrayList<Map<String, Object>>() : splitItems) {
             double qtyKg = itemRollKg(it, skumaMap, cp.rollSingleKg);
             String inch  = getInch(str(it.get("SKUKEY")));
-            String grm   = getGrm(str(it.get("SKUKEY")));
+            String grm   = rollKey(str(it.get("SKUKEY")));
             int rc       = itemRollCount(it, skumaMap, cp.rollSingleKg);
 
             boolean placed = false;
@@ -1509,7 +1510,7 @@ public class AutoDispatchService {
                 for (Map<String, Object> it : splitItems) {
                     String sk  = str(it.get("SKUKEY"));
                     String ic  = getInch(sk);
-                    String gr  = getGrm(sk);
+                    String gr  = rollKey(sk);
                     int    rcx = itemRollCount(it, skumaMap, cp.rollSingleKg);
                     totalRollsAll += rcx;
                     totalKgAll    += itemRollKg(it, skumaMap, cp.rollSingleKg);
@@ -1603,7 +1604,7 @@ public class AutoDispatchService {
                         // 병합: small 의 롤을 target 으로 이동
                         for (Map<String, Object> it : small.items) {
                             String sk = str(it.get("SKUKEY"));
-                            String inch = getInch(sk), grm = getGrm(sk);
+                            String inch = getInch(sk), grm = rollKey(sk);
                             int rc = itemRollCount(it, skumaMap, cp.rollSingleKg);
                             target.items.add(it);
                             target.totalKg += itemRollKg(it, skumaMap, cp.rollSingleKg);
@@ -1631,7 +1632,7 @@ public class AutoDispatchService {
             Map<String, Integer> v12r = new HashMap<>(), v3r = new HashMap<>();
             for (Map<String, Object> it : b.items) {
                 String inch = getInch(str(it.get("SKUKEY")));
-                String grm  = getGrm(str(it.get("SKUKEY")));
+                String grm  = rollKey(str(it.get("SKUKEY")));
                 int rc = itemRollCount(it, skumaMap, cp.rollSingleKg);
                 if ("12인치".equals(inch)) v12r.merge(grm, rc, Integer::sum);
                 else if ("3인치".equals(inch)) v3r.merge(grm, rc, Integer::sum);
@@ -1647,8 +1648,8 @@ public class AutoDispatchService {
                 ? binCars : smallFirst(binCars);
             //   인치 정원·업그레이드 후보도 binCars(이 차에 실린 납품처가 모두 허용하는 차량) 안에서만 고른다.
             List<String> cands = new ArrayList<>();
-            v12r.forEach((g, rc) -> cands.add(findCar(inchMaps.inch12, g, rc, binCars, vehInfo, rollTiers)));
-            v3r.forEach( (g, rc) -> cands.add(findCar(inchMaps.inch3,  g, rc, binCars, vehInfo, rollTiers)));
+            v12r.forEach((g, rc) -> cands.add(findCar(inchMaps.cap12, g, rc, binCars, vehInfo, rollTiers)));
+            v3r.forEach( (g, rc) -> cands.add(findCar(inchMaps.cap3,  g, rc, binCars, vehInfo, rollTiers)));
 
             String inchCar   = cands.isEmpty() ? bigCar
                 : cands.stream().min(Comparator.comparingInt(ct -> sortKey(ct, carOrder))).orElse(bigCar);
@@ -2441,7 +2442,7 @@ public class AutoDispatchService {
             ordered = g.values().stream().flatMap(List::stream).collect(Collectors.toList());
         }
         List<RollUnit> units = rollUnits(ordered.stream().filter(this::isRollItem).collect(Collectors.toList()),
-                                         skumaMap, vi, cp, inchMaps, cartype);
+                                         skumaMap, cp, inchMaps, cartype);
         List<BoardBlock> boards = boardBlocks(ordered.stream().filter(this::isBoardItem).collect(Collectors.toList()),
                                               skumaMap, cp).blocks;
         if (units.isEmpty() && boards.isEmpty()) return null;
@@ -3097,18 +3098,49 @@ public class AutoDispatchService {
         return result;
     }
 
-    /** TMS_DS_INCH12 / TMS_DS_INCH3 로드 — Oracle KNRAWMS */
+    /** 차종별 1단 등록수량(인치·평량별). 차량유형관리 화면이 보여 주는 TMS_DS_VEHICLE 값을 쓰고,
+     *  비어 있는 칸만 TMS_DS_INCH12 / TMS_DS_INCH3 값으로 채운다. */
     private InchMaps loadInchMaps() {
         InchMaps m = new InchMaps();
-        List<Map<String, Object>> i12 = tmsJdbc.queryForList("SELECT CARTYPE,GRM_COND,MAX_COUNT FROM KNRAWMS.TMS_DS_INCH12");
-        List<Map<String, Object>> i3  = tmsJdbc.queryForList("SELECT CARTYPE,GRM_COND,MAX_COUNT FROM KNRAWMS.TMS_DS_INCH3");
-        for (Map<String, Object> r : i12)
-            m.inch12.computeIfAbsent(str(r.get("CARTYPE")), k -> new HashMap<>())
-                    .put(str(r.get("GRM_COND")), (int) dbl(r.get("MAX_COUNT")));
-        for (Map<String, Object> r : i3)
-            m.inch3.computeIfAbsent(str(r.get("CARTYPE")), k -> new HashMap<>())
-                   .put(str(r.get("GRM_COND")), (int) dbl(r.get("MAX_COUNT")));
+        for (Map<String, Object> r : tmsJdbc.queryForList("SELECT CARTYPE,GRM_COND,MAX_COUNT FROM KNRAWMS.TMS_DS_INCH12"))
+            putInch(m.inch12, r.get("CARTYPE"), str(r.get("GRM_COND")), r.get("MAX_COUNT"));
+        for (Map<String, Object> r : tmsJdbc.queryForList("SELECT CARTYPE,GRM_COND,MAX_COUNT FROM KNRAWMS.TMS_DS_INCH3"))
+            putInch(m.inch3, r.get("CARTYPE"), str(r.get("GRM_COND")), r.get("MAX_COUNT"));
+        for (Map<String, Object> r : tmsJdbc.queryForList(
+                "SELECT CARTYPE,INCH12_LT300,INCH12_GE300,INCH3_LT300,INCH3_GE300 FROM KNRAWMS.TMS_DS_VEHICLE")) {
+            for (String g : new String[]{ "LT300", "GE300" }) {
+                putInch(m.inch12, r.get("CARTYPE"), g, r.get("INCH12_" + g));
+                putInch(m.inch3,  r.get("CARTYPE"), g, r.get("INCH3_" + g));
+            }
+        }
         return m;
+    }
+
+    private static void putInch(Map<String, Map<String, Integer>> m, Object cartype, String grm, Object cnt) {
+        if (cnt != null) m.computeIfAbsent(str(cartype), k -> new HashMap<>()).put(grm, (int) dbl(cnt));
+    }
+
+    /** 차종별 1단 적재 가능 롤 수(rollKey 별)를 정한다. 원지 3D 검증을 쓰면 적재함 길이·폭과 롤 너비로 실제 놓이는 수를 쓰므로
+     *  등록수량보다 더 실리면 더 싣고, 덜 실리면 덜 싣는다. 3D 검증을 끄거나 차량 치수가 없으면 등록수량을 쓴다. */
+    private void fillFloorCaps(InchMaps m, Map<String, VehInfo> vehInfo, ConstraintParams cp) {
+        Set<String> cars = new HashSet<>(vehInfo.keySet());
+        cars.addAll(m.inch12.keySet());
+        cars.addAll(m.inch3.keySet());
+        for (String ct : cars) {
+            VehInfo vi = vehInfo.getOrDefault(ct, VehInfo.EMPTY);
+            double w = vi.widthM * 1000.0, l = vi.lengthM * 1000.0;
+            Map<String, Integer> r12 = m.inch12.getOrDefault(ct, Collections.emptyMap());
+            Map<String, Integer> r3  = m.inch3.getOrDefault(ct, Collections.emptyMap());
+            boolean real = cp.roll3dCheck && w > 0 && l > 0;
+            Map<String, Integer> c12 = new HashMap<>(), c3 = new HashMap<>();
+            for (String g : new String[]{ "LT300", "GE300" })
+                c12.put(g, real ? rollSlots(1500, w, l) : r12.getOrDefault(g, 0));
+            c3.put("LT300",        real ? rollSlots(1400, w, l) : r3.getOrDefault("LT300", 0));
+            c3.put("LT300_NARROW", real ? rollSlots(1100, w, l) : r3.getOrDefault("LT300", 0));
+            c3.put("GE300",        real ? rollSlots(1100, w, l) : r3.getOrDefault("GE300", 0));
+            m.cap12.put(ct, c12);
+            m.cap3.put(ct, c3);
+        }
     }
 
     /** SKUMA 로드 — Oracle KNRAWMS */
@@ -3774,6 +3806,12 @@ public class AutoDispatchService {
         } catch (Exception e) { return "LT300"; }
     }
 
+    /** 1단 적재 가능 수를 세는 단위. 3인치 평량 241~299 는 너비가 1100mm 라 1400mm 인 LT300 과 따로 센다. */
+    private String rollKey(String sk) {
+        String g = getGrm(sk);
+        return "LT300".equals(g) && "3인치".equals(getInch(sk)) && rollFootprintWidthMm(sk) < 1400 ? "LT300_NARROW" : g;
+    }
+
     private boolean isRoll(String sk) {
         if (sk == null || sk.length() < 17) return false;
         if (!"-".equals(sk.substring(8, 9))) return false;
@@ -4080,7 +4118,7 @@ public class AutoDispatchService {
     private RollBin rollBinOf(List<Map<String, Object>> items, Map<String, SkuInfo> skumaMap, ConstraintParams cp) {
         RollBin b = new RollBin();
         for (Map<String, Object> it : items) {
-            String sk = str(it.get("SKUKEY")), inch = getInch(sk), grm = getGrm(sk);
+            String sk = str(it.get("SKUKEY")), inch = getInch(sk), grm = rollKey(sk);
             int rc = itemRollCount(it, skumaMap, cp.rollSingleKg);
             b.items.add(it); b.totalKg += itemRollKg(it, skumaMap, cp.rollSingleKg);
             if ("12인치".equals(inch)) b.v12.merge(grm, rc, Integer::sum);
@@ -4596,6 +4634,9 @@ public class AutoDispatchService {
     private static class InchMaps {
         Map<String, Map<String, Integer>> inch12 = new HashMap<>();
         Map<String, Map<String, Integer>> inch3  = new HashMap<>();
+        // 배차에 쓰는 1단 적재 가능 수(차종 → rollKey → 롤 수). fillFloorCaps 가 채운다.
+        final Map<String, Map<String, Integer>> cap12 = new HashMap<>();
+        final Map<String, Map<String, Integer>> cap3  = new HashMap<>();
     }
 
     private static class ConstraintParams {
@@ -4854,8 +4895,8 @@ public class AutoDispatchService {
         if (carWmm <= 0 || carLmm <= 0 || heightCapMm <= 0)
             return RollPhysics3D.fail("차량 치수 정보 없음 — 3D검증 스킵");
 
-        // 롤은 세워 싣는다. 바닥 배치 간격은 1단 정원(DS_INCH)이 실제로 놓이는 지름이다(rollPitchMm).
-        List<RollUnit> units = rollUnits(items, skumaMap, vi, cp, inchMaps, cartype);
+        // 롤은 세워 싣는다. 바닥 배치 간격은 출고예정정보의 실제 너비(12인치 1500mm 등)다.
+        List<RollUnit> units = rollUnits(items, skumaMap, cp, inchMaps, cartype);
         if (units.isEmpty()) return RollPhysics3D.fail("원통형 롤 없음");
         int totalRolls = units.size();
         RollPhysics3D result = new RollPhysics3D();
@@ -4890,29 +4931,30 @@ public class AutoDispatchService {
         for (List<RollUnit> l : byKind.values()) {
             RollUnit u = l.get(0);
             double hAvg = l.stream().mapToDouble(RollUnit::heightMm).average().orElse(0);
-            double[] pt = rollPattern(u.pitchMm(), carWmm);
+            double[] pt = rollPattern(u.footMm(), carWmm);
+            int slots = rollSlots(u.footMm(), carWmm, carLmm);
             result.layerNotes.add(String.format(
-                "[3D-원지(세워적재)] %s 너비%.0fmm/평균높이%.0fmm: 롤%d개 / %s / 배치간격 %.0fmm, %s",
+                "[3D-원지(세워적재)] %s 너비%.0fmm/평균높이%.0fmm: 롤%d개 / 1단 최대 %d롤(차량유형관리 등록 %s) / %s",
                 u.kind(), u.footMm(), hAvg, l.size(),
-                u.tier1() > 0 ? "1단 정원 " + u.tier1() + "롤" : "1단 정원 미등록(너비 기준)", u.pitchMm(),
+                slots, u.tier1() > 0 ? u.tier1() + "롤" : "없음",
                 pt[1] == 1 ? "2열 지그재그(2면 맞닿음)" : pt[1] == 2 ? "2열 지그재그(1면 맞닿음)" : (int) pt[0] + "열 평행"));
             Map<String, Object> lo = new LinkedHashMap<>();
             lo.put("diam_mm",     round2(l.stream().mapToDouble(RollUnit::diamMm).average().orElse(0)));
-            lo.put("foot_mm",     round2(u.pitchMm()));
+            lo.put("foot_mm",     round2(u.footMm()));
             lo.put("width_mm",    round2(hAvg));
             lo.put("cols",        (int) pt[0]);
             lo.put("zigzag",      pt[1] > 0);
             lo.put("max_tiers",   placeTiers);
             lo.put("tier_pallet_mm", cp.rollTierPallet ? round2(gapMm) : 0); // 단 사이 목재 파렛트 두께(0=없음)
-            lo.put("tier1_count", u.tier1());   // DS_INCH 1단 총 개수(0=미등록)
-            lo.put("use_inch",    u.tier1() > 0);
+            lo.put("tier1_count", slots);       // 이 차 1단에 실제로 놓이는 롤 수
+            lo.put("use_inch",    slots > 0);
             lo.put("rolls",       l.size());
             lo.put("inch",        u.kind().substring(0, u.kind().indexOf('/')));
             lo.put("grm_cond",    u.kind().substring(u.kind().indexOf('/') + 1));
             result.rollLayout.add(lo);
         }
         result.layerNotes.add(String.format("[3D-원지(세워적재)] 바닥 %d자리 × 최대 %d단(실배치 %d단), Y축점유 %.0fmm%s",
-            plan.columns.size(), capTiers, placeTiers, usedLengthMm, plan.over ? " → 1단 정원 또는 차폭 초과" : ""));
+            plan.columns.size(), capTiers, placeTiers, usedLengthMm, plan.over ? " → 롤 너비가 차폭 초과" : ""));
         if (cp.rollTierPallet && placeTiers > 1) {
             result.layerNotes.add(String.format(
                 "[3D-원지-단사이파렛트] %d단 적재 기준 단 사이 목재 파렛트 %.0fcm × %d층 추가 → 적재높이 %.2fm",
@@ -5031,9 +5073,9 @@ public class AutoDispatchService {
         return best;
     }
 
-    /** 롤 1개. kind=인치/평량, tier1=그 인치·평량의 1단 정원(0=미등록), footMm=출고예정정보 너비,
-     *  pitchMm=바닥 배치 간격, diamMm=중량 역산 지름(참고), rank=적재 순서, ptnr=납품처 */
-    private record RollUnit(double heightMm, String kind, int tier1, double footMm, double pitchMm,
+    /** 롤 1개. kind=인치/평량, tier1=차량유형관리 1단 등록수량(0=미등록, 안내용), footMm=실제 너비(바닥 배치 간격),
+     *  diamMm=중량 역산 지름(참고), rank=적재 순서, ptnr=납품처 */
+    private record RollUnit(double heightMm, String kind, int tier1, double footMm,
                             double diamMm, int rank, String ptnr, Map<String, Object> item) {}
 
     /** 바닥 한 자리에 쌓은 롤 묶음(아래부터). x·y 는 적재함 좌측 앞 기준 외접 사각형의 모서리(mm). */
@@ -5046,7 +5088,7 @@ public class AutoDispatchService {
         void add(RollUnit r, double gapMm) {
             heightMm += (rolls.isEmpty() ? 0 : gapMm) + r.heightMm();
             rolls.add(r);
-            pitchMm = Math.max(pitchMm, r.pitchMm());
+            pitchMm = Math.max(pitchMm, r.footMm());
             rank    = Math.min(rank, r.rank());
         }
     }
@@ -5055,15 +5097,14 @@ public class AutoDispatchService {
     private static class RollPlan {
         List<RollColumn> columns = new ArrayList<>();
         double lengthMm;
-        boolean over;      // 1단 정원 또는 차폭 초과
+        boolean over;      // 롤 너비가 차폭 초과
         int    tiers()    { return columns.stream().mapToInt(c -> c.rolls.size()).max().orElse(1); }
         double heightMm() { return columns.stream().mapToDouble(c -> c.heightMm).max().orElse(0); }
     }
 
     /** 원지 품목 → 롤 목록. 납품처 순서를 지키고, LOAD_HEAVY_FRONT_YN=Y 이면 그 안에서 무거운 품목이 먼저다. */
-    private List<RollUnit> rollUnits(List<Map<String, Object>> items, Map<String, SkuInfo> skumaMap, VehInfo vi,
+    private List<RollUnit> rollUnits(List<Map<String, Object>> items, Map<String, SkuInfo> skumaMap,
                                      ConstraintParams cp, InchMaps inchMaps, String cartype) {
-        double carWmm = vi.widthM * 1000.0, carLmm = vi.lengthM * 1000.0;
         if (cp.loadHeavyFront) items = sortHeavyFrontWithinPtnr(items, skumaMap, cp);
         List<RollUnit> out = new ArrayList<>();
         int rank = 0;
@@ -5094,10 +5135,8 @@ public class AutoDispatchService {
                                                      : "3인치".equals(inch) ? inchMaps.inch3 : Collections.emptyMap();
                 tier1 = im.getOrDefault(cartype, Collections.emptyMap()).getOrDefault(grm, 0);
             }
-            double pitch = rollPitchMm(footMm, tier1, carWmm, carLmm);
-            if (pitch > carWmm && diamMm <= carWmm) pitch = diamMm;   // 정원 미등록 차량: 너비가 차폭보다 크면 역산 지름
             for (int i = 0; i < qty; i++)
-                out.add(new RollUnit(hMm, inch + "/" + grm, tier1, footMm, pitch, diamMm, rank, str(it.get("DPTNKY")), it));
+                out.add(new RollUnit(hMm, inch + "/" + grm, tier1, footMm, diamMm, rank, str(it.get("DPTNKY")), it));
             rank++;
         }
         return out;
@@ -5116,24 +5155,6 @@ public class AutoDispatchService {
         if (d > carWmm + 0.5 || d > carLmm + 0.5) return 0;
         double[] p = rollPattern(d, carWmm);
         return p[1] == 0 ? (int) p[0] * (int) ((carLmm + 0.5) / d) : 1 + (int) ((carLmm - d + 0.5) / p[3]);
-    }
-
-    private static final Map<String, Double> ROLL_PITCH_CACHE = new java.util.concurrent.ConcurrentHashMap<>();
-
-    /** 바닥 배치 간격(mm). 차량유형관리의 1단 정원이 기준이다.
-     *  출고예정정보 너비(12인치 1500 등)는 인치·평량별 최대 규격이라, 그 폭으로 정원이 다 놓이지 않으면
-     *  정원이 놓이는 가장 큰 지름을 쓴다(18톤 12인치 정원 12롤 → 1335mm). 너비로도 정원이 놓이면 너비를 쓴다. */
-    private double rollPitchMm(double footMm, int tier1, double carWmm, double carLmm) {
-        if (tier1 <= 0) return footMm;
-        return ROLL_PITCH_CACHE.computeIfAbsent(footMm + "|" + tier1 + "|" + carWmm + "|" + carLmm, k -> {
-            if (rollSlots(footMm, carWmm, carLmm) >= tier1) return footMm;
-            int lo = 1, hi = (int) footMm;
-            while (lo < hi) {
-                int mid = (lo + hi + 1) >>> 1;
-                if (rollSlots(mid, carWmm, carLmm) >= tier1) lo = mid; else hi = mid - 1;
-            }
-            return (double) lo;
-        });
     }
 
     /** 원지 바닥 배치. mode 0=적재 순서 그대로, 1=같은 간격끼리 모음(순서는 앞선 품목 기준), 2=가장 촘촘하게.
@@ -5159,7 +5180,7 @@ public class AutoDispatchService {
         }
         RollPlan plan = new RollPlan();
         plan.columns  = cols;
-        plan.over     = overInchCapacity(cols) || cols.stream().anyMatch(c -> c.pitchMm > carWmm + 0.5);
+        plan.over     = cols.stream().anyMatch(c -> c.pitchMm > carWmm + 0.5);
         plan.lengthMm = placeColumns(cols, carWmm);
         return plan;
     }
@@ -5205,7 +5226,7 @@ public class AutoDispatchService {
     private static List<RollColumn> stackRolls(List<RollUnit> rolls, double capMm, double gapMm, int maxTiers) {
         List<RollUnit> sorted = new ArrayList<>(rolls);
         sorted.sort(Comparator.comparingDouble((RollUnit r) -> -r.heightMm())
-            .thenComparingDouble(r -> -r.pitchMm()).thenComparing(RollUnit::kind).thenComparingInt(RollUnit::rank));
+            .thenComparing(RollUnit::kind).thenComparingInt(RollUnit::rank));
         List<RollColumn> cols = new ArrayList<>();
         for (RollUnit r : sorted) {
             RollColumn best = null;
@@ -5217,16 +5238,6 @@ public class AutoDispatchService {
             best.add(r, gapMm);
         }
         return cols;
-    }
-
-    /** 바닥에 닿는 롤 수가 차량유형관리의 1단 정원(인치·평량별)을 넘는가 */
-    private static boolean overInchCapacity(List<RollColumn> cols) {
-        Map<String, Integer> n = new HashMap<>();
-        for (RollColumn c : cols) {
-            RollUnit b = c.bottom();
-            if (b.tier1() > 0 && n.merge(b.kind(), 1, Integer::sum) > b.tier1()) return true;
-        }
-        return false;
     }
 
     /**

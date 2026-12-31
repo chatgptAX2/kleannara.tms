@@ -12512,6 +12512,8 @@ function _lvPlanIndex(plan, items, veh) {
   if (!plan || !Array.isArray(plan.blocks) || !Array.isArray(plan.items) || !items || plan.items.length !== items.length) return null;
   const d = _lvVehDims(veh);
   if (Math.abs(d.len*1000 - plan.car_l) > 1 || Math.abs(d.wid*1000 - plan.car_w) > 1) return null;
+  // 롤 간격을 실제 너비보다 좁게 저장한 이전 좌표는 쓰지 않는다(현재 기준으로 다시 계산).
+  if (plan.blocks.some(b => b.t === 'R' && b.w + 1 < (_lvRollWidthMm((plan.items[b.i] || {}).sku) || 0))) return null;
   const cur = items.map(it => ({ sku: String(it.SKUKEY || '').trim(), key: `${String(it.SHPOKY ?? '').trim()}|${String(it.SHPOIT ?? '').trim()}`, qty: parseFloat(it.QTSHPO || 0) }));
   const used = new Set(), map = [];
   for (const byKey of [true, false]) {
@@ -12557,13 +12559,12 @@ function _lvPlacementFromPlan(plan, items, veh) {
   });
   const pallet = _lvLiftOnPallet(blocks, carWmm, carLmm, palHgtMm);
   const rolls = blocks.filter(b => b.cyl), pal = blocks.filter(b => b.tierPalMm).length;
-  const narrowed = rolls.find(b => b.w + 1 < (_lvRollWidthMm(b.sku) || 0)), zz = rolls.find(b => b.zigzag);
+  const zz = rolls.find(b => b.zigzag);
   return {
     blocks, pallet,
     car: { L: carLmm, W: carWmm, H: dims.effHgt*1000, palHgt: palHgtMm, fullH: (dims.hgt || 0)*1000 },
     meta: {
       rollZigzag: !!zz, rollTouch: zz ? (zz.w*(1 + _LV_ZZ_RATIO) <= carWmm + 0.5 ? 2 : 1) : 0,
-      rollPitch: narrowed ? { from: _lvRollWidthMm(narrowed.sku), to: narrowed.w } : null,
       tierPalletCnt: pal, tierPalletMm: plan.tier_pallet_mm || 0,
       rollNeeded: rolls.length + (plan.miss_rolls || 0), rollPlaced: rolls.length, rollOverflow: plan.miss_rolls || 0,
       boardOverflow: plan.miss_boards || 0, relaxed: plan.relaxed || '', stacked: !!plan.stacked, heightOver: !!plan.height_over
@@ -13831,7 +13832,6 @@ function _lvRender3D(containerId, placement, opts) {
   if (meta.tierPalletCnt > 0) notes.push(`<div class="lv3d-note">원지 단 사이 목재 파렛트 ${meta.tierPalletCnt}개 추가 (두께 ${(meta.tierPalletMm/10).toFixed(0)}cm)</div>`);
   if (meta.boardOverflow > 0) notes.push(`<div class="lv3d-note warn">⚠ 판지 적재 초과: ${meta.boardOverflow}개(단·속)는 적재함에 들어가지 않아 표시하지 않음</div>`);
   if (meta.rollZigzag) notes.push(`<div class="lv3d-note">원지 지그재그 적재 (${meta.rollTouch ? `이웃 롤과 ${meta.rollTouch}면 맞닿음` : '너비 초과 → 엇갈림 배치'})</div>`);
-  if (meta.rollPitch) notes.push(`<div class="lv3d-note">원지는 차량별 1단 정원 간격으로 배치 (너비 ${(meta.rollPitch.from/10).toFixed(0)}cm → ${(meta.rollPitch.to/10).toFixed(1)}cm)</div>`);
   if (meta.heightOver) notes.push('<div class="lv3d-note warn">⚠ 화물 높이가 적재 가능 높이를 넘음</div>');
   if (meta.stacked) notes.push('<div class="lv3d-note">바닥이 부족해 판지를 원지 위에 적재</div>');
   if (meta.relaxed) notes.push(`<div class="lv3d-note">모두 싣기 위해 ${meta.relaxed === 'PTNR' ? '납품처 구분을' : '중량 큰 품목 우선 순서를'} 일부 조정</div>`);

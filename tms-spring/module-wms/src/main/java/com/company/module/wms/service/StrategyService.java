@@ -5,6 +5,8 @@ import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.interceptor.TransactionAspectSupport;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import java.time.LocalDate;
 import java.time.format.DateTimeFormatter;
@@ -98,11 +100,57 @@ public class StrategyService {
         }
     }
 
+    /** 차량유형관리 화면이 저장하는 TMS_DS_VEHICLE 컬럼 */
+    private static final String[] VEHICLE_COLS = {
+        "CARTYPE", "LENGTH_M", "WIDTH_M", "HEIGHT_M", "LOAD_TON", "PALLET_HEIGHT_M", "SORT_SEQ",
+        "INCH12_LT300", "INCH12_GE300", "INCH3_LT300", "INCH3_GE300", "DEFAULT_VEH_CNT", "PALLET_CNT", "LONG_AXIS_YN" };
+
+    /** 차량유형관리 [저장]·사용여부 전환. 화면이 보낸 컬럼만 갱신하고 없는 차종은 추가한다(목록에 없는 차종을 지우지는 않는다). */
+    private Map<String, Object> saveVehicles(List<Map<String, Object>> rows, String today) {
+        for (Map<String, Object> r : rows)
+            if (str(r.get("CARCLASS_CD")).isEmpty())
+                return Map.of("ok", false, "error", "차량코드를 입력하세요: " + str(r.get("CARTYPE")));
+        for (Map<String, Object> r : rows) {
+            List<String> cols = new ArrayList<>();
+            List<Object> args = new ArrayList<>();
+            for (String c : VEHICLE_COLS) {
+                if (!r.containsKey(c)) continue;
+                cols.add(c);
+                args.add("".equals(r.get(c)) ? null : r.get(c));
+            }
+            cols.add("UPDDAT"); args.add(today);
+            cols.add("UPDUSR"); args.add("WEB");
+            args.add(str(r.get("CARCLASS_CD")));
+            int n = tmsJdbc.update("UPDATE KNRAWMS.TMS_DS_VEHICLE SET " + String.join("=?, ", cols) + "=? WHERE CARCLASS_CD=?", args.toArray());
+            if (n == 0) tmsJdbc.update("INSERT INTO KNRAWMS.TMS_DS_VEHICLE (" + String.join(", ", cols) + ", CARCLASS_CD) VALUES ("
+                + String.join(",", Collections.nCopies(args.size(), "?")) + ")", args.toArray());
+        }
+        // 사용여부는 제품군별 공통코드(PS=TMS_CARCLASS10, HL=TMS_CARCLASS20)에 저장한다.
+        for (Map<String, Object> r : rows) {
+            boolean hl = "HL".equalsIgnoreCase(str(r.get("tab")));
+            saveUseYn(hl ? "TMS_CARCLASS20" : "TMS_CARCLASS10", r.get("CARCLASS_CD"), r.get("USE_YN"));
+            if (!hl) saveUseYn("TMS_CARCLASS20", r.get("CARCLASS_CD"), r.get("USE_YN_HL"));
+        }
+        return Map.of("ok", true, "saved", rows.size());
+    }
+
+    private void saveUseYn(String cmcdky, Object carclassCd, Object useYn) {
+        String yn = str(useYn).toUpperCase();
+        if (!yn.equals("Y") && !yn.equals("N")) return;
+        wmsJdbc.update("UPDATE KNRAWMS.CMCDV SET USARG1=? WHERE CMCDKY=? AND CMCDVL=?", yn, cmcdky, str(carclassCd));
+    }
+
     // ── 배차전략 저장 — TMS_DS_INCH12/TMS_DS_INCH3: Oracle KNRAWMS (MERGE INTO) ──────────
     @Transactional(transactionManager = "tmsTransactionManager")
     public Map<String, Object> saveStrategy(Map<String, Object> body) {
         String today = LocalDate.now().format(YMDFORMAT);
         try {
+            if ("vehicle".equals(body.get("table"))) {
+                @SuppressWarnings("unchecked")
+                List<Map<String, Object>> rows = (List<Map<String, Object>>) body.get("rows");
+                if (rows == null || rows.isEmpty()) return Map.of("ok", false, "error", "저장할 차량이 없습니다");
+                return saveVehicles(rows, today);
+            }
             // inch12 저장 (Oracle: MERGE INTO — ON DUPLICATE KEY UPDATE Oracle 미지원)
             @SuppressWarnings("unchecked")
             List<Map<String, Object>> inch12List = (List<Map<String, Object>>) body.get("inch12");
@@ -144,6 +192,9 @@ public class StrategyService {
             return Map.of("ok", true);
         } catch (Exception e) {
             log.error("saveStrategy error: {}", e.getMessage());
+            // 예외를 응답으로 바꾸므로 일부만 저장된 채 커밋되지 않게 직접 되돌린다.
+            if (TransactionSynchronizationManager.isActualTransactionActive())
+                TransactionAspectSupport.currentTransactionStatus().setRollbackOnly();
             return Map.of("ok", false, "error", e.getMessage());
         }
     }
