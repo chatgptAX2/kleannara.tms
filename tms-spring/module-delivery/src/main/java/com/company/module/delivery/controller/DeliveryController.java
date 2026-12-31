@@ -53,8 +53,9 @@ public class DeliveryController {
     public ResponseEntity<ApiResponse<Map<String, Object>>> getDetail(
             @PathVariable String ptnrky,
             @RequestParam(defaultValue = "CT") String ptnrty,
-            @RequestParam(defaultValue = "KN") String ownrky) {
-        return ResponseEntity.ok(ApiResponse.success(deliveryService.getDetail(ptnrky, ptnrty, ownrky)));
+            @RequestParam(defaultValue = "KN") String ownrky,
+            @RequestParam(required = false) String wareky) {
+        return ResponseEntity.ok(ApiResponse.success(deliveryService.getDetail(ptnrky, ptnrty, ownrky, wareky)));
     }
 
     /** 납품처 저장 – Flask: POST /api/delivery/save */
@@ -70,7 +71,8 @@ public class DeliveryController {
         deliveryService.deleteDetail(
             body.get("PTNRKY"),
             body.getOrDefault("PTNRTY", "CT"),
-            body.getOrDefault("OWNRKY", "KN")
+            body.getOrDefault("OWNRKY", "KN"),
+            body.get("WAREKY")
         );
         return ResponseEntity.ok(ApiResponse.success(Map.of("ok", true)));
     }

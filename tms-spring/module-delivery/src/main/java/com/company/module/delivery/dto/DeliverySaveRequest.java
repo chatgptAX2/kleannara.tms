@@ -11,6 +11,7 @@ public class DeliverySaveRequest {
     private String  ptnrty;
     private String  ownrky;
     private String  wareky;
+    private String  origWareky;     // 불러온 행의 출하지점(신규 등록이면 null)
     private String  routeCd;
     private String  itemGroup;
     private Integer unloadTime;

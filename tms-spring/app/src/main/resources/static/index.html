@@ -1089,42 +1089,20 @@ textarea.sql-input{width:100%;min-height:110px;padding:14px;background:var(--bg)
 .col-tag.pk{background:#78350f;color:#fef3c7}
 .col-tag.nn{background:var(--badge-blue-bg);color:var(--badge-blue-fg)}
 
-/* ── DELIVERY MGMT ── */
-.dlv-layout{display:flex;flex-direction:column;height:100%;overflow:hidden}
-.dlv-search-bar{padding:10px 14px;border-bottom:1px solid var(--border);background:var(--surface);display:flex;align-items:flex-end;flex-wrap:wrap;gap:10px;flex-shrink:0}
-.dlv-search-group{display:flex;flex-direction:column;gap:3px}
-.dlv-search-group label{font-size:10px;color:var(--text3);font-weight:600;text-transform:uppercase;letter-spacing:.3px}
-.dlv-search-group input,.dlv-search-group select{
-  background:var(--surface2);border:1px solid var(--border);border-radius:7px;
-  color:var(--text);padding:5px 9px;font-size:12px;min-width:110px;transition:.15s;
-}
-.dlv-search-group input:focus,.dlv-search-group select:focus{outline:none;border-color:var(--primary);box-shadow:0 0 0 3px rgba(14,165,233,.12)}
-/* ① 반응형: 초광폭에서 검색필드 간 여백 확대 + 입력폭 확장(가로 공간 활용) */
-@media (min-width:2200px){
-  .dlv-search-bar{gap:16px}
-  .dlv-search-group input,.dlv-search-group select{min-width:150px}
-}
-.dlv-btn{padding:6px 14px;border-radius:7px;border:1px solid var(--border);background:var(--surface2);color:var(--text2);cursor:pointer;font-size:12px;font-weight:600;transition:.15s;white-space:nowrap}
-.dlv-btn:hover{border-color:var(--primary);color:var(--primary);background:var(--pastel-sky-bg)}
-.dlv-btn.primary{background:var(--primary);border-color:var(--primary);color:#fff}
-.dlv-btn.primary:hover{background:var(--primary-dark);border-color:var(--primary-dark)}
-.dlv-btn.success{background:var(--pastel-green-bg);border-color:#10b981;color:var(--pastel-green-fg)}
-.dlv-btn.success:hover{background:#10b981;color:#fff}
-.dlv-btn.danger{background:var(--pastel-red-bg);border-color:#ef4444;color:var(--pastel-red-fg)}
-.dlv-body{flex:1;display:flex;flex-direction:column;overflow:hidden;min-height:0}
-.dlv-list-section{flex:0 0 auto;max-height:44%;display:flex;flex-direction:column;border-bottom:2px solid var(--primary)}
-.dlv-detail-section{flex:1;overflow-y:auto;min-height:0;background:#ffffff}
-.dlv-section-header{padding:7px 14px;background:var(--surface);border-bottom:1px solid var(--border);display:flex;align-items:center;justify-content:space-between;flex-shrink:0}
-.dlv-section-header h3{font-size:12px;font-weight:700;color:var(--text2)}
-.dlv-list-table-wrap{overflow:auto;flex:1;min-height:0}
-/* 전체화면(리스트 확대) 모드:
-     · 리스트 영역이 남은 공간을 채우되(flex:1 1 auto) 리스트 wrap 이 세로 스크롤(요청 2)
-     · 하단 상세 폼은 숨기지 않고 최소 높이를 확보해 함께 표시(요청 3) */
-.dlv-list-section.dlv-list-expanded{max-height:none;min-height:0}
-.dlv-list-section.dlv-list-expanded .dlv-list-table-wrap{overflow-y:auto}
-.dlv-body:has(.dlv-list-section.dlv-list-expanded) .dlv-detail-section{
-  flex:0 0 auto;min-height:220px;max-height:42%;
-}
+/* ── DELIVERY MGMT ── 차량관리(.vhc-*)와 같은 모양을 쓰고, 이 화면에만 필요한 것만 둔다 */
+.dlv-search-bar{display:flex;align-items:flex-end;flex-wrap:wrap;gap:8px 12px;padding:10px 16px 12px}
+.dlv-search-bar .vhc-sg{width:180px}
+.dlv-search-bar .vhc-sg.dlv-ptnr{width:340px}
+.dlv-ptnr-box{flex:1;min-width:0}
+.dlv-ptnr-tags{display:none;height:32px;box-sizing:border-box;padding:0 6px;border:1px solid var(--border);border-radius:6px;background:var(--surface);align-items:center;overflow:hidden}
+.dlv-ptnr-badge{display:inline-flex;align-items:center;gap:6px;padding:2px 10px;border-radius:10px;background:var(--pastel-sky-bg);color:var(--pastel-sky-fg);font-size:11.5px;font-weight:600;white-space:nowrap;cursor:pointer}
+.dlv-w2,.dlv-addr{grid-column:span 2}
+@media (min-width:1600px){.dlv-addr{grid-column:span 4}.dlv-addr+.dlv-addr{grid-column:span 5}}
+.dlv-time-range{display:flex;align-items:center;gap:6px;color:var(--text2);font-size:13px}
+.dlv-time-range select{flex:1}
+.vhc-badge.reg{background:var(--pastel-sky-bg);color:var(--pastel-sky-fg)}
+.vhc-badge.none{background:var(--pastel-gray-bg);color:var(--pastel-gray-fg)}
+.dlv-state{margin-left:8px;vertical-align:1px}
 /* ── 출고문서아이템 테이블 ── */
 .ss-table-wrap{overflow:auto;flex:1;min-height:0;border:1px solid var(--border);border-radius:10px;box-shadow:var(--shadow-sm);position:relative}
 .ss-table{border-collapse:collapse;font-size:12px;table-layout:fixed}
@@ -1149,60 +1127,8 @@ textarea.sql-input{width:100%;min-height:110px;padding:14px;background:var(--bg)
 .ss-table tbody tr.row-selected td{color:var(--text)!important;background:var(--tr-selected)!important;}
 .ss-table tbody td{padding:3px 8px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;border-right:1px solid var(--tr-border);font-size:11px;box-sizing:border-box;vertical-align:middle;line-height:1.3;cursor:cell;user-select:text;}
 .ss-table tbody td.ss-cell-selected{background:rgba(59,130,246,.18)!important;outline:2px solid var(--primary);outline-offset:-2px;}
-.dlv-list-table{border-collapse:collapse;font-size:12px;width:100%;table-layout:fixed}
-.dlv-list-table thead th{position:sticky;top:0;background:var(--th-bg);padding:0;text-align:center;font-size:11px;color:var(--text3);font-weight:600;border-bottom:2px solid var(--border);border-right:1px solid var(--border);white-space:nowrap;overflow:hidden;user-select:none;cursor:grab;box-sizing:border-box}
-/* 컬럼명 가운데 정렬: th-cell flex 를 중앙 정렬(좌우 padding 대칭) */
-.dlv-list-table thead th .th-cell{padding:6px 8px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;display:flex;align-items:center;justify-content:center;gap:4px}
-.dlv-list-table thead th .col-rz{position:absolute;right:-1px;top:0;bottom:0;width:8px;cursor:col-resize;z-index:10;background:transparent}
-.dlv-list-table thead th .col-rz:hover,.dlv-list-table thead th .col-rz.rz-active{background:var(--primary);opacity:.7}
-.dlv-list-table thead th.tbl-col-dragging{opacity:.35;cursor:grabbing}
-.dlv-list-table thead th.tbl-drag-over-left{box-shadow:inset 3px 0 0 var(--primary)}
-.dlv-list-table thead th.tbl-drag-over-right{box-shadow:inset -3px 0 0 var(--primary)}
-.dlv-list-table tbody tr{border-bottom:1px solid var(--tr-border);cursor:pointer;background:#fff}
-.dlv-list-table tbody tr:hover{background:var(--tr-hover)}
-.dlv-list-table tbody tr:hover td{background:var(--tr-hover)}
-.dlv-list-table tbody tr.selected td{background:var(--tr-selected)}
-.dlv-list-table tbody tr.selected{outline:2px solid var(--primary);outline-offset:-2px;}
-.dlv-list-table tbody tr.selected td.sticky-col{background:var(--tr-selected)!important}
-.dlv-list-table tbody td{padding:7px 10px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;border-right:1px solid var(--tr-border);font-size:12px;box-sizing:border-box;background:#fff}
-.dlv-form-wrap{padding:16px 20px}
-.dlv-form{display:grid;grid-template-columns:repeat(4,1fr);gap:8px 12px}
-.dlv-form-section-title{grid-column:1/-1;font-size:10px;font-weight:700;color:var(--text3);letter-spacing:1px;text-transform:uppercase;padding:6px 0 2px;border-bottom:1px solid var(--border)}
-
-/* ── [시인성 개선] 납품처 등록 폼(흰색 배경) 글자색 검정 ──────────────
-   흰색 배경에서 라벨/placeholder/섹션제목이 연한 회색(var(--text3))이라
-   가독성이 낮음 → 납품처 폼(.dlv-form) 한정으로 검정 계열로 상향.
-   (공용 .form-group 을 건드리지 않도록 .dlv-form 하위로만 스코프) */
-.dlv-form .form-group label{color:#111827}                 /* 라벨: 진한 검정 */
-.dlv-form .dlv-form-section-title{color:#111827}            /* 섹션 제목 */
-.dlv-form .form-group input::placeholder,
-.dlv-form .form-group textarea::placeholder{color:#6b7280}  /* placeholder: 중간 회색(가독 확보) */
-.dlv-form .form-group input,
-.dlv-form .form-group select,
-.dlv-form .form-group textarea{color:#111827}               /* 입력/선택 값: 검정 */
-.form-group{display:flex;flex-direction:column;gap:3px}
-.form-group label{font-size:10px;font-weight:600;color:var(--text3)}
-.form-group label.required::after{content:" *";color:var(--danger)}
-.form-group input,.form-group select,.form-group textarea{background:var(--surface2);border:1px solid var(--border);border-radius:5px;color:var(--text);padding:6px 9px;font-size:12px;transition:.15s}
-.form-group input:focus,.form-group select:focus{outline:none;border-color:var(--primary);background:var(--input-focus-bg)}
-.form-group input[readonly]{opacity:.55;cursor:not-allowed;background:var(--bg)}
-.form-col2{grid-column:span 2}
-.form-col3{grid-column:span 3}
-.form-col4{grid-column:1/-1}
-.yn-toggle{display:flex;gap:0}
-.yn-btn{padding:5px 14px;border:1px solid var(--border);background:var(--surface2);color:var(--text3);font-size:11px;font-weight:700;cursor:pointer;transition:.15s}
-.yn-btn:first-child{border-radius:5px 0 0 5px}
-.yn-btn:last-child{border-radius:0 5px 5px 0;border-left:none}
-.yn-btn.on-Y{background:#166534;border-color:#22c55e;color:#86efac}
-.yn-btn.on-N{background:#450a0a;border-color:#ef4444;color:#fca5a5}
-.time-range{display:flex;align-items:center;gap:6px}
-.time-range span{color:var(--text3);font-size:11px}
-.dlv-pagination{padding:6px 14px;border-top:1px solid var(--border);background:var(--surface);display:flex;align-items:center;justify-content:space-between;flex-shrink:0;gap:8px}
-.dlv-form-actions{grid-column:1/-1;display:flex;justify-content:flex-end;gap:8px;padding-top:6px;border-top:1px solid var(--border);margin-top:4px}
 .badge-Y{background:var(--pastel-green-bg);color:var(--pastel-green-fg);padding:2px 8px;border-radius:5px;font-size:10px;font-weight:700;border:1px solid #10b981}
 .badge-N{background:var(--pastel-red-bg);color:var(--pastel-red-fg);padding:2px 8px;border-radius:5px;font-size:10px;font-weight:700;border:1px solid #ef4444}
-.badge-reg{background:var(--pastel-sky-bg);color:var(--pastel-sky-fg);padding:2px 8px;border-radius:5px;font-size:10px;font-weight:700;border:1px solid var(--primary)}
-.badge-none{background:var(--pastel-gray-bg);color:var(--pastel-gray-fg);padding:2px 8px;border-radius:5px;font-size:10px;border:1px solid var(--border)}
 .row-del-btn{background:none;border:1px solid transparent;color:var(--text3);cursor:pointer;font-size:13px;padding:2px 5px;border-radius:4px;line-height:1;transition:.12s}
 .row-del-btn:hover{border-color:#ef4444;color:#ef4444;background:#1a0a0a}
 
@@ -1249,6 +1175,9 @@ textarea.sql-input{width:100%;min-height:110px;padding:14px;background:var(--bg)
 .vhc-hint{font-size:11.5px;color:var(--text2);margin-right:4px;white-space:nowrap}
 @media (max-width:1100px){.vhc-hint{display:none}}
 .vhc-list-wrap{overflow:auto;flex:1;min-height:0}
+.vhc-list-box.grid-hidden{flex:0 0 auto!important;max-height:none!important;min-height:0}
+.vhc-list-box.grid-hidden .vhc-list-wrap,.vhc-list-box.grid-hidden .vhc-pagination,
+.vhc-list-box.grid-hidden .vhc-hint,.vhc-list-box.grid-hidden .panel-toggle-btn:not([id$="-hide-btn"]){display:none}
 .vhc-table{width:100%;min-width:1080px;table-layout:fixed}
 .vhc-table thead th{position:sticky;top:0;background:var(--th-bg);padding:0;text-align:left;font-size:12px;color:var(--text2);font-weight:700;border-bottom:1px solid var(--border);border-right:1px solid var(--border);white-space:nowrap;overflow:hidden;user-select:none;cursor:grab;box-sizing:border-box}
 .vhc-table thead th .th-cell{padding:8px 10px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;display:flex;align-items:center;gap:4px}
@@ -1283,7 +1212,7 @@ textarea.sql-input{width:100%;min-height:110px;padding:14px;background:var(--bg)
 .vhc-yn-btn:last-child{border-radius:0 6px 6px 0;margin-left:-1px}
 .vhc-yn-btn:hover{color:var(--primary)}
 .vhc-yn-btn.on{position:relative;background:var(--pastel-sky-bg);border-color:var(--primary);color:var(--pastel-sky-fg)}
-#vyn-DEL_YN .vhc-yn-btn.on[data-v="Y"]{background:var(--pastel-red-bg);border-color:var(--danger);color:var(--pastel-red-fg)}
+#vyn-DEL_YN .vhc-yn-btn.on[data-v="Y"],#yn-DEL_YN .vhc-yn-btn.on[data-v="Y"]{background:var(--pastel-red-bg);border-color:var(--danger);color:var(--pastel-red-fg)}
 .vhc-badge{display:inline-block;padding:2px 9px;border-radius:10px;font-size:11.5px;font-weight:600;line-height:1.4}
 .vhc-badge.use-y{background:var(--pastel-green-bg);color:var(--pastel-green-fg)}
 .vhc-badge.use-n{background:var(--pastel-red-bg);color:var(--pastel-red-fg)}
@@ -3729,13 +3658,6 @@ thead th .th-drag-handle{
   transition:opacity .12s;
 }
 thead th:hover .th-drag-handle{opacity:.8}
-
-/* ── 납품처 테이블 전용 드래그 핸들 ── */
-.dlv-list-table thead th .tbl-drag-handle{
-  display:inline-block;cursor:grab;opacity:.3;
-  font-size:9px;flex-shrink:0;transition:opacity .12s;
-}
-.dlv-list-table thead th:hover .tbl-drag-handle{opacity:.75}
 
 /* 컬럼 순서 저장 뱃지 */
 #col-order-reset-btn{
@@ -7124,13 +7046,13 @@ async function renderDelivery() {
       /* [요청] 출하지점 조회조건 삭제 → vstel 복원 없음 */
       const elS = document.getElementById('dlv-s-skug05');  if (elS && sv.skug05 != null) elS.value = sv.skug05;
       const elP = document.getElementById('dlv-s-ptnrky');  if (elP && sv.ptnrky != null) elP.value = sv.ptnrky;
+      if ((window._dlvPtnrSelected || []).length > 1) _dlvPtnrSwitchToTagMode();
     } catch (e) {}
     const normalized = {
       total: dlvState.total, page: dlvState.page, size: dlvState.size,
       pages: 1, rows: dlvState.cachedRows
     };
     renderDeliveryList(normalized);
-    renderDlvPagination(normalized);
     return;
   }
 
@@ -7180,90 +7102,82 @@ async function renderDelivery() {
 function buildDeliveryUI() {
   const c = document.getElementById('content');
   c.style.overflowY = 'hidden';
+  // 폼을 새로 그리므로 이전 선택·목록 크기 상태도 처음으로 돌린다
+  dlvState.selectedRow = null; dlvState.loadedWareky = null; dlvState.mode = 'new';
+  _dlvExpanded = false; _dlvGridHidden = false; _dlvGridPx = null;
 
   // [요청] 출하지점 조회조건 삭제 → 검색바에서 출하지점 select 제거(전체 조회).
   //   (TMS_SHPPOINT 코드는 등록/수정 폼에서 계속 사용하므로 dlvState.codes 에 그대로 유지)
   const skug05Opts = dlvState.codes['SKUG05'].map(o=>`<option value="${o.value}">${o.value} ${o.label}</option>`).join('');
 
   c.innerHTML = `
-<div class="dlv-layout">
+<div class="vhc-layout">
 
-  <!-- ① 검색조건 바 -->
-  <!-- [요청] 출하지점(WAREKY) 조회조건 삭제 → 전체 납품처 조회. 등록/수정 폼의 출하지점은 유지. -->
-  <div class="dlv-search-bar">
-    <div class="dlv-search-group">
+  <!-- ① 검색조건 (출하지점 조건은 요청으로 삭제 — 전체 납품처 조회) -->
+  <div class="vhc-search-box dlv-search-bar">
+    <div class="vhc-sg">
       <label>제품군</label>
       <select id="dlv-s-skug05" onchange="dlvSearchChange()">
         <option value="">전체</option>
         ${skug05Opts}
       </select>
     </div>
-    <div class="dlv-search-group">
-      <label>납품처 <span style="font-weight:400;color:var(--text3);font-size:10px;">다중입력·검색</span></label>
-      <div style="display:flex;gap:3px;align-items:center;">
-        <div style="position:relative;width:200px;">
-          <input id="dlv-s-ptnrky" type="text" placeholder="코드/명칭 (복수 붙여넣기 가능)" style="width:100%;box-sizing:border-box;"
+    <div class="vhc-sg dlv-ptnr">
+      <label>납품처</label>
+      <div class="vhc-addon">
+        <div class="dlv-ptnr-box">
+          <input id="dlv-s-ptnrky" type="text" placeholder="코드·명칭 (여러 건 붙여넣기 가능)"
             oninput="_dlvPtnrInputChange(this.value)"
             onpaste="_dlvPtnrHandlePaste(event)"
             onkeydown="if(event.key==='Enter'){event.preventDefault();_dlvPtnrApplyInput(this.value);searchDelivery();}">
-          <div id="dlv-s-ptnrky-tags"
-            style="display:none;height:28px;padding:0 5px;border:1px solid var(--border);border-radius:5px;background:var(--surface2);
-                   font-size:11px;color:var(--text);flex-wrap:nowrap;gap:3px;align-items:center;
-                   overflow-x:auto;overflow-y:hidden;scrollbar-width:none;box-sizing:border-box;">
-            <span id="dlv-s-ptnrky-placeholder" style="color:var(--text3);font-size:11px;">전체</span>
-          </div>
+          <div id="dlv-s-ptnrky-tags" class="dlv-ptnr-tags"></div>
         </div>
-        <button type="button" class="dlv-btn" onclick="openDlvPtnrPopup()" title="납품처 다중입력" style="padding:0 6px;">▤</button>
-        <button type="button" class="dlv-btn" onclick="clearDlvPtnrTags()" title="선택 초기화" style="padding:0 7px;">✕</button>
+        <button type="button" class="vhc-btn" onclick="openDlvPtnrPopup()" title="납품처 여러 건 입력">▤</button>
+        <button type="button" class="vhc-btn" onclick="clearDlvPtnrTags()" title="납품처 조건 지우기">✕</button>
       </div>
     </div>
-    <button class="dlv-btn" onclick="dlvClearSearch()">↺ 초기화</button>
-    <button class="dlv-btn primary" onclick="searchDelivery()">🔍 조회</button>
-    <span style="font-size:11px;color:var(--text3)" id="dlv-total-badge"></span>
+    <button class="vhc-btn primary" onclick="searchDelivery()">🔍 조회</button>
+    <button class="vhc-btn" onclick="dlvClearSearch()">↺ 초기화</button>
   </div>
 
-  <!-- ② 납품처 리스트 + ③ 등록/수정 폼 -->
-  <div class="dlv-body" id="dlv-body">
-
-    <!-- 납품처 리스트 -->
-    <div class="dlv-list-section" id="dlv-list-section">
-      <div class="dlv-section-header">
-        <h3>📋 납품처 List</h3>
-        <div style="display:flex;gap:6px;align-items:center">
-          <span style="font-size:10px;color:var(--text3);margin-right:4px">행 클릭 → 하단 상세</span>
-          <button class="panel-toggle-btn" title="그리드 높이 줄이기" onclick="dlvResizeGrid(-60)">➖</button>
-          <button class="panel-toggle-btn" title="그리드 높이 늘이기" onclick="dlvResizeGrid(+60)">➕</button>
-          <button class="panel-toggle-btn" id="dlv-grid-expand-btn" onclick="dlvToggleGridExpand()">⛶ 전체화면</button>
-          <button class="panel-toggle-btn" id="dlv-grid-hide-btn" onclick="dlvToggleGridHide()">▲ 숨기기</button>
-        </div>
+  <!-- ② 납품처 목록 -->
+  <div class="vhc-list-box" id="dlv-list-section">
+    <div class="vhc-section-hdr">
+      <h3>납품처 목록 <span id="dlv-list-count" class="vhc-count"></span></h3>
+      <div class="vhc-hdr-btns">
+        <span class="vhc-hint">행을 선택하면 아래에서 수정·삭제할 수 있습니다</span>
+        <button class="panel-toggle-btn" title="그리드 높이 줄이기" onclick="dlvResizeGrid(-60)">➖</button>
+        <button class="panel-toggle-btn" title="그리드 높이 늘이기" onclick="dlvResizeGrid(+60)">➕</button>
+        <button class="panel-toggle-btn" id="dlv-grid-expand-btn" onclick="dlvToggleGridExpand()">⛶ 전체화면</button>
+        <button class="panel-toggle-btn" id="dlv-grid-hide-btn" onclick="dlvToggleGridHide()">▲ 숨기기</button>
       </div>
-      <div class="dlv-list-table-wrap" id="dlv-list-wrap">
-        <div class="loading"><div class="spinner"></div></div>
-      </div>
-      <div class="dlv-pagination" id="dlv-pg"></div>
     </div>
-
-    <!-- 드래그 리사이저 -->
-    <div class="panel-resizer" id="dlv-resizer" onmousedown="dlvResizerDown(event)"></div>
-
-    <!-- 납품처 등록/수정 폼 -->
-    <div class="dlv-detail-section" id="dlv-detail-section">
-      <div class="dlv-section-header">
-        <h3 id="dlv-form-title">📝 납품처 등록</h3>
-        <div style="display:flex;gap:6px">
-          <button class="dlv-btn" onclick="openDynTargetPopup()" title="동적 허용 거리 이내의 납품처간 이동거리 대상 조회/관리">🎯 동적 대상</button>
-          <button class="dlv-btn success" onclick="dlvSave()">💾 저장</button>
-          <button class="dlv-btn" onclick="dlvResetForm()">🗑 초기화</button>
-        </div>
-      </div>
-      <div class="dlv-form-wrap">
-        <div class="dlv-form" id="dlv-form">
-          ${buildDeliveryForm()}
-        </div>
-      </div>
+    <div class="vhc-list-wrap" id="dlv-list-wrap">
+      <div class="loading"><div class="spinner"></div></div>
     </div>
   </div>
+
+  <!-- 드래그 리사이저 -->
+  <div class="panel-resizer" id="dlv-resizer" onmousedown="dlvResizerDown(event)"></div>
+
+  <!-- ③ 납품처 등록/수정 폼 -->
+  <div class="vhc-form-box" id="dlv-detail-section">
+    <div class="vhc-section-hdr">
+      <h3 id="dlv-form-title"></h3>
+      <div class="vhc-hdr-btns">
+        <button class="vhc-btn" onclick="openDynTargetPopup()" title="동적 허용 거리 이내의 납품처간 이동거리 대상 조회/관리">🎯 동적 대상</button>
+        <button class="vhc-btn success" onclick="dlvSave()">💾 저장</button>
+        <button class="vhc-btn danger" onclick="dlvDelete()">🗑 삭제</button>
+        <button class="vhc-btn" onclick="dlvResetForm()">↺ 초기화</button>
+      </div>
+    </div>
+    <div class="vhc-form-inner" id="dlv-form-inner">
+      ${buildDeliveryForm()}
+    </div>
+  </div>
+
 </div>`;
+  _dlvSetFormTitle();
   // DOM 삽입 후 select 옵션 채우기 (등록/수정 폼의 출하지점 등)
   _dlvFillSelects();
   // [요청] 출하지점 조회조건 삭제 → 기본값(1100) 설정 없음, 전체 납품처 조회
@@ -7296,7 +7210,7 @@ function _dlvRefreshMaxTonOpts() {
   const tonEl = document.getElementById('f-MAX_TON');
   if (!tonEl) return;
   const cur = tonEl.value;
-  tonEl.innerHTML = '<option value="">선택 (최대 진입 차량톤수)</option>' +
+  tonEl.innerHTML = '<option value="">선택</option>' +
                     _dlvBuildMaxTonOpts(grpEl ? grpEl.value : '', cur);
   tonEl.value = cur;   // 재생성 후 기존 선택값 복원
 }
@@ -7304,7 +7218,6 @@ function _dlvRefreshMaxTonOpts() {
 function buildDeliveryForm() {
   const routeOpts      = dlvState.codes['TMS_ROUTE'].map(o=>`<option value="${o.value}">${o.value} ${o.label}</option>`).join('');
   const skug05Opts     = dlvState.codes['SKUG05'].map(o=>`<option value="${o.value}">${o.value} ${o.label}</option>`).join('');
-  const unloadOpts     = dlvState.codes['TMS_UNLOADTIME'].map(o=>`<option value="${o.value}">${o.label}</option>`).join('');
   const maxHOpts       = dlvState.codes['TMS_MAXHEIGHT'].map(o=>`<option value="${o.value}">${o.value} (${o.label}cm)</option>`).join('');
   const inbTimeOpts    = dlvState.codes['TMS_INBOUNDTIME'].map(o=>`<option value="${o.value}">${o.label}</option>`).join('');
   // TMS_AUTOPLT: CMCDVL=값, CDESC1=표시텍스트 (1~24)
@@ -7323,214 +7236,70 @@ function buildDeliveryForm() {
       .map(([k,v])=>`<option value="${k}">${v}</option>`).join('');
   })();
 
+  const ro  = (id, label, cls='') => `<div class="vhc-fg ${cls}"><label>${label}</label><input id="${id}" type="text" readonly></div>`;
+  const sel = (id, label, opts, attr='') => `<div class="vhc-fg"><label>${label}</label><select id="${id}" ${attr}><option value="">선택</option>${opts}</select></div>`;
+  const num = (id, label, ph, step) => `<div class="vhc-fg"><label>${label}</label><input id="${id}" type="number" step="${step}" placeholder="${ph}"></div>`;
+  // 예/아니오 선택 버튼 (저장값은 'Y'/'N')
+  const yn  = (f, label, y, n) => `<div class="vhc-fg"><label>${label}</label><div class="vhc-yn" id="yn-${f}">` +
+    [['Y',y],['N',n]].map(([v,t]) => `<button type="button" class="vhc-yn-btn" data-v="${v}" onclick="setYN('${f}','${v}')">${t}</button>`).join('') + '</div></div>';
+
   return `
-    <!-- 기본정보 -->
-    <div class="dlv-form-section-title">🏢 거래처 기본정보</div>
+  <div class="vhc-form-section">
+    <div class="vhc-form-sec-title">거래처 기본정보 <span class="vhc-hint">WMS 거래처 자료로, 이 화면에서는 수정하지 않습니다</span></div>
+    <div class="vhc-form-grid">
+      ${ro('f-PTNRKY','납품처코드')}
+      ${ro('f-NAME01','납품처명','dlv-w2')}
+      ${ro('f-NAME02','납품처명2')}
+      ${ro('f-PTNRTY','주문공장')}
+      ${ro('f-TELN01','전화번호')}
+      ${ro('f-FAXTL1','팩스')}
+      ${ro('f-EMAIL1','이메일','dlv-w2')}
+      ${ro('f-ADDR01','주소','dlv-addr')}
+      ${ro('f-ADDR02','하차지 주소','dlv-addr')}
+    </div>
+  </div>
 
-    <div class="form-group">
-      <label class="required">납품처코드</label>
-      <input id="f-PTNRKY" type="text" placeholder="납품처코드" readonly style="opacity:.6;cursor:not-allowed">
-    </div>
-    <div class="form-group form-col2">
-      <label>납품처명</label>
-      <input id="f-NAME01" type="text" placeholder="납품처명" readonly style="opacity:.6;cursor:not-allowed">
-    </div>
-    <div class="form-group">
-      <label>납품처명2</label>
-      <input id="f-NAME02" type="text" placeholder="납품처명2" readonly style="opacity:.6;cursor:not-allowed">
-    </div>
-
-    <div class="form-group">
-      <label>출하지점</label>
-      <select id="f-WAREKY">
-        <option value="">선택</option>
-      </select>
-    </div>
-    <div class="form-group">
-      <label>주문공장</label>
-      <input id="f-PTNRTY" type="text" value="CT" readonly style="opacity:.6;cursor:not-allowed">
-    </div>
-    <div class="form-group">
-      <label>권역</label>
-      <select id="f-AREA_CD">
-        <option value="">선택</option>
-        ${regionOpts}
-      </select>
-    </div>
-
-    <div class="form-group form-col2">
-      <label>주소</label>
-      <input id="f-ADDR01" type="text" placeholder="주소" readonly style="opacity:.6;cursor:not-allowed">
-    </div>
-    <div class="form-group form-col2">
-      <label>하차지 주소</label>
-      <input id="f-ADDR02" type="text" placeholder="하차지 주소" readonly style="opacity:.6;cursor:not-allowed">
-    </div>
-
-    <div class="form-group">
-      <label>전화번호</label>
-      <input id="f-TELN01" type="text" placeholder="전화번호" readonly style="opacity:.6;cursor:not-allowed">
-    </div>
-    <div class="form-group">
-      <label>팩스</label>
-      <input id="f-FAXTL1" type="text" placeholder="팩스" readonly style="opacity:.6;cursor:not-allowed">
-    </div>
-    <div class="form-group form-col2">
-      <label>이메일</label>
-      <input id="f-EMAIL1" type="text" placeholder="이메일" readonly style="opacity:.6;cursor:not-allowed">
-    </div>
-
-    <!-- TMS 상세 등록 -->
-    <div class="dlv-form-section-title">🚛 TMS 납품처 상세 등록</div>
-
-    <div class="form-group">
-      <label>유통경로</label>
-      <select id="f-ROUTE_CD">
-        <option value="">선택</option>
-        ${routeOpts}
-      </select>
-    </div>
-    <div class="form-group">
-      <label>제품군</label>
-      <select id="f-ITEM_GROUP" onchange="_dlvRefreshMaxTonOpts()">
-        <option value="">선택</option>
-        ${skug05Opts}
-      </select>
-    </div>
-    <div class="form-group">
-      <label>납기시간 <span style="font-size:10px;color:var(--text3);font-weight:400">(몇 시까지 도착)</span></label>
-      <input id="f-DEADLINE_TIME" type="time" step="1800"
-        style="background:var(--surface2);border:1px solid var(--border);border-radius:5px;
-               color:var(--text);padding:6px 9px;font-size:12px;width:100%">
-    </div>
-    <div class="form-group">
-      <label>자동설정PLT</label>
-      <select id="f-AUTO_PLT">
-        <option value="">선택</option>
-        ${autoPltOpts}
-      </select>
-    </div>
-
-    <div class="form-group">
-      <label>최대진입높이</label>
-      <select id="f-MAX_HEIGHT">
-        <option value="">선택</option>
-        ${maxHOpts}
-      </select>
-    </div>
-    <div class="form-group form-col2">
-      <label>입차가능시간</label>
-      <div class="time-range">
-        <select id="f-INB_TIME_FROM1" style="flex:1;background:var(--surface2);border:1px solid var(--border);border-radius:5px;color:var(--text);padding:6px 9px;font-size:12px">
-          <option value="">시작시</option>
-          ${inbTimeOpts}
-        </select>
-        <span>~</span>
-        <select id="f-INB_TIME_TO1" style="flex:1;background:var(--surface2);border:1px solid var(--border);border-radius:5px;color:var(--text);padding:6px 9px;font-size:12px">
-          <option value="">종료시</option>
-          ${inbTimeOpts}
-        </select>
+  <div class="vhc-form-section">
+    <div class="vhc-form-sec-title">납품 조건</div>
+    <div class="vhc-form-grid">
+      ${sel('f-WAREKY','출하지점','')}
+      ${sel('f-AREA_CD','권역',regionOpts)}
+      ${sel('f-ROUTE_CD','유통경로',routeOpts)}
+      ${sel('f-ITEM_GROUP','제품군',skug05Opts,'onchange="_dlvRefreshMaxTonOpts()"')}
+      ${sel('f-MAX_TON','최대 진입톤수',carclassOpts)}
+      ${sel('f-MAX_HEIGHT','최대 진입높이',maxHOpts)}
+      <div class="vhc-fg"><label title="몇 시까지 도착해야 하는지">납기시간(도착)</label><input id="f-DEADLINE_TIME" type="time" step="1800"></div>
+      <div class="vhc-fg dlv-w2">
+        <label>입차가능시간</label>
+        <div class="dlv-time-range">
+          <select id="f-INB_TIME_FROM1"><option value="">시작시</option>${inbTimeOpts}</select>
+          <span>~</span>
+          <select id="f-INB_TIME_TO1"><option value="">종료시</option>${inbTimeOpts}</select>
+        </div>
       </div>
     </div>
-    <div class="form-group">
-      <label>최대톤수</label>
-      <select id="f-MAX_TON">
-        <option value="">선택 (최대 진입 차량톤수)</option>
-        ${carclassOpts}
-      </select>
-    </div>
+  </div>
 
-    <div class="form-group">
-      <label>동적거리(M) <span style="font-size:10px;color:var(--text3);font-weight:400">(동적 허용 거리)</span></label>
-      <input id="f-DYNAMIC_DIST_M" type="number" min="0" step="0.01" placeholder="예: 500 (미터)"
-        style="background:var(--surface2);border:1px solid var(--border);border-radius:5px;
-               color:var(--text);padding:6px 9px;font-size:12px;width:100%">
+  <div class="vhc-form-section">
+    <div class="vhc-form-sec-title">배차 설정</div>
+    <div class="vhc-form-grid">
+      ${yn('AUTO_ALLOC_YN','자동배차','대상','제외')}
+      ${yn('PRIORITY_YN','우선배차','우선','일반')}
+      ${yn('LTL_YN','혼적','허용','불가')}
+      ${yn('DYNAMIC_YN','동적배차','가능','불가')}
+      ${yn('FORKLIFT_YN','지게차','있음','없음')}
+      ${yn('HANDWORK_YN','수작업','필요','불필요')}
+      ${yn('SINGLE_ITEM_YN','단수조정품목','해당','미해당')}
+      ${yn('NY_TYPE','N/Y타입','Y','N')}
+      ${yn('DEL_YN','삭제여부','삭제','사용')}
+      ${num('f-DYNAMIC_DIST_M','동적 허용거리(m)','예: 500','0.01')}
+      ${sel('f-AUTO_PLT','자동설정 PLT',autoPltOpts)}
+      ${num('f-SINGLE_HEIGHT','단수조정높이','0.00','0.01')}
+      ${num('f-MIN_QTSIWH','최소납품수량(BOX/KG)','0.00','0.01')}
+      ${num('f-LATITUDE','위도(GPS)','37.xxxx','any')}
+      ${num('f-LONGITUDE','경도(GPS)','127.xxxx','any')}
     </div>
-
-    <div class="form-group">
-      <label>지게차여부</label>
-      <div class="yn-toggle" id="yn-FORKLIFT_YN">
-        <button class="yn-btn" onclick="setYN('FORKLIFT_YN','Y',this)">Y</button>
-        <button class="yn-btn" onclick="setYN('FORKLIFT_YN','N',this)">N</button>
-      </div>
-    </div>
-    <div class="form-group">
-      <label>수작업여부</label>
-      <div class="yn-toggle" id="yn-HANDWORK_YN">
-        <button class="yn-btn" onclick="setYN('HANDWORK_YN','Y',this)">Y</button>
-        <button class="yn-btn" onclick="setYN('HANDWORK_YN','N',this)">N</button>
-      </div>
-    </div>
-    <div class="form-group">
-      <label>자동배차여부</label>
-      <div class="yn-toggle" id="yn-AUTO_ALLOC_YN">
-        <button class="yn-btn" onclick="setYN('AUTO_ALLOC_YN','Y',this)">Y</button>
-        <button class="yn-btn" onclick="setYN('AUTO_ALLOC_YN','N',this)">N</button>
-      </div>
-    </div>
-    <div class="form-group">
-      <label>단수조정품목</label>
-      <div class="yn-toggle" id="yn-SINGLE_ITEM_YN">
-        <button class="yn-btn" onclick="setYN('SINGLE_ITEM_YN','Y',this)">Y</button>
-        <button class="yn-btn" onclick="setYN('SINGLE_ITEM_YN','N',this)">N</button>
-      </div>
-    </div>
-
-    <div class="form-group">
-      <label>N/Y타입</label>
-      <div class="yn-toggle" id="yn-NY_TYPE">
-        <button class="yn-btn" onclick="setYN('NY_TYPE','Y',this)">Y</button>
-        <button class="yn-btn" onclick="setYN('NY_TYPE','N',this)">N</button>
-      </div>
-    </div>
-    <div class="form-group">
-      <label>동적여부</label>
-      <div class="yn-toggle" id="yn-DYNAMIC_YN">
-        <button class="yn-btn" onclick="setYN('DYNAMIC_YN','Y',this)">Y</button>
-        <button class="yn-btn" onclick="setYN('DYNAMIC_YN','N',this)">N</button>
-      </div>
-    </div>
-    <div class="form-group">
-      <label>혼적여부</label>
-      <div class="yn-toggle" id="yn-LTL_YN">
-        <button class="yn-btn" onclick="setYN('LTL_YN','Y',this)">Y</button>
-        <button class="yn-btn" onclick="setYN('LTL_YN','N',this)">N</button>
-      </div>
-    </div>
-    <div class="form-group">
-      <label>우선배차여부</label>
-      <div class="yn-toggle" id="yn-PRIORITY_YN">
-        <button class="yn-btn" onclick="setYN('PRIORITY_YN','Y',this)">Y</button>
-        <button class="yn-btn" onclick="setYN('PRIORITY_YN','N',this)">N</button>
-      </div>
-    </div>
-
-    <div class="form-group">
-      <label>단수조정높이</label>
-      <input id="f-SINGLE_HEIGHT" type="number" placeholder="0.00" step="0.01">
-    </div>
-    <div class="form-group">
-      <label>최소납품수량(BOX/KG)</label>
-      <input id="f-MIN_QTSIWH" type="number" placeholder="0.00" step="0.01">
-    </div>
-    <div class="form-group">
-      <label>위도(GPS)</label>
-      <input id="f-LATITUDE" type="number" placeholder="37.xxxx" step="0.000001">
-    </div>
-    <div class="form-group">
-      <label>경도(GPS)</label>
-      <input id="f-LONGITUDE" type="number" placeholder="127.xxxx" step="0.000001">
-    </div>
-
-    <div class="form-group">
-      <label>삭제여부</label>
-      <div class="yn-toggle" id="yn-DEL_YN">
-        <button class="yn-btn" onclick="setYN('DEL_YN','Y',this)">Y</button>
-        <button class="yn-btn" onclick="setYN('DEL_YN','N',this)">N</button>
-      </div>
-    </div>
-
-  `;
+  </div>`;
 }
 
 function _dlvFillSelects() {
@@ -7546,25 +7315,12 @@ function _dlvFillSelects() {
 
 // Y/N 토글 버튼 상태 관리
 const _ynValues = {};
-function setYN(field, val, btn) {
-  _ynValues[field] = val;
-  const wrap = document.getElementById(`yn-${field}`);
-  if (!wrap) return;
-  wrap.querySelectorAll('.yn-btn').forEach(b => {
-    b.className = 'yn-btn';
-    if (b.textContent === val) b.classList.add(`on-${val}`);
-  });
+function setYN(field, val) {
+  _ynValues[field] = val || null;
+  document.querySelectorAll(`#yn-${field} .vhc-yn-btn`).forEach(b => b.classList.toggle('on', !!val && b.dataset.v === val));
 }
 function getYN(field) {
   return _ynValues[field] || null;
-}
-function initYN(field, val) {
-  if (val) setYN(field, val, null);
-  else {
-    _ynValues[field] = null;
-    const wrap = document.getElementById(`yn-${field}`);
-    if (wrap) wrap.querySelectorAll('.yn-btn').forEach(b => b.className = 'yn-btn');
-  }
 }
 
 let dlvSearchTimer = null;
@@ -7602,7 +7358,6 @@ function dlvToggleGridExpand() {
     //    전체 행을 상하로 볼 수 있게 한다(요청 2).
     //  · 하단 상세(등록/수정 폼)는 숨기지 않고 함께 표시하여 '행 클릭 → 하단 상세'가
     //    전체화면 상태에서도 그대로 보이게 한다(요청 3).
-    sec.classList.add('dlv-list-expanded');
     sec.style.flex = '1 1 auto'; sec.style.maxHeight = 'none';
     if (form) {
       // 상세 폼 유지(숨기지 않음) + 하단에 고정 높이 확보(:has 미지원 브라우저 대비 JS 직접 제어)
@@ -7615,7 +7370,6 @@ function dlvToggleGridExpand() {
     btn.textContent = '⛶ 원래대로'; btn.classList.add('active');
     if (hbtn) hbtn.style.display = '';
   } else {
-    sec.classList.remove('dlv-list-expanded');
     sec.style.flex = ''; sec.style.maxHeight = '';
     if (_dlvGridPx) { sec.style.flex = `0 0 ${_dlvGridPx}px`; sec.style.maxHeight = `${_dlvGridPx}px`; }
     if (form) {
@@ -7632,23 +7386,17 @@ function dlvToggleGridExpand() {
 }
 let _dlvGridHidden = false;
 function dlvToggleGridHide() {
+  // 제목 줄은 남기고 목록만 접는다(버튼까지 숨기면 다시 펼 수 없다)
   const sec  = document.getElementById('dlv-list-section');
   const rz   = document.getElementById('dlv-resizer');
   const btn  = document.getElementById('dlv-grid-hide-btn');
-  const ebtn = document.getElementById('dlv-grid-expand-btn');
   if (!sec) return;
+  if (_dlvExpanded) dlvToggleGridExpand();
   _dlvGridHidden = !_dlvGridHidden;
-  if (_dlvGridHidden) {
-    sec.style.display = 'none';
-    if (rz) rz.style.display = 'none';
-    btn.textContent = '▼ 그리드 표시'; btn.classList.add('active');
-    if (ebtn) ebtn.style.display = 'none';
-  } else {
-    sec.style.display = '';
-    if (rz) rz.style.display = '';
-    btn.textContent = '▲ 숨기기'; btn.classList.remove('active');
-    if (ebtn) ebtn.style.display = '';
-  }
+  sec.classList.toggle('grid-hidden', _dlvGridHidden);
+  if (rz) rz.style.display = _dlvGridHidden ? 'none' : '';
+  btn.textContent = _dlvGridHidden ? '▼ 목록 펼치기' : '▲ 숨기기';
+  btn.classList.toggle('active', _dlvGridHidden);
 }
 /* ── 납품처 드래그 리사이저 ── */
 (function() {
@@ -7713,7 +7461,7 @@ async function searchDelivery(page) {
   {
     const inp     = document.getElementById('dlv-s-ptnrky');
     const tagsEl  = document.getElementById('dlv-s-ptnrky-tags');
-    const tagMode = tagsEl && tagsEl.style.display !== 'none';
+    const tagMode = tagsEl?.style.display === 'flex';
     const direct  = (inp?.value || '').trim();
     if (!tagMode && !direct) {
       /* 태그모드 아니고 입력창 비었으면 이전 선택값 폐기 */
@@ -7776,13 +7524,10 @@ async function searchDelivery(page) {
   console.log('[searchDelivery] total=%d page=%d size=%d pages=%d rows=%d', total, pgNum, pgSz, pages, rows.length);
 
   dlvState.total = total;
-  const badge = document.getElementById('dlv-total-badge');
-  if (badge) badge.textContent = `총 ${fmtNum(total)}건`;
 
   // render 에 정규화된 data 객체를 전달
   const normalized = { total, page: pgNum, size: pgSz, pages, rows };
   renderDeliveryList(normalized);
-  renderDlvPagination(normalized);
 
   // ★ [조회 유지] 조회 완료 결과/검색조건을 캐시 → 탭 재진입 시 재조회 없이 복원
   dlvState.initialized = true;
@@ -7800,7 +7545,10 @@ function renderDeliveryList(data) {
 
   // data 자체가 없거나 rows 배열이 없는 경우 방어 처리
   const rows = Array.isArray(data?.rows) ? data.rows : [];
+  const cnt  = document.getElementById('dlv-list-count');
+  if (cnt) cnt.textContent = `${fmtNum(Number(data?.total) || rows.length)}건`;
   if (!rows.length) {
+    wrap._rows = rows;
     wrap.innerHTML = `<div class="empty-state"><div class="icon">📋</div><div>조회 결과가 없습니다</div></div>`;
     return;
   }
@@ -7809,17 +7557,17 @@ function renderDeliveryList(data) {
 
   // 납품처 리스트 컬럼 정의 (id, label, sortKey, defaultW)
   const _dlvColDefs = [
-    {id:'dlv-c0', label:'납품처코드', sk:'PTNRKY',    w: _dlvColW['dlv-c0']||100},
-    {id:'dlv-c1', label:'납품처명',   sk:'NAME01',    w: _dlvColW['dlv-c1']||160},
+    {id:'dlv-c0', label:'납품처코드', sk:'PTNRKY',    w: _dlvColW['dlv-c0']||110},
+    {id:'dlv-c1', label:'납품처명',   sk:'NAME01',    w: _dlvColW['dlv-c1']||200},
     {id:'dlv-c2', label:'출하지점',   sk:'WAREKY',    w: _dlvColW['dlv-c2']|| 90},
     {id:'dlv-c3', label:'제품군',     sk:'ITEM_GROUP',w: _dlvColW['dlv-c3']|| 80},
-    {id:'dlv-c4', label:'주소',       sk:'ADDR01',    w: _dlvColW['dlv-c4']||220},
+    {id:'dlv-c4', label:'주소',       sk:'ADDR01',    w: _dlvColW['dlv-c4']||300},
     {id:'dlv-c5', label:'권역',       sk:'AREA_CD',     w: _dlvColW['dlv-c5']|| 80},
-    {id:'dlv-c8', label:'납기시간',   sk:'DEADLINE_TIME', w: _dlvColW['dlv-c8']|| 72},
-    {id:'dlv-c9', label:'지게차',     sk:'FORKLIFT_YN', w: _dlvColW['dlv-c9']|| 56},
-    {id:'dlv-ca', label:'최대톤수',   sk:'MAX_TON',     w: _dlvColW['dlv-ca']|| 68},
-    {id:'dlv-c6', label:'TMS등록',    sk:'',            w: _dlvColW['dlv-c6']|| 72},
-    {id:'dlv-c7', label:'',           sk:'',            w: _dlvColW['dlv-c7']|| 56},
+    {id:'dlv-c8', label:'납기시간',   sk:'DEADLINE_TIME', w: _dlvColW['dlv-c8']|| 90, ctr:1},
+    {id:'dlv-c9', label:'지게차',     sk:'FORKLIFT_YN', w: _dlvColW['dlv-c9']|| 80, ctr:1},
+    {id:'dlv-ca', label:'최대톤수',   sk:'MAX_TON',     w: _dlvColW['dlv-ca']|| 90, ctr:1},
+    {id:'dlv-c6', label:'TMS등록',    sk:'',            w: _dlvColW['dlv-c6']|| 84, ctr:1},
+    {id:'dlv-c7', label:'',           sk:'',            w: _dlvColW['dlv-c7']|| 48, ctr:1},
   ];
   // colOrder 순서로 정렬 (드래그 후 순서 유지)
   const dlvColMap = Object.fromEntries(_dlvColDefs.map(c => [c.id, c]));
@@ -7833,7 +7581,7 @@ function renderDeliveryList(data) {
     const sortCls = isSortable ? `sort-th${isAsc?' sort-asc':isDesc?' sort-desc':''}` : '';
     const onDblClick = isSortable ? `ondblclick="dlvSortBy('${c.sk}')"` : '';
     const handle = c.id !== 'dlv-c7' ? `<span class="tbl-drag-handle" title="드래그하여 순서 변경">⠿</span>` : '';
-    return `<th data-rzid="${c.id}" data-colid="${c.id}" class="${sortCls}" style="width:${c.w}px;min-width:36px;"
+    return `<th data-rzid="${c.id}" data-colid="${c.id}" class="${sortCls}${c.ctr?' vhc-ctr':''}" style="width:${c.w}px;min-width:36px;"
       draggable="true"
       ondragstart="dlvColDragStart(event,'${c.id}')"
       ondragover="dlvColDragOver(event,'${c.id}')"
@@ -7851,30 +7599,32 @@ function renderDeliveryList(data) {
   const dlvColgroup = '<colgroup>' + dlvCols.map(c =>
     `<col id="dlv-col-${c.id}" style="width:${c.w}px">`).join('') + '</colgroup>';
 
-  let html = `<table class="dlv-list-table" id="dlv-list-table">
+  let html = `<table class="vhc-table dlv-list-table" id="dlv-list-table">
     ${dlvColgroup}
     <thead><tr>${dlvThHtml}</tr></thead><tbody>`;
 
+  const carclassMap = Object.fromEntries((dlvState.codes['TMS_CARCLASS10']||[]).map(o => [o.value, o.label]));
+  const areaMap = {};
+  (dlvState.codes['TMS_REGION']||[]).forEach(o => { areaMap[String(o.value).substring(0,2)] ??= o.desc2 || o.label; });
+
   rows.forEach((row, idx) => {
-    const isSelected = dlvState.selectedRow?.PTNRKY === row.PTNRKY;
-    const skuLabel   = skug05Map[row.ITEM_GROUP] || row.ITEM_GROUP || '';
-    const hasDtl     = row.HAS_DETAIL === 'Y';
-    // 너비는 <colgroup><col> 이 결정하므로 td 에는 개별 width 를 주지 않는다.
-    //  (table-layout:fixed 에서 col 과 td width 가 충돌하면 리사이즈가 부정확해짐)
-    const dw = () => '';
-    // colOrder 순서대로 td 생성
+    const isSelected = _dlvSameRow(dlvState.selectedRow, row);
+    const addr = [row.ADDR01, row.ADDR02].filter(Boolean).join(' ');
+    const td   = (v, t) => `<td${t ? ` title="${t}"` : ''}>${v || '-'}</td>`;
+    const ctr  = v => `<td style="text-align:center">${v || '-'}</td>`;
+    // colOrder 순서대로 td 생성. 너비는 <colgroup><col> 이 결정하므로 td 에는 width 를 주지 않는다.
     const _dlvTdMap = {
-      'dlv-c0': `<td style="${dw('dlv-c0',100)}color:var(--warning);font-family:monospace;font-weight:600" title="${row.PTNRKY}">${row.PTNRKY}</td>`,
-      'dlv-c1': `<td style="${dw('dlv-c1',160)}font-weight:600" title="${row.NAME01||''}">${row.NAME01||'-'}</td>`,
-      'dlv-c2': `<td style="${dw('dlv-c2',90)}color:var(--text3)">${row.WAREKY||'-'}</td>`,
-      'dlv-c3': `<td style="${dw('dlv-c3',80)}">${skuLabel?`<span style="font-size:10px;background:var(--surface2);padding:1px 6px;border-radius:3px">${skuLabel}</span>`:'-'}</td>`,
-      'dlv-c4': `<td style="${dw('dlv-c4',220)}color:var(--text3)" title="${(row.ADDR01||'')+' '+(row.ADDR02||'')}">${(row.ADDR01||'')+(row.ADDR02?' '+row.ADDR02:'')||'-'}</td>`,
-      'dlv-c5': `<td style="${dw('dlv-c5',80)}">${row.AREA_CD||'-'}</td>`,
-      'dlv-c8': `<td style="${dw('dlv-c8',72)}text-align:center;font-family:monospace;font-weight:600;color:${row.DEADLINE_TIME?'var(--warning)':'var(--text3)'}">${row.DEADLINE_TIME||'-'}</td>`,
-      'dlv-c9': `<td style="${dw('dlv-c9',56)}text-align:center">${row.FORKLIFT_YN==='Y'?'<span style="color:var(--success);font-weight:700">Y</span>':row.FORKLIFT_YN==='N'?'<span style="color:var(--text3)">N</span>':'-'}</td>`,
-      'dlv-ca': (() => { const carclassMap = Object.fromEntries((dlvState.codes['TMS_CARCLASS10']||[]).map(o=>[o.value,o.label])); const lbl = row.MAX_TON ? (carclassMap[row.MAX_TON]||row.MAX_TON) : '-'; return `<td style="${dw('dlv-ca',68)}text-align:center;font-weight:600;color:${row.MAX_TON?'var(--primary)':'var(--text3)'}">${lbl}</td>`; })(),
-      'dlv-c6': `<td style="${dw('dlv-c6',72)}text-align:center">${hasDtl?'<span class="badge-reg">등록</span>':'<span class="badge-none">미등록</span>'}</td>`,
-      'dlv-c7': `<td style="${dw('dlv-c7',56)}text-align:center;padding:3px"><button class="row-del-btn" title="삭제" onclick="event.stopPropagation();dlvDeleteRow('${row.PTNRKY}','${row.PTNRTY||'CT'}','${row.OWNRKY||'KN'}')">🗑</button></td>`,
+      'dlv-c0': td(row.PTNRKY, row.PTNRKY),
+      'dlv-c1': td(row.NAME01, row.NAME01),
+      'dlv-c2': td(row.WAREKY),
+      'dlv-c3': td(skug05Map[row.ITEM_GROUP] || row.ITEM_GROUP),
+      'dlv-c4': td(addr, addr),
+      'dlv-c5': td(areaMap[row.AREA_CD] || row.AREA_CD),
+      'dlv-c8': ctr(row.DEADLINE_TIME),
+      'dlv-c9': ctr({Y:'있음', N:'없음'}[row.FORKLIFT_YN]),
+      'dlv-ca': ctr(carclassMap[row.MAX_TON] || row.MAX_TON),
+      'dlv-c6': ctr(_dlvStateBadge(row)),
+      'dlv-c7': `<td style="text-align:center;padding:3px"><button class="row-del-btn" title="삭제" onclick="event.stopPropagation();dlvDeleteRow(${idx})">🗑</button></td>`,
     };
     html += `<tr class="${isSelected?'selected':''}" onclick="selectDeliveryRow(${idx},this)" data-idx="${idx}">`
       + dlvCols.map(c => _dlvTdMap[c.id]||'').join('')
@@ -7885,14 +7635,23 @@ function renderDeliveryList(data) {
   wrap.innerHTML = html;
   wrap._rows = rows;
 
-  // 이전 선택 행 복원
-  if (dlvState.selectedRow) {
-    const idx = rows.findIndex(r => r.PTNRKY === dlvState.selectedRow.PTNRKY);
-    if (idx >= 0) {
-      const tr = wrap.querySelector(`tr[data-idx="${idx}"]`);
-      if (tr) tr.classList.add('selected');
-    }
-  }
+}
+
+/* 같은 납품처가 출하지점별로 여러 행일 수 있어 출하지점까지 비교한다 */
+function _dlvSameRow(a, b) {
+  return !!a && !!b && a.PTNRKY === b.PTNRKY && a.OWNRKY === b.OWNRKY && (a.WAREKY||'') === (b.WAREKY||'');
+}
+/* TMS 설정 상태: 등록 / 미등록 / 삭제 */
+function _dlvStateBadge(row) {
+  if (row.HAS_DETAIL !== 'Y') return '<span class="vhc-badge none">미등록</span>';
+  return row.DEL_YN === 'Y' ? '<span class="vhc-badge use-n">삭제</span>' : '<span class="vhc-badge reg">등록</span>';
+}
+function _dlvSetFormTitle(row) {
+  const el = document.getElementById('dlv-form-title');
+  if (!el) return;
+  el.textContent = row ? `납품처 수정 — ${row.PTNRKY}${row.NAME01 ? ` ${row.NAME01}` : ''}` : '납품처 상세';
+  el.insertAdjacentHTML('beforeend', row ? `<span class="dlv-state">${_dlvStateBadge(row)}</span>`
+                                         : '<span class="vhc-hint dlv-state">목록에서 납품처를 선택하세요</span>');
 }
 
 /* 납품처 리스트 정렬 */
@@ -7907,34 +7666,26 @@ function dlvSortBy(col) {
   searchDelivery();
 }
 
-/* 납품처 행 삭제 */
-async function dlvDeleteRow(ptnrky, ptnrty, ownrky) {
-  if (!confirm(`납품처 [${ptnrky}]의 TMS 배송 정보를 삭제(DEL_YN=Y) 처리하시겠습니까?`)) return;
+/* 납품처 TMS 설정 삭제 — 목록의 휴지통과 폼의 [삭제] 버튼이 함께 쓴다.
+   자료는 남기고 삭제여부만 '삭제'로 바꾼다. 거래처(BZPTN)는 WMS 자료라 목록에 그대로 남는다. */
+async function _dlvDelete(row) {
+  if (row.HAS_DETAIL !== 'Y') { showToast('TMS 설정이 등록되지 않은 납품처라 삭제할 내용이 없습니다'); return; }
+  if (row.DEL_YN === 'Y')     { showToast('이미 삭제된 납품처입니다'); return; }
+  if (!confirm(`납품처 [${row.PTNRKY}]${row.NAME01 ? ` ${row.NAME01}` : ''} 의 TMS 설정을 삭제하시겠습니까?\n\n거래처는 목록에 그대로 남고, TMS등록 칸이 '삭제'로 표시됩니다.`)) return;
   try {
-    const res  = await fetch('/api/delivery/delete', {
-      method:'POST', headers:{'Content-Type':'application/json'},
-      body: JSON.stringify({PTNRKY: ptnrky, PTNRTY: ptnrty, OWNRKY: ownrky}),
-    });
-    const data = await res.json();
-    if (data.error) { showToast('삭제 실패: ' + data.error); return; }
-    showToast(`✅ [${ptnrky}] 삭제 처리 완료`);
-    if (dlvState.selectedRow?.PTNRKY === ptnrky) dlvState.selectedRow = null;
-    await searchDelivery();
-  } catch(e) { showToast('오류: ' + e.message); }
+    await _postJson('/api/delivery/delete', { PTNRKY: row.PTNRKY, PTNRTY: row.PTNRTY||'CT', OWNRKY: row.OWNRKY||'KN', WAREKY: row.WAREKY||'' });
+  } catch(e) { showToast('삭제 실패: ' + e.message); return; }
+  showToast(`✅ 납품처 [${row.PTNRKY}] 삭제 완료`);
+  if (_dlvSameRow(dlvState.selectedRow, row)) dlvResetForm();
+  await searchDelivery();
 }
-
-function renderDlvPagination(data) {
-  // 페이지 분할 없이 전건을 한 번에 조회하므로 페이지 버튼은 표시하지 않고
-  // "전체 N건 (전체 조회)" 요약 정보만 노출한다.
-  const pg = document.getElementById('dlv-pg');
-  if (!pg) return;
-  const total = Number(data.total) || 0;
-  const shown = Array.isArray(data.rows) ? data.rows.length : total;
-  pg.innerHTML = `
-    <div style="font-size:11px;color:var(--text3)">
-      총 <strong>${fmtNum(total)}</strong>건 &nbsp;|&nbsp; 전체 ${fmtNum(shown)}행 조회
-    </div>
-    <div style="font-size:10px;color:var(--text3)">전체 조회 (페이지 분할 없음)</div>`;
+function dlvDeleteRow(idx) {
+  const row = document.getElementById('dlv-list-wrap')?._rows?.[idx];
+  if (row) return _dlvDelete(row);
+}
+function dlvDelete() {
+  if (!dlvState.selectedRow) { showToast('삭제할 납품처를 목록에서 먼저 선택하세요'); return; }
+  return _dlvDelete(dlvState.selectedRow);
 }
 
 async function selectDeliveryRow(idx, tr) {
@@ -7946,18 +7697,24 @@ async function selectDeliveryRow(idx, tr) {
   const row  = wrap._rows[idx];
   dlvState.selectedRow = row;
 
-  // 상세 조회
-  const res  = await fetch(`/api/delivery/detail/${row.PTNRKY}?ptnrty=${row.PTNRTY||'CT'}&ownrky=${row.OWNRKY||'KN'}`);
-  const raw  = await res.json();
-  if (!raw || raw.success === false) { showToast(raw?.message || '상세 조회 오류'); return; }
-
-  // ApiResponse 래퍼 언래핑: {success, data:{bzptn,detail}} → data
-  const data = ('data' in raw && raw.data !== null && raw.data !== undefined) ? raw.data : raw;
+  // 상세 조회. 실패하면 폼을 비워 다른 납품처 값이 남아 저장되는 일을 막는다.
+  let data;
+  try {
+    const qs  = new URLSearchParams({ ptnrty: row.PTNRTY||'CT', ownrky: row.OWNRKY||'KN' });
+    if (row.HAS_DETAIL === 'Y') qs.set('wareky', row.WAREKY||'');
+    const res = await fetch(`/api/delivery/detail/${encodeURIComponent(row.PTNRKY)}?${qs}`);
+    const raw = await res.json();
+    if (!raw || raw.success === false) throw new Error(raw?.message || '서버 오류');
+    data = raw.data ?? raw;
+  } catch(e) {
+    if (dlvState.selectedRow === row) { dlvResetForm(); showToast('상세 조회 실패: ' + e.message); }
+    return;
+  }
+  if (dlvState.selectedRow !== row) return;   // 그사이 다른 행을 선택했으면 무시
 
   dlvState.mode = 'edit';
-  const titleEl = document.getElementById('dlv-form-title');
-  if (titleEl) titleEl.textContent = `✏️ 납품처 수정 — ${row.PTNRKY} (${row.NAME01||''})`;
-
+  dlvState.loadedWareky = data.detail ? (data.detail.WAREKY || '') : null;
+  _dlvSetFormTitle(row);
   fillDeliveryForm(data);
 
   // 전체화면(리스트 확대) 모드에서 행을 클릭하면 하단 상세가 화면에 보이도록 스크롤 이동(요청 3)
@@ -7982,7 +7739,12 @@ function fillDeliveryForm(data) {
   const setSel = (id, v) => {
     const el = document.getElementById(id);
     if (!el) return;
+    el.querySelectorAll('option[data-extra]').forEach(o => o.remove());
     el.value = v || '';
+    // 공통코드에 없는 값이면 그대로 보여 준다(빈칸으로 두면 저장할 때 지워진다)
+    if (v && el.value !== String(v)) {
+      const o = new Option(v, v, true, true); o.dataset.extra = '1'; el.add(o);
+    }
   };
 
   // 거래처 기본정보 (읽기전용)
@@ -7997,9 +7759,8 @@ function fillDeliveryForm(data) {
   setVal('f-PTNRTY', b.PTNRTY || 'CT');
 
   // TMS 상세 (편집 가능) — setVal / setSel 모두 이미 정의됨
-  setVal('f-WAREKY',       d.WAREKY);
-  setVal('f-AREA_CD',      d.AREA_CD);
-  setVal('f-MAX_BOX_QTY',  d.MAX_BOX_QTY);
+  setSel('f-WAREKY',       d.WAREKY);
+  setSel('f-AREA_CD',      d.AREA_CD);
   // f-MAX_TON은 제품군(f-ITEM_GROUP)에 따라 옵션이 달라지므로 제품군 설정 이후에 처리(아래 참조)
   setVal('f-DYNAMIC_DIST_M', d.DYNAMIC_DIST_M);
   setVal('f-SINGLE_HEIGHT',d.SINGLE_HEIGHT);
@@ -8014,59 +7775,56 @@ function fillDeliveryForm(data) {
   (function(){
     const tonEl = document.getElementById('f-MAX_TON');
     if (tonEl) {
-      tonEl.innerHTML = '<option value="">선택 (최대 진입 차량톤수)</option>' +
+      tonEl.innerHTML = '<option value="">선택</option>' +
                         _dlvBuildMaxTonOpts(d.ITEM_GROUP || '', d.MAX_TON || '');
-      tonEl.value = d.MAX_TON || '';
+      setSel('f-MAX_TON', d.MAX_TON);
     }
   })();
-  setSel('f-UNLOAD_TIME',    d.UNLOAD_TIME != null ? String(d.UNLOAD_TIME) : '');
   setVal('f-DEADLINE_TIME', d.DEADLINE_TIME || '');
   // AUTO_PLT: DB값이 REAL일 수도 있고 '01'~'24' 문자열일 수도 있음 → TMS_AUTOPLT value(01~24) 형식으로 정규화
   (function(){
     const v = d.AUTO_PLT;
-    if (v == null || v === '') return;
+    if (v == null || v === '') { setSel('f-AUTO_PLT', ''); return; }
     // 정수 혹은 실수 → 정수 변환 후 2자리 패딩, 문자열이면 그대로 시도
     const num = parseInt(v, 10);
     const code = !isNaN(num) ? String(num).padStart(2, '0') : String(v);
-    const sel = document.getElementById('f-AUTO_PLT');
-    if (sel) sel.value = code;
+    setSel('f-AUTO_PLT', code);
   })();
-  setSel('f-MAX_HEIGHT',     d.MAX_HEIGHT ? 'H'+String(Math.round(d.MAX_HEIGHT)).padStart(3,'0') : '');
+  const hCode = d.MAX_HEIGHT ? 'H'+String(d.MAX_HEIGHT).padStart(3,'0') : '';
+  setSel('f-MAX_HEIGHT', (dlvState.codes['TMS_MAXHEIGHT']||[]).some(o => o.value === hCode) ? hCode : d.MAX_HEIGHT);
   setSel('f-INB_TIME_FROM1', d.INB_TIME_FROM1);
   setSel('f-INB_TIME_TO1',   d.INB_TIME_TO1);
 
   // Y/N 토글
   ['FORKLIFT_YN','HANDWORK_YN','AUTO_ALLOC_YN','SINGLE_ITEM_YN',
    'NY_TYPE','DYNAMIC_YN','LTL_YN','PRIORITY_YN','DEL_YN'].forEach(f => {
-    initYN(f, d[f]);
+    setYN(f, d[f]);
   });
 
   // 스크롤 상단으로
-  const detailSec = document.getElementById('dlv-detail-section');
-  if (detailSec) detailSec.scrollTop = 0;
+  const inner = document.getElementById('dlv-form-inner');
+  if (inner) inner.scrollTop = 0;
 }
 
 function dlvResetForm() {
   dlvState.selectedRow = null;
+  dlvState.loadedWareky = null;
   dlvState.mode = 'new';
-  const titleEl = document.getElementById('dlv-form-title');
-  if (titleEl) titleEl.textContent = '📝 납품처 등록';
+  _dlvSetFormTitle();
 
-  ['f-PTNRKY','f-NAME01','f-NAME02','f-ADDR01','f-ADDR02','f-TELN01','f-FAXTL1',
-   'f-EMAIL1','f-WAREKY','f-AREA_CD','f-MAX_BOX_QTY','f-SINGLE_HEIGHT','f-MAX_TON',
+  ['f-PTNRKY','f-PTNRTY','f-NAME01','f-NAME02','f-ADDR01','f-ADDR02','f-TELN01','f-FAXTL1',
+   'f-EMAIL1','f-WAREKY','f-AREA_CD','f-SINGLE_HEIGHT','f-MAX_TON',
    'f-DYNAMIC_DIST_M','f-MIN_QTSIWH','f-LATITUDE','f-LONGITUDE'].forEach(id => {
     const el = document.getElementById(id);
     if (el) el.value = '';
   });
-  const elPtnrty = document.getElementById('f-PTNRTY');
-  if (elPtnrty) elPtnrty.value = 'CT';
-  ['f-ROUTE_CD','f-ITEM_GROUP','f-UNLOAD_TIME','f-AUTO_PLT',
+  ['f-ROUTE_CD','f-ITEM_GROUP','f-AUTO_PLT',
    'f-MAX_HEIGHT','f-INB_TIME_FROM1','f-INB_TIME_TO1','f-DEADLINE_TIME'].forEach(id => {
     const el = document.getElementById(id);
     if (el) el.value = '';
   });
   ['FORKLIFT_YN','HANDWORK_YN','AUTO_ALLOC_YN','SINGLE_ITEM_YN',
-   'NY_TYPE','DYNAMIC_YN','LTL_YN','PRIORITY_YN','DEL_YN'].forEach(f => initYN(f, null));
+   'NY_TYPE','DYNAMIC_YN','LTL_YN','PRIORITY_YN','DEL_YN'].forEach(f => setYN(f, null));
 
   // 리스트 선택 해제
   document.querySelectorAll('.dlv-list-table tbody tr').forEach(r => r.classList.remove('selected'));
@@ -8113,16 +7871,18 @@ async function dlvSave() {
 
   // MAX_HEIGHT 코드 → 수치 변환
   const maxHVal = document.getElementById('f-MAX_HEIGHT')?.value || '';
-  const maxHNum = maxHVal ? parseInt(maxHVal.replace('H',''), 10) : null;
+  const maxHNum = maxHVal ? parseFloat(maxHVal.replace('H','')) : null;
+  // 숫자칸: 빈칸은 null, 0 은 0 그대로
+  const num = id => { const v = document.getElementById(id)?.value; return v ? Number(v) : null; };
 
   const payload = {
     ptnrky:        ptnrky,
     ptnrty:        document.getElementById('f-PTNRTY')?.value || 'CT',
-    ownrky:        'KN',
+    ownrky:        dlvState.selectedRow?.OWNRKY || 'KN',
+    origWareky:    dlvState.loadedWareky,   // 불러온 행의 출하지점(미등록이면 null → 신규 등록)
     wareky:        document.getElementById('f-WAREKY')?.value || '',
     routeCd:       document.getElementById('f-ROUTE_CD')?.value || null,
     itemGroup:     document.getElementById('f-ITEM_GROUP')?.value || null,
-    unloadTime:    parseInt(document.getElementById('f-UNLOAD_TIME')?.value)||null,
     deadlineTime:  (document.getElementById('f-DEADLINE_TIME')?.value || '').trim() || null,
     inbTimeFrom1:  document.getElementById('f-INB_TIME_FROM1')?.value || null,
     inbTimeTo1:    document.getElementById('f-INB_TIME_TO1')?.value || null,
@@ -8131,38 +7891,27 @@ async function dlvSave() {
     forkliftYn:    getYN('FORKLIFT_YN'),
     handworkYn:    getYN('HANDWORK_YN'),
     autoPlt:       document.getElementById('f-AUTO_PLT')?.value || null,
-    maxBoxQty:     parseInt(document.getElementById('f-MAX_BOX_QTY')?.value)||null,
     maxTon:        (document.getElementById('f-MAX_TON')?.value || '').trim() || null,
-    dynamicDistM:  parseFloat(document.getElementById('f-DYNAMIC_DIST_M')?.value) || null,
+    dynamicDistM:  num('f-DYNAMIC_DIST_M'),
     autoAllocYn:   getYN('AUTO_ALLOC_YN'),
     singleItemYn:  getYN('SINGLE_ITEM_YN'),
     nyType:        getYN('NY_TYPE'),
-    singleHeight:  parseFloat(document.getElementById('f-SINGLE_HEIGHT')?.value)||null,
+    singleHeight:  num('f-SINGLE_HEIGHT'),
     // 동적여부 미체크(미설정) 시 기본값 'Y' — 요구사항: 동적여부 미체크 거래처는 Y로 설정.
     // (PS 자동배차 동적 그룹핑에서 'N'만 명시적 제외, Y/미설정은 동적 후보)
     dynamicYn:     getYN('DYNAMIC_YN') || 'Y',
     ltlYn:         getYN('LTL_YN'),
     priorityYn:    getYN('PRIORITY_YN'),
-    minQtsiwh:     parseFloat(document.getElementById('f-MIN_QTSIWH')?.value)||null,
-    latitude:      parseFloat(document.getElementById('f-LATITUDE')?.value)||null,
-    longitude:     parseFloat(document.getElementById('f-LONGITUDE')?.value)||null,
+    minQtsiwh:     num('f-MIN_QTSIWH'),
+    latitude:      num('f-LATITUDE'),
+    longitude:     num('f-LONGITUDE'),
     delYn:         getYN('DEL_YN') || 'N',   // 미선택 시 기본값 N
   };
 
   try {
-    const res  = await fetch('/api/delivery/save', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body:    JSON.stringify(payload),
-    });
-    const raw  = await res.json();
-    if (!raw || raw.success === false) {
-      showToast('저장 실패: ' + (raw?.message || '서버 오류'));
-      return;
-    }
-    // ApiResponse 래퍼 언래핑: {success, data:{ok, action}} → data
-    const data = ('data' in raw && raw.data !== null && raw.data !== undefined) ? raw.data : raw;
-    showToast(data.action === 'created' ? '✅ 납품처 상세 등록 완료' : '✅ 납품처 상세 수정 완료');
+    const data = await _postJson('/api/delivery/save', payload);
+    dlvState.loadedWareky = payload.wareky;
+    showToast(data.action === 'created' ? '✅ 납품처 설정 등록 완료' : '✅ 납품처 설정 수정 완료');
 
     /* 제약조건 화면(동적 제약·통합 제약) 캐시 동기화:
        납품처 관리에서 저장한 DYNAMIC_YN / DYNAMIC_DIST_M 을 이미 로드된 캐시에도
@@ -8173,20 +7922,16 @@ async function dlvSave() {
 
     // 리스트 새로고침
     await searchDelivery();
-    // 저장된 행 재선택
-    const wrap = document.getElementById('dlv-list-wrap');
-    if (wrap?._rows) {
-      const idx = wrap._rows.findIndex(r => r.PTNRKY === ptnrky);
-      if (idx >= 0) {
-        const tr = wrap.querySelector(`tr[data-idx="${idx}"]`);
-        if (tr) {
-          tr.classList.add('selected');
-          dlvState.selectedRow = wrap._rows[idx];
-        }
-      }
+    // 저장된 행 재선택 (목록의 최신 값으로)
+    const rows = document.getElementById('dlv-list-wrap')?._rows || [];
+    const idx  = rows.findIndex(r => _dlvSameRow(r, { PTNRKY: ptnrky, OWNRKY: payload.ownrky, WAREKY: payload.wareky }));
+    if (idx >= 0) {
+      dlvState.selectedRow = rows[idx];
+      document.querySelector(`#dlv-list-wrap tr[data-idx="${idx}"]`)?.classList.add('selected');
+      _dlvSetFormTitle(rows[idx]);
     }
   } catch(e) {
-    showToast('오류: ' + e.message);
+    showToast('저장 실패: ' + e.message);
   }
 }
 
@@ -9339,23 +9084,17 @@ function vhcToggleGridExpand() {
 }
 let _vhcGridHidden = false;
 function vhcToggleGridHide() {
+  // 제목 줄은 남기고 목록만 접는다(버튼까지 숨기면 다시 펼 수 없다)
   const sec  = document.getElementById('vhc-list-box');
   const rz   = document.getElementById('vhc-resizer');
   const btn  = document.getElementById('vhc-grid-hide-btn');
-  const ebtn = document.getElementById('vhc-grid-expand-btn');
   if (!sec) return;
+  if (_vhcExpanded) vhcToggleGridExpand();
   _vhcGridHidden = !_vhcGridHidden;
-  if (_vhcGridHidden) {
-    sec.style.display = 'none';
-    if (rz) rz.style.display = 'none';
-    btn.textContent = '▼ 그리드 표시'; btn.classList.add('active');
-    if (ebtn) ebtn.style.display = 'none';
-  } else {
-    sec.style.display = '';
-    if (rz) rz.style.display = '';
-    btn.textContent = '▲ 숨기기'; btn.classList.remove('active');
-    if (ebtn) ebtn.style.display = '';
-  }
+  sec.classList.toggle('grid-hidden', _vhcGridHidden);
+  if (rz) rz.style.display = _vhcGridHidden ? 'none' : '';
+  btn.textContent = _vhcGridHidden ? '▼ 목록 펼치기' : '▲ 숨기기';
+  btn.classList.toggle('active', _vhcGridHidden);
 }
 (function() {
   let _vdrag = false, _vstartY = 0, _vstartH = 0;
@@ -9607,8 +9346,8 @@ function vhcSortBy(col) {
   searchVehicle();
 }
 
-/* 차량관리 저장·삭제 요청. 서버가 실패를 알리면 그 사유로 예외를 던진다(실패 응답: {success:false, message}). */
-async function _vhcPost(url, body) {
+/* 저장·삭제 요청(차량관리·납품처 관리 공용). 서버가 실패를 알리면 그 사유로 예외를 던진다(실패 응답: {success:false, message}). */
+async function _postJson(url, body) {
   const res  = await fetch(url, { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(body) });
   const data = await res.json().catch(() => null);
   if (!res.ok || !data || data.error || data.success === false || data.ok === false)
@@ -9621,7 +9360,7 @@ async function _vhcDeleteVehicle(row) {
   if (row.DEL_YN === 'Y') { showToast('이미 삭제된 차량입니다'); return; }
   if (!confirm(`차량 [${row.VEHICLE_NO}]${row.DRIVER_NAME ? ` ${row.DRIVER_NAME}` : ''} 을(를) 삭제하시겠습니까?\n\n삭제한 차량은 검색조건의 삭제여부를 '삭제'로 바꾸면 볼 수 있습니다.`)) return;
   try {
-    await _vhcPost('/api/vehicle/delete', { VEHICLE_NO: row.VEHICLE_NO, OWNRKY: row.OWNRKY ?? 'KN' });
+    await _postJson('/api/vehicle/delete', { VEHICLE_NO: row.VEHICLE_NO, OWNRKY: row.OWNRKY ?? 'KN' });
   } catch(e) { showToast('삭제 실패: ' + e.message); return; }
   showToast(`✅ 차량 [${row.VEHICLE_NO}] 삭제 완료`);
   if (vhcState.selectedRow?.VEHICLE_NO === row.VEHICLE_NO) vhcNewForm();
@@ -9811,7 +9550,7 @@ async function vhcSave() {
   };
 
   try {
-    const data = await _vhcPost('/api/vehicle/save', payload);
+    const data = await _postJson('/api/vehicle/save', payload);
 
     // ── 고정차량(FIX_YN='Y')인 경우 차량 사양 저장 (CMCDVL=차량번호) ──────────────
     //   사용자가 입력한 값만 저장(확인1). 고정차량이 아니면 호출하지 않음 → 기존 동작 유지.
@@ -26766,7 +26505,7 @@ function _dlvPtnrSwitchToTagMode() {
 function _dlvPtnrSwitchToInputMode(val) {
   const inp  = document.getElementById('dlv-s-ptnrky');
   const tags = document.getElementById('dlv-s-ptnrky-tags');
-  if (tags) { tags.style.display = 'none'; }
+  if (tags) { tags.style.display = ''; }
   if (inp)  { inp.style.display = ''; inp.value = val || ''; }
 }
 
@@ -26781,26 +26520,16 @@ function _dlvPtnrRefreshTags() {
 /* 태그 UI(개수 뱃지) 갱신 */
 function _dlvPtnrRefreshTagsUI() {
   const wrap = document.getElementById('dlv-s-ptnrky-tags');
-  const ph   = document.getElementById('dlv-s-ptnrky-placeholder');
   if (!wrap) return;
   const sel = window._dlvPtnrSelected;
-  [...wrap.children].forEach(c => { if (c !== ph) c.remove(); });
-  if (sel.length === 0) { if (ph) ph.style.display = ''; return; }
-  if (ph) ph.style.display = 'none';
-  const badge = document.createElement('span');
-  badge.style.cssText = 'display:inline-flex;align-items:center;gap:4px;padding:2px 10px;' +
-    'border-radius:10px;background:var(--primary);color:#fff;font-size:11px;font-weight:600;' +
-    'white-space:nowrap;cursor:pointer;';
-  badge.title = sel.join(', ');
-  badge.innerHTML = `🏢 ${sel.length}건 <span style="cursor:pointer;font-size:12px;margin-left:2px;" onclick="event.stopPropagation();clearDlvPtnrTags();">✕</span>`;
-  badge.onclick = () => openDlvPtnrPopup();
-  wrap.appendChild(badge);
+  wrap.innerHTML = sel.length ? `<span class="dlv-ptnr-badge" onclick="openDlvPtnrPopup()">납품처 ${sel.length}건 선택</span>` : '';
+  if (sel.length) wrap.firstChild.title = sel.join(', ');
 }
 
 /* 입력 중 실시간: 태그모드 아닌 상태에서 완전히 비우면 선택배열도 즉시 초기화 */
 function _dlvPtnrInputChange(val) {
   const tags = document.getElementById('dlv-s-ptnrky-tags');
-  const isTagMode = tags && tags.style.display !== 'none';
+  const isTagMode = tags?.style.display === 'flex';
   if (!isTagMode && (val == null || val.trim() === '')) {
     window._dlvPtnrSelected = [];
   }

@@ -137,12 +137,4 @@ public class BzptnDetail {
 
     @Column(name = "LMOUSR", length = 20)
     private String lmousr;
-
-    /** 소프트 삭제 */
-    public void delete(String lmodat, String lmotim, String lmousr) {
-        this.delYn  = "Y";
-        this.lmodat = lmodat;
-        this.lmotim = lmotim;
-        this.lmousr = lmousr;
-    }
 }

@@ -26,8 +26,8 @@ public enum ErrorCode {
     VEHICLE_NOT_FOUND    ("V404", "차량 정보를 찾을 수 없습니다."),
     CARTYPE_DUPLICATE    ("V409", "이미 등록된 차종입니다."),
 
-    // ── 납품문서(delivery) ────────────────────────
-    DELIVERY_NOT_FOUND   ("L404", "납품문서를 찾을 수 없습니다."),
+    // ── 납품처(delivery) ─────────────────────────
+    DELIVERY_NOT_FOUND   ("L404", "납품처 정보를 찾을 수 없습니다."),
 
     // ── 배차제약(dispatch-config) ─────────────────
     OBJECTIVE_NOT_FOUND  ("C404", "목적식을 찾을 수 없습니다."),

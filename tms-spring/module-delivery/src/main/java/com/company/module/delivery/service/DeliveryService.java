@@ -1,9 +1,7 @@
 package com.company.module.delivery.service;
 
 import com.company.module.delivery.dto.*;
-import com.company.module.delivery.entity.wms.BzptnDetail;
 import com.company.module.delivery.entity.tms.RouteCost;
-import com.company.module.delivery.repository.wms.BzptnDetailRepository;
 import com.company.module.delivery.repository.tms.RouteCostRepository;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -36,7 +34,6 @@ import java.util.*;
 @Transactional(readOnly = true, transactionManager = "tmsTransactionManager")
 public class DeliveryService {
 
-    private final BzptnDetailRepository bzptnDetailRepo;
     private final RouteCostRepository   routeCostRepo;
     /** WMS Oracle — CMCDV(공통코드) 조회 전용 */
     private final JdbcTemplate          wmsJdbc;
@@ -46,10 +43,8 @@ public class DeliveryService {
     private EntityManager tmsEm;
 
     public DeliveryService(
-            BzptnDetailRepository bzptnDetailRepo,
             RouteCostRepository   routeCostRepo,
             @Qualifier("wmsJdbcTemplate") JdbcTemplate wmsJdbc) {
-        this.bzptnDetailRepo = bzptnDetailRepo;
         this.routeCostRepo   = routeCostRepo;
         this.wmsJdbc         = wmsJdbc;
     }
@@ -63,14 +58,18 @@ public class DeliveryService {
         = new java.util.concurrent.ConcurrentHashMap<>();
 
     /** KNRAWMS.BZPTN_DETAIL 에 해당 컬럼이 존재하는지 감지(캐싱). 실패 시 미존재로 간주. */
-    private boolean hasCol(String colName) {
-        Boolean cached = colExistsCache.get(colName);
+    private boolean hasCol(String colName) { return hasCol("BZPTN_DETAIL", colName); }
+
+    private boolean hasCol(String table, String colName) {
+        String key = table + "." + colName;
+        Boolean cached = colExistsCache.get(key);
         if (cached != null) return cached;
         boolean exists = false;
         try {
             Object cnt = tmsEm.createNativeQuery(
                 "SELECT COUNT(*) FROM ALL_TAB_COLUMNS " +
-                "WHERE OWNER='KNRAWMS' AND TABLE_NAME='BZPTN_DETAIL' AND COLUMN_NAME=:col")
+                "WHERE OWNER='KNRAWMS' AND TABLE_NAME=:tbl AND COLUMN_NAME=:col")
+                .setParameter("tbl", table)
                 .setParameter("col", colName)
                 .getSingleResult();
             long n = cnt == null ? 0L
@@ -79,10 +78,10 @@ public class DeliveryService {
             exists = n > 0;
         } catch (Exception e) {
             /* ALL_TAB_COLUMNS 조회 실패(권한/비Oracle 등) 시 안전하게 미존재로 간주 */
-            log.warn("hasCol({}) detect failed, assume absent: {}", colName, e.getMessage());
+            log.warn("hasCol({}) detect failed, assume absent: {}", key, e.getMessage());
             exists = false;
         }
-        colExistsCache.put(colName, exists);
+        colExistsCache.put(key, exists);
         return exists;
     }
 
@@ -168,7 +167,7 @@ public class DeliveryService {
             "       d.WAREKY, d.ROUTE_CD, d.ITEM_GROUP, d.AREA_CD," +
             "       d.UNLOAD_TIME, d.MAX_HEIGHT, d.AUTO_ALLOC_YN, d.FORKLIFT_YN," +
             "       d.INB_TIME_FROM1, d.INB_TIME_TO1, d.MAX_BOX_QTY, " + deadlineSelect + ", " + maxTonSelect + ", " + dynDistSelect + "," +
-            "       CASE WHEN d.PTNRKY IS NOT NULL THEN 'Y' ELSE 'N' END AS HAS_DETAIL" +
+            "       CASE WHEN d.PTNRKY IS NOT NULL THEN 'Y' ELSE 'N' END AS HAS_DETAIL, d.DEL_YN" +
             " FROM KNRAWMS.BZPTN b" +
             " LEFT JOIN KNRAWMS.BZPTN_DETAIL d" +
             "   ON b.PTNRKY=d.PTNRKY AND b.PTNRTY=d.PTNRTY AND b.OWNRKY=d.OWNRKY" +
@@ -195,7 +194,7 @@ public class DeliveryService {
             "WAREKY","ROUTE_CD","ITEM_GROUP","AREA_CD",
             "UNLOAD_TIME","MAX_HEIGHT","AUTO_ALLOC_YN","FORKLIFT_YN",
             "INB_TIME_FROM1","INB_TIME_TO1","MAX_BOX_QTY","DEADLINE_TIME","MAX_TON","DYNAMIC_DIST_M",
-            "HAS_DETAIL"
+            "HAS_DETAIL","DEL_YN"
         };
         List<Map<String, Object>> result = new ArrayList<>();
         for (Object raw : rawRows) {
@@ -227,23 +226,48 @@ public class DeliveryService {
     // 납품처 상세 (Flask api_delivery_detail)
     // KNRAWMS.BZPTN + KNRAWMS.BZPTN_DETAIL → tmsEm 단독 (동일 DB)
     // ──────────────────────────────────────────────────────────────────────────
-    public Map<String, Object> getDetail(String ptnrky, String ptnrty, String ownrky) {
-        @SuppressWarnings("unchecked")
-        List<Object[]> bRows = tmsEm.createNativeQuery(
-            "SELECT PTNRKY, NAME01, PTNRTY, OWNRKY, ADDR01, ADDR02, REGN01, TELN01" +
-            " FROM KNRAWMS.BZPTN WHERE PTNRKY=? AND PTNRTY=? AND OWNRKY=?")
-            .setParameter(1, ptnrky).setParameter(2, ptnrty).setParameter(3, ownrky)
-            .getResultList();
-        if (bRows.isEmpty()) throw new com.company.core.common.exception.EntityNotFoundException(
+    public Map<String, Object> getDetail(String ptnrky, String ptnrty, String ownrky, String wareky) {
+        String[] bCols = { "PTNRKY","NAME01","PTNRTY","OWNRKY","ADDR01","ADDR02","REGN01","TELN01","NAME02","FAXTL1","EMAIL1" };
+        Map<String, Object> bzptn = selectRow("BZPTN", bCols, Set.of("NAME02","FAXTL1","EMAIL1"), ptnrky, ptnrty, ownrky, null);
+        if (bzptn == null) throw new com.company.core.common.exception.EntityNotFoundException(
             com.company.core.common.exception.ErrorCode.DELIVERY_NOT_FOUND);
 
-        Optional<BzptnDetail> detail = bzptnDetailRepo.findByPtnrkyAndPtnrtyAndOwnrky(ptnrky, ptnrty, ownrky);
-
-        // Map.of()는 null 값 비허용(NPE) → LinkedHashMap 사용
+        // 저장(saveDetail)이 덮어쓰는 컬럼은 빠짐없이 돌려준다. 하나라도 빠지면 화면이 빈칸으로 보이고,
+        // 그 상태로 저장할 때 기존 값이 지워진다.
+        String[] dCols = {
+            "PTNRKY","PTNRTY","OWNRKY","WAREKY","ROUTE_CD","ITEM_GROUP","AREA_CD","UNLOAD_TIME","MAX_HEIGHT",
+            "AUTO_ALLOC_YN","FORKLIFT_YN","INB_TIME_FROM1","INB_TIME_TO1","MAX_BOX_QTY",
+            "HANDWORK_YN","AUTO_PLT","SINGLE_ITEM_YN","NY_TYPE","SINGLE_HEIGHT","DYNAMIC_YN","LTL_YN","PRIORITY_YN",
+            "MIN_QTSIWH","LATITUDE","LONGITUDE","DEL_YN","DEADLINE_TIME","MAX_TON","DYNAMIC_DIST_M"
+        };
         Map<String, Object> out = new LinkedHashMap<>();
-        out.put("bzptn",  toBzptnMap(bRows.get(0)));
-        out.put("detail", detail.map(this::detailToMap).orElse(null));
+        out.put("bzptn",  bzptn);
+        out.put("detail", selectRow("BZPTN_DETAIL", dCols, Set.of("DEADLINE_TIME","MAX_TON","DYNAMIC_DIST_M"),
+                                    ptnrky, ptnrty, ownrky, wareky));
         return out;
+    }
+
+    /** 출하지점 조건. BZPTN_DETAIL 의 키에 WAREKY 가 들어 있어 한 납품처가 여러 행일 수 있다. null 이면 조건을 걸지 않는다. */
+    private static String warekyCond(String wareky) {
+        return wareky == null ? "" : wareky.isBlank() ? " AND TRIM(WAREKY) IS NULL" : " AND TRIM(WAREKY)=?";
+    }
+
+    /** 납품처 키로 한 행을 읽는다(없으면 null). optional 컬럼은 운영 DB 에 있을 때만 읽는다. */
+    private Map<String, Object> selectRow(String table, String[] cols, Set<String> optional,
+                                          String ptnrky, String ptnrty, String ownrky, String wareky) {
+        StringJoiner sel = new StringJoiner(",");
+        for (String c : cols) sel.add(optional.contains(c) && !hasCol(table, c) ? "NULL AS " + c : c);
+        Query q = tmsEm.createNativeQuery("SELECT " + sel + " FROM KNRAWMS." + table +
+                " WHERE PTNRKY=? AND PTNRTY=? AND OWNRKY=?" + warekyCond(wareky))
+            .setParameter(1, ptnrky).setParameter(2, ptnrty).setParameter(3, ownrky);
+        if (wareky != null && !wareky.isBlank()) q.setParameter(4, wareky.strip());
+        List<?> rows = q.getResultList();
+        if (rows.isEmpty()) return null;
+        Object[] arr = (Object[]) rows.get(0);
+        Map<String, Object> m = new LinkedHashMap<>();
+        for (int i = 0; i < cols.length; i++)
+            m.put(cols[i], arr[i] instanceof Number ? arr[i] : arr[i] == null ? null : arr[i].toString().strip());
+        return m;
     }
 
     // ──────────────────────────────────────────────────────────────────────────
@@ -264,7 +288,17 @@ public class DeliveryService {
         boolean hasDeadline    = hasCol("DEADLINE_TIME");
         boolean hasDynamicDist = hasCol("DYNAMIC_DIST_M");
 
-        if (bzptnDetailRepo.existsByPtnrkyAndPtnrtyAndOwnrky(ptnrky, ptnrty, ownrky)) {
+        // origWareky: 화면이 불러온 행의 출하지점. 출하지점을 바꿔 저장해도 그 행만 수정한다.
+        String orig = req.getOrigWareky();
+        Query cntQ = tmsEm.createNativeQuery("SELECT COUNT(*) FROM KNRAWMS.BZPTN_DETAIL" +
+                " WHERE PTNRKY=? AND PTNRTY=? AND OWNRKY=?" + warekyCond(orig))
+            .setParameter(1, ptnrky).setParameter(2, ptnrty).setParameter(3, ownrky);
+        if (orig != null && !orig.isBlank()) cntQ.setParameter(4, orig.strip());
+        boolean exists = ((Number) cntQ.getSingleResult()).longValue() > 0;
+        if (!exists && orig != null) throw new com.company.core.common.exception.EntityNotFoundException(
+            com.company.core.common.exception.ErrorCode.DELIVERY_NOT_FOUND);
+
+        if (exists) {
             // 선택적 컬럼은 존재 시에만 SET 절 포함 (미존재 시 제외 → ORA-00904 방지)
             // ★ DEADLINE_TIME 은 운영 DB에서 NOT NULL 컬럼 → 값이 없을 때 SET 에 포함하면
             //   NULL 업데이트로 ORA-01407 발생(동적거리만 수정·마감시간 미입력 저장 시).
@@ -272,33 +306,36 @@ public class DeliveryService {
             boolean setDeadline = hasDeadline
                     && req.getDeadlineTime() != null
                     && !req.getDeadlineTime().isBlank();
+            // 화면에 입력칸이 없는 항목은 값이 올 때만 바꾼다(기존 값 유지).
+            boolean setUnload   = req.getUnloadTime() != null;
+            boolean setBoxQty   = req.getMaxBoxQty()  != null;
             String deadlineSet = setDeadline    ? "DEADLINE_TIME=?,"  : "";
             String maxTonSet   = hasMaxTon      ? "MAX_TON=?,"        : "";
             String dynDistSet  = hasDynamicDist ? "DYNAMIC_DIST_M=?," : "";
             Query q = tmsEm.createNativeQuery(
                 "UPDATE KNRAWMS.BZPTN_DETAIL SET " +
-                "  WAREKY=?,ROUTE_CD=?,ITEM_GROUP=?,UNLOAD_TIME=?," +
+                "  WAREKY=?,ROUTE_CD=?,ITEM_GROUP=?," + (setUnload ? "UNLOAD_TIME=?," : "") +
                 "  INB_TIME_FROM1=?,INB_TIME_TO1=?,AREA_CD=?,MAX_HEIGHT=?," +
-                "  FORKLIFT_YN=?,HANDWORK_YN=?,AUTO_PLT=?,MAX_BOX_QTY=?," +
+                "  FORKLIFT_YN=?,HANDWORK_YN=?,AUTO_PLT=?," + (setBoxQty ? "MAX_BOX_QTY=?," : "") +
                 "  AUTO_ALLOC_YN=?,SINGLE_ITEM_YN=?,NY_TYPE=?,SINGLE_HEIGHT=?," +
                 "  DYNAMIC_YN=?,LTL_YN=?,PRIORITY_YN=?,MIN_QTSIWH=?," +
                 "  LATITUDE=?,LONGITUDE=?,DEL_YN=?," + deadlineSet + maxTonSet + dynDistSet +
                 "  LMODAT=?,LMOTIM=?,LMOUSR=? " +
-                "WHERE PTNRKY=? AND PTNRTY=? AND OWNRKY=?");
+                "WHERE PTNRKY=? AND PTNRTY=? AND OWNRKY=?" + warekyCond(orig));
             int p = 1;
             q.setParameter(p++, req.getWareky())
              .setParameter(p++, req.getRouteCd())
-             .setParameter(p++, req.getItemGroup())
-             .setParameter(p++, req.getUnloadTime())
-             .setParameter(p++, req.getInbTimeFrom1())
+             .setParameter(p++, req.getItemGroup());
+            if (setUnload) q.setParameter(p++, req.getUnloadTime());
+            q.setParameter(p++, req.getInbTimeFrom1())
              .setParameter(p++, req.getInbTimeTo1())
              .setParameter(p++, req.getAreaCd())
              .setParameter(p++, req.getMaxHeight())
              .setParameter(p++, req.getForkliftYn())
              .setParameter(p++, req.getHandworkYn())
-             .setParameter(p++, req.getAutoPlt())
-             .setParameter(p++, req.getMaxBoxQty())
-             .setParameter(p++, req.getAutoAllocYn())
+             .setParameter(p++, req.getAutoPlt());
+            if (setBoxQty) q.setParameter(p++, req.getMaxBoxQty());
+            q.setParameter(p++, req.getAutoAllocYn())
              .setParameter(p++, req.getSingleItemYn())
              .setParameter(p++, req.getNyType())
              .setParameter(p++, req.getSingleHeight())
@@ -313,8 +350,9 @@ public class DeliveryService {
             if (hasMaxTon)      q.setParameter(p++, req.getMaxTon());
             if (hasDynamicDist) q.setParameter(p++, req.getDynamicDistM());
             q.setParameter(p++, nowdt).setParameter(p++, nowtm).setParameter(p++, "WEB")
-             .setParameter(p++, ptnrky).setParameter(p++, ptnrty).setParameter(p++, ownrky)
-             .executeUpdate();
+             .setParameter(p++, ptnrky).setParameter(p++, ptnrty).setParameter(p++, ownrky);
+            if (orig != null && !orig.isBlank()) q.setParameter(p++, orig.strip());
+            q.executeUpdate();
             return "updated";
         } else {
             // 선택적 컬럼은 존재 시에만 INSERT 컬럼/값 포함
@@ -336,7 +374,7 @@ public class DeliveryService {
                 " AUTO_PLT,MAX_BOX_QTY,AUTO_ALLOC_YN,SINGLE_ITEM_YN,NY_TYPE,SINGLE_HEIGHT," +
                 " DYNAMIC_YN,LTL_YN,PRIORITY_YN,MIN_QTSIWH,LATITUDE,LONGITUDE,DEL_YN," +
                 deadlineCol + maxTonCol + dynDistCol + "CREDAT,CRETIM,CREUSR,LMODAT,LMOTIM,LMOUSR) " +
-                "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?," +
+                "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?," +
                 deadlineVal + maxTonVal + dynDistVal + "?,?,?,?,?,?)");
             int p = 1;
             q.setParameter(p++, ptnrky).setParameter(p++, ptnrty).setParameter(p++, ownrky)
@@ -377,13 +415,17 @@ public class DeliveryService {
     // 납품처 삭제 (Flask api_delivery_delete) — TMS Oracle DB
     // ──────────────────────────────────────────────────────────────────────────
     @Transactional(transactionManager = "tmsTransactionManager")
-    public void deleteDetail(String ptnrky, String ptnrty, String ownrky) {
-        String nowdt = LocalDate.now().format(DateTimeFormatter.BASIC_ISO_DATE);
-        String nowtm = LocalTime.now().format(DateTimeFormatter.ofPattern("HHmmss"));
-        BzptnDetail d = bzptnDetailRepo.findByPtnrkyAndPtnrtyAndOwnrky(ptnrky, ptnrty, ownrky)
-            .orElseThrow(() -> new com.company.core.common.exception.EntityNotFoundException(
-                com.company.core.common.exception.ErrorCode.DELIVERY_NOT_FOUND));
-        d.delete(nowdt, nowtm, "WEB");
+    public void deleteDetail(String ptnrky, String ptnrty, String ownrky, String wareky) {
+        Query q = tmsEm.createNativeQuery(
+                "UPDATE KNRAWMS.BZPTN_DETAIL SET DEL_YN='Y',LMODAT=?,LMOTIM=?,LMOUSR=?" +
+                " WHERE PTNRKY=? AND PTNRTY=? AND OWNRKY=?" + warekyCond(wareky))
+            .setParameter(1, LocalDate.now().format(DateTimeFormatter.BASIC_ISO_DATE))
+            .setParameter(2, LocalTime.now().format(DateTimeFormatter.ofPattern("HHmmss")))
+            .setParameter(3, "WEB")
+            .setParameter(4, ptnrky).setParameter(5, ptnrty).setParameter(6, ownrky);
+        if (wareky != null && !wareky.isBlank()) q.setParameter(7, wareky.strip());
+        if (q.executeUpdate() == 0) throw new com.company.core.common.exception.EntityNotFoundException(
+            com.company.core.common.exception.ErrorCode.DELIVERY_NOT_FOUND);
     }
 
     // ──────────────────────────────────────────────────────────────────────────
@@ -675,35 +717,5 @@ public class DeliveryService {
             if (!t.isEmpty()) set.add(t);
         }
         return new ArrayList<>(set);
-    }
-
-    private Map<String, Object> toBzptnMap(Object o) {
-        Map<String, Object> m = new LinkedHashMap<>();
-        if (o instanceof Object[]) {
-            // SELECT PTNRKY,NAME01,PTNRTY,OWNRKY,ADDR01,ADDR02,REGN01,TELN01 순서
-            String[] cols = {"PTNRKY","NAME01","PTNRTY","OWNRKY","ADDR01","ADDR02","REGN01","TELN01"};
-            Object[] arr = (Object[]) o;
-            for (int i = 0; i < cols.length && i < arr.length; i++) {
-                m.put(cols[i], arr[i] == null ? "" : arr[i].toString().strip());
-            }
-        } else if (o != null) {
-            m.put("PTNRKY", o.toString());
-        }
-        return m;
-    }
-
-    private Map<String, Object> detailToMap(BzptnDetail d) {
-        Map<String, Object> m = new LinkedHashMap<>();
-        m.put("PTNRKY", d.getPtnrky()); m.put("PTNRTY", d.getPtnrty());
-        m.put("OWNRKY", d.getOwnrky()); m.put("WAREKY", d.getWareky());
-        m.put("ROUTE_CD", d.getRouteCd()); m.put("ITEM_GROUP", d.getItemGroup());
-        m.put("AREA_CD", d.getAreaCd()); m.put("UNLOAD_TIME", d.getUnloadTime());
-        m.put("MAX_HEIGHT", d.getMaxHeight()); m.put("AUTO_ALLOC_YN", d.getAutoAllocYn());
-        m.put("FORKLIFT_YN", d.getForkliftYn()); m.put("INB_TIME_FROM1", d.getInbTimeFrom1());
-        m.put("INB_TIME_TO1", d.getInbTimeTo1()); m.put("MAX_BOX_QTY", d.getMaxBoxQty());
-        m.put("DEADLINE_TIME", d.getDeadlineTime()); m.put("MAX_TON", d.getMaxTon());
-        m.put("DYNAMIC_DIST_M", d.getDynamicDistM());
-        m.put("DEL_YN", d.getDelYn()); m.put("LATITUDE", d.getLatitude()); m.put("LONGITUDE", d.getLongitude());
-        return m;
     }
 }
