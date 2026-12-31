@@ -1208,112 +1208,100 @@ textarea.sql-input{width:100%;min-height:110px;padding:14px;background:var(--bg)
 
 /* ── VEHICLE MGMT (기준정보_차량관리) ── */
 .vhc-layout{display:flex;flex-direction:column;height:100%;overflow:hidden;background:var(--bg)}
-/* 상단 툴바 */
-.vhc-toolbar{padding:6px 12px;border-bottom:1px solid var(--border);background:var(--surface);display:flex;align-items:center;gap:6px;flex-shrink:0}
-.vhc-btn{padding:5px 12px;border-radius:7px;border:1px solid var(--border);background:var(--surface2);color:var(--text2);cursor:pointer;font-size:12px;font-weight:600;transition:.15s;white-space:nowrap}
+/* 글자 크기: 제목 14 · 라벨 12 · 값 13 · 버튼 12.5 · 안내/배지 11.5 (이 화면 안에서는 이 다섯 가지만 쓴다)
+   입력칸과 버튼 높이는 32px 로 맞춘다. 색은 테마 변수만 쓴다(다크 모드 대응). */
+.vhc-toolbar{padding:8px 16px;border-bottom:1px solid var(--border);background:var(--surface);display:flex;align-items:center;gap:6px;flex-shrink:0}
+.vhc-push{margin-left:auto}
+.vhc-btn{height:32px;padding:0 14px;border-radius:6px;border:1px solid var(--border);background:var(--surface);color:var(--text2);cursor:pointer;font-size:12.5px;font-weight:600;transition:.15s;white-space:nowrap;display:inline-flex;align-items:center;gap:4px}
 .vhc-btn:hover{border-color:var(--primary);color:var(--primary);background:var(--pastel-sky-bg)}
-.vhc-btn.primary{background:var(--primary);border-color:var(--primary);color:#fff}
-.vhc-btn.primary:hover{background:var(--primary-dark)}
-.vhc-btn.success{background:var(--pastel-green-bg);border-color:#10b981;color:var(--pastel-green-fg)}
-.vhc-btn.success:hover{background:#10b981;color:#fff}
-.vhc-btn.danger{background:var(--pastel-red-bg);border-color:#ef4444;color:var(--pastel-red-fg)}
-.vhc-btn.danger:hover{background:#ef4444;color:#fff}
+.vhc-btn.primary{background:var(--primary-dark);border-color:var(--primary-dark);color:#fff}
+.vhc-btn.primary:hover{filter:brightness(.93)}
+.vhc-btn.success{background:var(--pastel-green-bg);border-color:var(--success);color:var(--pastel-green-fg)}
+.vhc-btn.success:hover{background:var(--success);color:#fff}
+.vhc-btn.danger{background:var(--pastel-red-bg);border-color:var(--danger);color:var(--pastel-red-fg)}
+.vhc-btn.danger:hover{background:var(--danger);color:#fff}
 .vhc-btn:disabled{opacity:.4;cursor:not-allowed}
-/* 검색조건 영역 */
-.vhc-search-box{background:var(--surface);border-bottom:2px solid var(--border);flex-shrink:0}
-.vhc-search-title{padding:5px 14px 0;font-size:10px;font-weight:700;color:var(--text3);letter-spacing:.5px;text-transform:uppercase;display:flex;align-items:center;gap:5px}
-.vhc-search-grid{display:grid;grid-template-columns:repeat(8,1fr);gap:6px 10px;padding:6px 14px 8px}
-/* ① 반응형: 화면 폭에 따라 검색조건 컬럼 수 자동 조정
-   - 넓은 화면일수록 한 줄에 더 많은 필드, 좁으면 자동 줄바꿈(최소 컬럼폭 보장) */
+/* 검색조건 — 넓은 화면은 한 줄(9개), 좁으면 자동 줄바꿈 */
+.vhc-search-box{background:var(--surface);border-bottom:1px solid var(--border);flex-shrink:0}
+.vhc-search-grid{display:grid;grid-template-columns:repeat(9,1fr);gap:8px 12px;padding:10px 16px 12px}
 @media (max-width:1599px){
-  .vhc-search-grid{grid-template-columns:repeat(auto-fit,minmax(140px,1fr))}
+  .vhc-search-grid{grid-template-columns:repeat(auto-fill,minmax(150px,1fr))}
 }
-@media (min-width:2200px){
-  .vhc-search-grid{grid-template-columns:repeat(10,1fr)}
-}
-.vhc-sg{display:flex;flex-direction:column;gap:3px}
-/* [요청] 검색조건 라벨: 주황 배경 제거 + 글자색 검정(굵게) */
-.vhc-sg label{font-size:10px;font-weight:700;color:var(--text);background:none;padding:2px 0;white-space:nowrap}
-.vhc-sg input,.vhc-sg select{background:var(--surface2);border:1px solid var(--border);border-radius:4px;color:var(--text);padding:4px 7px;font-size:12px;width:100%}
-.vhc-sg input:focus,.vhc-sg select:focus{outline:none;border-color:var(--primary)}
-/* 차량 리스트 */
-.vhc-list-box{flex:0 0 auto;max-height:38%;min-height:150px;display:flex;flex-direction:column;border-bottom:2px solid var(--primary)}
-.vhc-section-hdr{padding:5px 12px;background:var(--surface);border-bottom:1px solid var(--border);display:flex;align-items:center;justify-content:space-between;flex-shrink:0}
-.vhc-section-hdr h3{font-size:12px;font-weight:700;color:var(--text2)}
+/* 라벨 + 입력칸 (검색조건·등록 폼 공통) */
+.vhc-sg,.vhc-fg{display:flex;flex-direction:column;gap:4px;min-width:0}
+.vhc-sg label,.vhc-fg label{font-size:12px;font-weight:600;color:var(--text);line-height:1.4;white-space:nowrap}
+.vhc-fg label.req::after{content:" *";color:var(--danger)}
+.vhc-sg input,.vhc-sg select,.vhc-fg input,.vhc-fg select{height:32px;box-sizing:border-box;background:var(--surface);border:1px solid var(--border);border-radius:6px;color:var(--text);padding:0 10px;font-size:13px;width:100%;min-width:0;transition:border-color .15s,box-shadow .15s}
+.vhc-sg select,.vhc-fg select{padding-right:6px;cursor:pointer}
+.vhc-sg input:focus,.vhc-sg select:focus,.vhc-fg input:focus,.vhc-fg select:focus{outline:none;border-color:var(--primary);box-shadow:0 0 0 3px rgba(14,165,233,.15)}
+.vhc-sg input::placeholder,.vhc-fg input::placeholder{color:var(--text2);opacity:.7}
+.vhc-fg input[readonly]{background:var(--surface2);cursor:default}
+.vhc-addon{display:flex;gap:4px}
+.vhc-addon .vhc-btn{padding:0 9px;flex-shrink:0}
+/* 차량 목록 */
+.vhc-list-box{flex:0 0 auto;max-height:42%;min-height:150px;display:flex;flex-direction:column;background:var(--surface)}
+.vhc-section-hdr{padding:7px 16px;background:var(--surface);border-bottom:1px solid var(--border);display:flex;align-items:center;justify-content:space-between;gap:12px;flex-shrink:0}
+.vhc-section-hdr h3{font-size:14px;font-weight:700;color:var(--text);margin:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.vhc-count{font-size:12px;font-weight:600;color:var(--primary-dark);margin-left:4px}
+.vhc-hdr-btns{display:flex;gap:6px;align-items:center;flex-shrink:0}
+.vhc-hdr-btns .panel-toggle-btn{height:26px;padding:0 9px;font-size:11.5px;color:var(--text2)}
+.vhc-hdr-btns .panel-toggle-btn.active{color:#fff}
+.vhc-hint{font-size:11.5px;color:var(--text2);margin-right:4px;white-space:nowrap}
+@media (max-width:1100px){.vhc-hint{display:none}}
 .vhc-list-wrap{overflow:auto;flex:1;min-height:0}
-.vhc-table{border-collapse:collapse;font-size:12px;width:100%;table-layout:fixed}
-.vhc-table thead th{position:sticky;top:0;background:var(--th-bg);padding:0;text-align:left;font-size:11px;color:var(--text3);font-weight:700;border-bottom:2px solid var(--border);border-right:1px solid var(--border);white-space:nowrap;overflow:hidden;user-select:none;cursor:grab;box-sizing:border-box}
-.vhc-table thead th .th-cell{padding:6px 10px 6px 4px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;display:flex;align-items:center;gap:4px}
+.vhc-table{width:100%;min-width:1080px;table-layout:fixed}
+.vhc-table thead th{position:sticky;top:0;background:var(--th-bg);padding:0;text-align:left;font-size:12px;color:var(--text2);font-weight:700;border-bottom:1px solid var(--border);border-right:1px solid var(--border);white-space:nowrap;overflow:hidden;user-select:none;cursor:grab;box-sizing:border-box}
+.vhc-table thead th .th-cell{padding:8px 10px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;display:flex;align-items:center;gap:4px}
+.vhc-table thead th.vhc-ctr .th-cell{justify-content:center;padding:8px 4px}
+.vhc-table thead th .tbl-drag-handle{display:none}
 .vhc-table thead th .col-rz{position:absolute;right:-1px;top:0;bottom:0;width:8px;cursor:col-resize;z-index:10;background:transparent}
 .vhc-table thead th .col-rz:hover,.vhc-table thead th .col-rz.rz-active{background:var(--primary);opacity:.7}
 .vhc-table thead th.tbl-col-dragging{opacity:.35;cursor:grabbing}
 .vhc-table thead th.tbl-drag-over-left{box-shadow:inset 3px 0 0 var(--primary)}
 .vhc-table thead th.tbl-drag-over-right{box-shadow:inset -3px 0 0 var(--primary)}
-.vhc-table tbody tr{border-bottom:1px solid var(--tr-border);cursor:pointer;transition:.1s;background:#fff}
-.vhc-table tbody tr:hover{background:var(--tr-hover)}
+.vhc-table tbody tr{cursor:pointer}
+.vhc-table tbody td{padding:7px 10px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;border-right:1px solid var(--tr-border);border-bottom:1px solid var(--tr-border);font-size:13px;color:var(--text);vertical-align:middle;box-sizing:border-box;background:var(--surface);transition:background .1s}
 .vhc-table tbody tr:hover td{background:var(--tr-hover)}
-.vhc-table tbody tr.selected td{background:var(--tr-selected-vhc)}
-.vhc-table tbody tr.selected{outline:2px solid var(--primary);outline-offset:-2px;}
-.vhc-table tbody tr.selected td.sticky-col{background:var(--tr-selected-vhc)!important}
-.vhc-table tbody td{padding:6px 10px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;border-right:1px solid var(--tr-border);font-size:12px;vertical-align:middle;box-sizing:border-box;background:#fff}
-.vhc-pagination{padding:5px 12px;border-top:1px solid var(--border);background:var(--surface);display:flex;align-items:center;justify-content:space-between;flex-shrink:0;gap:8px}
-/* 차량 등록/수정 폼 */
-/* [요청] 폼 헤더(.vhc-section-hdr: 저장/초기화 바)를 상하 스크롤 시 고정.
-   - 기존: .vhc-form-box 자체가 스크롤 → 헤더까지 함께 스크롤되어 사라졌음.
-   - 변경: .vhc-form-box 는 flex column(스크롤 제거), 헤더는 flex-shrink:0 로 고정,
-     본문(.vhc-form-inner)만 overflow-y:auto 로 스크롤. */
-.vhc-form-box{flex:1;min-height:0;background:#ffffff;display:flex;flex-direction:column;overflow:hidden}
-.vhc-form-inner{padding:12px 16px 20px;flex:1;min-height:0;overflow-y:auto}
-/* 차량 등록/수정 폼 — 섹션/행 간격을 넉넉히 하여 가독성 향상 */
-.vhc-form-section{margin-bottom:20px;padding:14px 16px;background:#ffffff;border:1px solid var(--border);border-radius:8px}
+.vhc-table tbody tr.selected td{background:var(--tr-selected-vhc);font-weight:600}
+.vhc-table tbody tr.selected td:first-child{box-shadow:inset 3px 0 0 var(--primary)}
+.vhc-table .row-del-btn{color:var(--text2)}
+.vhc-table .row-del-btn:hover{border-color:var(--danger);color:var(--danger);background:var(--pastel-red-bg)}
+.vhc-pagination{padding:6px 16px;border-top:1px solid var(--border);background:var(--surface);display:flex;align-items:center;justify-content:space-between;flex-shrink:0;gap:8px;font-size:12px;color:var(--text2)}
+/* 등록/수정 폼 — 헤더(저장/초기화)는 고정하고 본문만 스크롤한다 */
+.vhc-form-box{flex:1;min-height:0;background:var(--bg);display:flex;flex-direction:column;overflow:hidden}
+.vhc-form-inner{padding:12px 16px 16px;flex:1;min-height:0;overflow-y:auto}
+.vhc-form-section{margin-bottom:12px;padding:12px 16px 16px;background:var(--surface);border:1px solid var(--border);border-radius:8px}
 .vhc-form-section:last-child{margin-bottom:0}
-.vhc-form-sec-title{font-size:11px;font-weight:700;color:var(--text3);letter-spacing:.8px;text-transform:uppercase;padding:0 0 8px;border-bottom:1px solid var(--border);margin-bottom:14px;display:flex;align-items:center;gap:6px}
-/* 8열 고정 → 반응형(최소 150px)으로 변경: 필드가 좁게 눌리지 않고 라벨/값이 잘 보임 */
-.vhc-form-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:14px 16px}
-.vhc-fg{display:flex;flex-direction:column;gap:5px}
-.vhc-fg label{font-size:11px;font-weight:700;color:var(--warning);background:rgba(245,158,11,.08);padding:3px 6px;border-radius:3px;white-space:nowrap;align-self:flex-start}
-.vhc-fg label.req::after{content:" *";color:var(--danger)}
-.vhc-fg input,.vhc-fg select{background:var(--surface2);border:1px solid var(--border);border-radius:4px;color:var(--text);padding:7px 9px;font-size:12px;width:100%;transition:.15s}
-.vhc-fg input:focus,.vhc-fg select:focus{outline:none;border-color:var(--primary);background:var(--input-focus-bg)}
-.vhc-fg input[readonly]{opacity:.55;cursor:not-allowed;background:var(--bg)}
-.vhc-span2{grid-column:span 2}
-.vhc-span3{grid-column:span 3}
-.vhc-span4{grid-column:span 4}
-.vhc-span8{grid-column:span 8}
-.vhc-yn{display:flex;gap:0}
-.vhc-yn-btn{padding:5px 11px;border:1px solid var(--border);background:var(--surface2);color:var(--text3);font-size:11px;font-weight:700;cursor:pointer;transition:.15s;line-height:1}
-.vhc-yn-btn:first-child{border-radius:4px 0 0 4px}
-.vhc-yn-btn:last-child{border-radius:0 4px 4px 0;border-left:none}
-.vhc-yn-btn.on-Y{background:var(--pastel-green-bg);border-color:#10b981;color:var(--pastel-green-fg)}
-.vhc-yn-btn.on-N{background:var(--pastel-red-bg);border-color:#ef4444;color:var(--pastel-red-fg)}
-.vhc-badge{padding:2px 8px;border-radius:5px;font-size:10px;font-weight:700}
-.vhc-badge.use-y{background:var(--pastel-green-bg);color:var(--pastel-green-fg);border:1px solid #10b981}
-.vhc-badge.use-n{background:var(--pastel-red-bg);color:var(--pastel-red-fg);border:1px solid #ef4444}
-.vhc-badge.type-일반{background:var(--pastel-sky-bg);color:var(--pastel-sky-fg);border:1px solid var(--primary)}
-.vhc-badge.type-냉동{background:var(--pastel-green-bg);color:var(--pastel-green-fg);border:1px solid #10b981}
-.vhc-badge.type-냉장{background:var(--pastel-purple-bg);color:var(--pastel-purple-fg);border:1px solid #8b5cf6}
-/* 차량유형 선택 버튼 */
-.vhc-type-sel-btn{margin-left:auto;padding:3px 10px;border-radius:5px;border:1px solid var(--primary);background:var(--primary);color:#fff;font-size:11px;font-weight:700;cursor:pointer;transition:.15s;white-space:nowrap}
-.vhc-type-sel-btn:hover{background:var(--primary-dark)}
-/* 차량사양 표시 박스 */
-.vhc-spec-display{background:var(--surface2);border:1px solid var(--border);border-radius:6px;padding:10px 14px;min-height:54px;display:flex;align-items:center;flex-wrap:wrap;gap:8px}
-.vhc-spec-empty{color:var(--text3);font-size:11px;font-style:italic}
-.vhc-spec-badge{display:inline-flex;flex-direction:column;align-items:center;background:var(--bg);border:1px solid var(--border);border-radius:6px;padding:5px 10px;gap:2px;min-width:72px}
-.vhc-spec-badge .spec-label{font-size:9px;color:var(--text3);font-weight:700;text-transform:uppercase;letter-spacing:.5px}
-.vhc-spec-badge .spec-value{font-size:13px;font-weight:700;color:var(--primary)}
-.vhc-spec-badge.spec-cartype{border-color:var(--primary);background:rgba(59,130,246,.07)}
-.vhc-spec-badge.spec-cartype .spec-value{color:var(--primary);font-size:14px}
-.vhc-spec-badge.spec-yn-y .spec-value{color:var(--success)}
-/* 고정차량 전용 사양 수정 폼 */
-.vhc-spec-edit-btn{margin-left:8px;padding:3px 10px;border-radius:5px;border:1px solid var(--warning,#f59e0b);background:#fff;color:var(--warning,#f59e0b);font-size:11px;font-weight:700;cursor:pointer;transition:.15s;white-space:nowrap}
-.vhc-spec-edit-btn:hover{background:var(--warning,#f59e0b);color:#fff}
-.vhc-spec-edit-btn.active{background:var(--warning,#f59e0b);color:#fff}
-.vhc-fixed-spec-edit{margin-top:10px;padding:12px 14px;border:1px dashed var(--primary);border-radius:8px;background:rgba(59,130,246,.05)}
-.vfs-auto-tag{font-size:9px;font-weight:700;color:#fff;background:var(--success,#10b981);border-radius:3px;padding:1px 4px;margin-left:4px}
-#vfs-CBM{background:var(--surface2,#f3f4f6);font-weight:700;color:var(--primary)}
-.vhc-fixed-spec-hint{font-size:11px;color:var(--text2);margin-bottom:10px;line-height:1.5}
-.vhc-fixed-spec-hint code{font-size:10px;background:var(--surface2);padding:1px 5px;border-radius:3px;color:var(--primary)}
-.vhc-spec-badge.spec-yn-n .spec-value{color:var(--text3)}
+.vhc-form-sec-title{font-size:14px;font-weight:700;color:var(--text);min-height:32px;margin-bottom:8px;display:flex;align-items:center;gap:8px}
+.vhc-form-sec-title::before{content:'';width:3px;height:14px;border-radius:2px;background:var(--primary)}
+.vhc-form-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(160px,1fr));gap:12px}
+@media (min-width:1600px){.vhc-form-grid{grid-template-columns:repeat(9,1fr)}}
+/* 선택 버튼 */
+.vhc-yn{display:flex}
+.vhc-yn-btn{flex:1;height:32px;padding:0 10px;border:1px solid var(--border);background:var(--surface);color:var(--text2);font-size:12.5px;font-weight:600;cursor:pointer;transition:.15s;white-space:nowrap}
+.vhc-yn-btn:first-child{border-radius:6px 0 0 6px}
+.vhc-yn-btn:last-child{border-radius:0 6px 6px 0;margin-left:-1px}
+.vhc-yn-btn:hover{color:var(--primary)}
+.vhc-yn-btn.on{position:relative;background:var(--pastel-sky-bg);border-color:var(--primary);color:var(--pastel-sky-fg)}
+#vyn-DEL_YN .vhc-yn-btn.on[data-v="Y"]{background:var(--pastel-red-bg);border-color:var(--danger);color:var(--pastel-red-fg)}
+.vhc-badge{display:inline-block;padding:2px 9px;border-radius:10px;font-size:11.5px;font-weight:600;line-height:1.4}
+.vhc-badge.use-y{background:var(--pastel-green-bg);color:var(--pastel-green-fg)}
+.vhc-badge.use-n{background:var(--pastel-red-bg);color:var(--pastel-red-fg)}
+/* 차량 사양 */
+.vhc-type-sel-btn,.vhc-spec-edit-btn{height:32px;padding:0 14px;border-radius:6px;border:1px solid var(--border);background:var(--surface);color:var(--text2);font-size:12.5px;font-weight:600;cursor:pointer;transition:.15s;white-space:nowrap}
+.vhc-type-sel-btn{margin-left:auto;border-color:var(--primary-dark);color:var(--primary-dark)}
+.vhc-type-sel-btn:hover,.vhc-spec-edit-btn:hover{border-color:var(--primary);color:var(--primary);background:var(--pastel-sky-bg)}
+.vhc-spec-edit-btn.active{background:var(--pastel-sky-bg);border-color:var(--primary);color:var(--pastel-sky-fg)}
+.vhc-spec-display{display:flex;flex-wrap:wrap;gap:8px}
+.vhc-spec-empty{flex:1;padding:12px 14px;border:1px dashed var(--border);border-radius:6px;color:var(--text2);font-size:12px}
+.vhc-spec-badge{flex:1 1 96px;display:flex;flex-direction:column;gap:2px;background:var(--surface2);border-radius:6px;padding:8px 12px;min-width:0}
+.vhc-spec-badge .spec-label{font-size:11.5px;color:var(--text2);font-weight:600;white-space:nowrap}
+.vhc-spec-badge .spec-value{font-size:13px;font-weight:700;color:var(--text);white-space:nowrap}
+.vhc-spec-badge.spec-cartype{background:var(--pastel-sky-bg)}
+.vhc-spec-badge.spec-cartype .spec-value{color:var(--pastel-sky-fg)}
+.vhc-fixed-spec-edit{margin-top:12px;padding:12px 14px 14px;border:1px solid var(--primary);border-radius:8px}
+.vhc-fixed-spec-hint{font-size:12px;color:var(--text2);margin-bottom:10px;line-height:1.5}
+.vfs-auto-tag{font-size:11.5px;font-weight:600;color:var(--text2)}
 /* 차량유형 팝업 모달 — 테이블 리스트형 */
 .vhctype-overlay{position:fixed;inset:0;background:rgba(0,0,0,.5);z-index:9000;display:flex;align-items:center;justify-content:center}
 .vhctype-modal{background:var(--surface);border-radius:10px;box-shadow:0 8px 32px rgba(0,0,0,.35);width:880px;max-width:96vw;max-height:82vh;display:flex;flex-direction:column;overflow:hidden}
@@ -3742,14 +3730,12 @@ thead th .th-drag-handle{
 }
 thead th:hover .th-drag-handle{opacity:.8}
 
-/* ── 납품처/차량 테이블 전용 드래그 핸들 ── */
-.dlv-list-table thead th .tbl-drag-handle,
-.vhc-table thead th .tbl-drag-handle{
+/* ── 납품처 테이블 전용 드래그 핸들 ── */
+.dlv-list-table thead th .tbl-drag-handle{
   display:inline-block;cursor:grab;opacity:.3;
   font-size:9px;flex-shrink:0;transition:opacity .12s;
 }
-.dlv-list-table thead th:hover .tbl-drag-handle,
-.vhc-table thead th:hover .tbl-drag-handle{opacity:.75}
+.dlv-list-table thead th:hover .tbl-drag-handle{opacity:.75}
 
 /* 컬럼 순서 저장 뱃지 */
 #col-order-reset-btn{
@@ -8295,13 +8281,11 @@ function buildVehicleUI() {
     <button class="vhc-btn primary" onclick="searchVehicle()">🔍 조회</button>
     <button class="vhc-btn success" onclick="vhcSave()">💾 저장</button>
     <button class="vhc-btn danger"  onclick="vhcDelete()">🗑 삭제</button>
-    <span id="vhc-total-badge" style="font-size:11px;color:var(--text3);margin-left:6px"></span>
-    <button class="vhc-btn" style="margin-left:auto" onclick="vhcNewForm()">➕ 신규</button>
+    <button class="vhc-btn vhc-push" onclick="vhcNewForm()">➕ 신규</button>
   </div>
 
-  <!-- ② 검색조건 (2행 × 4열 그리드) -->
+  <!-- ② 검색조건 -->
   <div class="vhc-search-box">
-    <div class="vhc-search-title">🔎 검색조건</div>
     <div class="vhc-search-grid">
       <div class="vhc-sg">
         <label>출하지점</label>
@@ -8363,9 +8347,9 @@ function buildVehicleUI() {
   <!-- ③ 차량 리스트 -->
   <div class="vhc-list-box" id="vhc-list-box">
     <div class="vhc-section-hdr">
-      <h3>🚛 차량 List <span id="vhc-list-count" style="font-weight:400;color:var(--text3);font-size:11px"></span></h3>
-      <div style="display:flex;gap:4px;align-items:center">
-        <span style="font-size:10px;color:var(--text3);margin-right:4px">행 선택 → 하단 폼</span>
+      <h3>차량 목록 <span id="vhc-list-count" class="vhc-count"></span></h3>
+      <div class="vhc-hdr-btns">
+        <span class="vhc-hint">행을 선택하면 아래에서 수정·삭제할 수 있습니다</span>
         <button class="panel-toggle-btn" title="그리드 높이 줄이기" onclick="vhcResizeGrid(-60)">➖</button>
         <button class="panel-toggle-btn" title="그리드 높이 늘이기" onclick="vhcResizeGrid(+60)">➕</button>
         <button class="panel-toggle-btn" id="vhc-grid-expand-btn" onclick="vhcToggleGridExpand()">⛶ 전체화면</button>
@@ -8384,8 +8368,8 @@ function buildVehicleUI() {
   <!-- ④ 차량 등록/수정 폼 -->
   <div class="vhc-form-box" id="vhc-form-box">
     <div class="vhc-section-hdr">
-      <h3 id="vhc-form-title">📝 차량 등록</h3>
-      <div style="display:flex;gap:6px">
+      <h3 id="vhc-form-title">차량 등록</h3>
+      <div class="vhc-hdr-btns">
         <button class="vhc-btn success" onclick="vhcSave()">💾 저장</button>
         <button class="vhc-btn" onclick="vhcNewForm()">↺ 초기화</button>
       </div>
@@ -8437,7 +8421,7 @@ function buildVehicleForm() {
   return `
   <!-- 기본정보 섹션 -->
   <div class="vhc-form-section">
-    <div class="vhc-form-sec-title">🔑 기본 정보</div>
+    <div class="vhc-form-sec-title">기본 정보</div>
     <div class="vhc-form-grid">
       <div class="vhc-fg">
         <label>차량ID</label>
@@ -8496,7 +8480,7 @@ function buildVehicleForm() {
 
   <!-- 기사정보 섹션 -->
   <div class="vhc-form-section">
-    <div class="vhc-form-sec-title">👨‍✈️ 기사 정보</div>
+    <div class="vhc-form-sec-title">기사 · 운행 정보</div>
     <div class="vhc-form-grid">
       <div class="vhc-fg">
         <label>기사명</label>
@@ -8520,20 +8504,16 @@ function buildVehicleForm() {
       </div>
       <div class="vhc-fg">
         <label>배송납품처1</label>
-        <div style="display:flex;gap:4px;align-items:center">
-          <input id="vf-DELIVERY_CUSTOMER_1" type="text" placeholder="납품처코드" readonly
-                 style="flex:1;opacity:.85;cursor:default;background:var(--surface2)">
-          <button type="button" onclick="openPtnrPopup(1)"
-                  style="flex-shrink:0;padding:0 8px;height:30px;font-size:13px;border-radius:5px;border:1px solid var(--border);background:var(--surface2);color:var(--text);cursor:pointer" title="납품처 검색">🔍</button>
+        <div class="vhc-addon">
+          <input id="vf-DELIVERY_CUSTOMER_1" type="text" placeholder="납품처코드" readonly>
+          <button type="button" class="vhc-btn" onclick="openPtnrPopup(1)" title="납품처 검색">🔍</button>
         </div>
       </div>
       <div class="vhc-fg">
         <label>배송납품처2</label>
-        <div style="display:flex;gap:4px;align-items:center">
-          <input id="vf-DELIVERY_CUSTOMER_2" type="text" placeholder="납품처코드" readonly
-                 style="flex:1;opacity:.85;cursor:default;background:var(--surface2)">
-          <button type="button" onclick="openPtnrPopup(2)"
-                  style="flex-shrink:0;padding:0 8px;height:30px;font-size:13px;border-radius:5px;border:1px solid var(--border);background:var(--surface2);color:var(--text);cursor:pointer" title="납품처 검색">🔍</button>
+        <div class="vhc-addon">
+          <input id="vf-DELIVERY_CUSTOMER_2" type="text" placeholder="납품처코드" readonly>
+          <button type="button" class="vhc-btn" onclick="openPtnrPopup(2)" title="납품처 검색">🔍</button>
         </div>
       </div>
       <div class="vhc-fg">
@@ -8544,14 +8524,20 @@ function buildVehicleForm() {
         <label>파렛트수</label>
         <input id="vf-PALLET_QTY" type="number" placeholder="0" min="0">
       </div>
+      <div class="vhc-fg">
+        <label>바닥형태</label>
+        <select id="vf-FLOOR_TYPE">
+          <option value="">선택</option>${floorOpts}
+        </select>
+      </div>
     </div>
   </div>
 
   <!-- 차량사양 섹션 — TMS_DS_VEHICLE 차량유형 연동 -->
   <div class="vhc-form-section">
-    <div class="vhc-form-sec-title">🔧 차량 사양
+    <div class="vhc-form-sec-title">차량 사양
       <button type="button" class="vhc-type-sel-btn" onclick="openVhcTypePopup()"
-              title="차량유형관리(TMS_DS_VEHICLE)에서 제원 자동 입력">
+              title="차량유형을 골라 제원을 자동으로 채웁니다">
         🚛 차량유형 선택
       </button>
       <button type="button" class="vhc-spec-edit-btn" id="vhc-spec-edit-btn" onclick="vhcToggleSpecEditBtn()"
@@ -8560,7 +8546,7 @@ function buildVehicleForm() {
       </button>
     </div>
     <div class="vhc-spec-display" id="vhc-spec-display">
-      <div class="vhc-spec-empty">← 차량유형을 선택하면 TMS_DS_VEHICLE 제원이 자동 표시됩니다</div>
+      <div class="vhc-spec-empty">차량유형을 선택하면 제원이 자동으로 표시됩니다</div>
     </div>
     <input type="hidden" id="vf-selected-cartype" value="">
     <input type="hidden" id="vf-selected-carclass-cd" value="">
@@ -8570,8 +8556,7 @@ function buildVehicleForm() {
          톤수별 차량사양 컬럼: 차량유형명/길이/너비/높이/상차량(ton)/장축여부/파렛트수 (+적재CBM 자동계산). -->
     <div id="vhc-fixed-spec-edit" class="vhc-fixed-spec-edit" style="display:none">
       <div class="vhc-fixed-spec-hint">
-        🔒 <b>고정차량 전용 사양</b> — 차량유형(톤수)별 기본 사양은 고정값이며, 고정차량에 한해 이 차량번호 전용 사양을 직접 수정/저장할 수 있습니다.
-        (저장 키: <code>CMCDKY='TMS_CARCLASS10', CMCDVL=차량번호</code>)
+        <b>고정차량 전용 사양</b> — 이 차량번호에만 적용되는 사양입니다. 차량유형의 기본 사양은 바뀌지 않습니다.
       </div>
       <div class="vhc-form-grid">
         <div class="vhc-fg">
@@ -8594,80 +8579,51 @@ function buildVehicleForm() {
       </div>
     </div>
 
-    <div class="vhc-form-grid" style="margin-top:8px">
-      <div class="vhc-fg">
-        <label>바닥형태</label>
-        <select id="vf-FLOOR_TYPE">
-          <option value="">선택</option>${floorOpts}
-        </select>
-      </div>
-    </div>
   </div>
 
   <!-- 운용설정 섹션 -->
   <div class="vhc-form-section">
-    <div class="vhc-form-sec-title">⚙️ 운용 설정</div>
+    <div class="vhc-form-sec-title">운용 설정</div>
     <div class="vhc-form-grid">
       <div class="vhc-fg">
         <label>사용여부</label>
         <div class="vhc-yn" id="vyn-USE_YN">
-          <button class="vhc-yn-btn" onclick="vhcSetYN('USE_YN','Y',this)">유</button>
-          <button class="vhc-yn-btn" onclick="vhcSetYN('USE_YN','N',this)">무</button>
+          <button type="button" class="vhc-yn-btn" data-v="Y" onclick="vhcSetYN('USE_YN','Y')">사용</button>
+          <button type="button" class="vhc-yn-btn" data-v="N" onclick="vhcSetYN('USE_YN','N')">미사용</button>
         </div>
       </div>
       <div class="vhc-fg">
         <label>운행가능여부</label>
         <div class="vhc-yn" id="vyn-OPERABLE_YN">
-          <button class="vhc-yn-btn" onclick="vhcSetYN('OPERABLE_YN','Y',this)">유</button>
-          <button class="vhc-yn-btn" onclick="vhcSetYN('OPERABLE_YN','N',this)">무</button>
+          <button type="button" class="vhc-yn-btn" data-v="Y" onclick="vhcSetYN('OPERABLE_YN','Y')">가능</button>
+          <button type="button" class="vhc-yn-btn" data-v="N" onclick="vhcSetYN('OPERABLE_YN','N')">불가</button>
         </div>
       </div>
       <div class="vhc-fg">
         <label>고정차량여부</label>
         <div class="vhc-yn" id="vyn-FIX_YN">
-          <button class="vhc-yn-btn" onclick="vhcSetYN('FIX_YN','Y',this)">Y</button>
-          <button class="vhc-yn-btn" onclick="vhcSetYN('FIX_YN','N',this)">N</button>
+          <button type="button" class="vhc-yn-btn" data-v="Y" onclick="vhcSetYN('FIX_YN','Y')">고정</button>
+          <button type="button" class="vhc-yn-btn" data-v="N" onclick="vhcSetYN('FIX_YN','N')">일반</button>
         </div>
       </div>
       <div class="vhc-fg">
         <label>삭제여부</label>
         <div class="vhc-yn" id="vyn-DEL_YN">
-          <button class="vhc-yn-btn" onclick="vhcSetYN('DEL_YN','Y',this)">Y</button>
-          <button class="vhc-yn-btn" onclick="vhcSetYN('DEL_YN','N',this)">N</button>
+          <button type="button" class="vhc-yn-btn" data-v="N" onclick="vhcSetYN('DEL_YN','N')">사용</button>
+          <button type="button" class="vhc-yn-btn" data-v="Y" onclick="vhcSetYN('DEL_YN','Y')">삭제</button>
         </div>
       </div>
     </div>
   </div>`;
 }
 
-/* ─── Y/N 토글 ─── */
-function vhcSetYN(field, val, btn) {
-  // Y/N 내부 저장값은 'Y'/'N' 유지 (유/무 버튼이어도 실제값은 Y/N)
-  const actualVal = (val === '유') ? 'Y' : (val === '무') ? 'N' : val;
-  vhcState.ynVals[field] = actualVal;
-  const wrap = document.getElementById(`vyn-${field}`);
-  if (!wrap) return;
-  wrap.querySelectorAll('.vhc-yn-btn').forEach(b => {
-    b.className = 'vhc-yn-btn';
-    const bVal = (b.textContent.trim() === '유') ? 'Y' : (b.textContent.trim() === '무') ? 'N' : b.textContent.trim();
-    if (bVal === actualVal) b.classList.add(`on-${actualVal}`);
-  });
-  // 고정차량여부 변경 시 고정차량 사양 수정 폼 표시/숨김 토글
-  if (field === 'FIX_YN') _vhcToggleFixedSpecEdit(actualVal === 'Y');
-}
+/* ─── 예/아니오 선택 버튼 (저장값은 'Y'/'N') ─── */
+function vhcSetYN(field, val) { vhcInitYN(field, val); }
 function vhcGetYN(field) { return vhcState.ynVals[field] || null; }
 function vhcInitYN(field, val) {
   vhcState.ynVals[field] = val || null;
-  const wrap = document.getElementById(`vyn-${field}`);
-  if (!wrap) return;
-  wrap.querySelectorAll('.vhc-yn-btn').forEach(b => {
-    b.className = 'vhc-yn-btn';
-    if (val) {
-      const bVal = (b.textContent.trim() === '유') ? 'Y' : (b.textContent.trim() === '무') ? 'N' : b.textContent.trim();
-      if (bVal === val) b.classList.add(`on-${val}`);
-    }
-  });
-  // 고정차량여부 초기화 시 고정차량 사양 수정 폼 표시/숨김 토글
+  document.querySelectorAll(`#vyn-${field} .vhc-yn-btn`).forEach(b => b.classList.toggle('on', !!val && b.dataset.v === val));
+  // 고정차량이면 전용 사양 입력란을 연다
   if (field === 'FIX_YN') _vhcToggleFixedSpecEdit(val === 'Y');
 }
 
@@ -9306,11 +9262,11 @@ function _vhcRestoreSpecDisplayLegacy(row) {
         .then(r => r.json()).then(d => {
           if (d.ok) { _vhcCCCache[prodGroup] = d; tryRenderCC(); }
           else if (!tryRenderDS()) {
-            specEl.innerHTML = '<div class="vhc-spec-empty">← 차량유형을 선택하면 제원이 자동 표시됩니다</div>';
+            specEl.innerHTML = '<div class="vhc-spec-empty">차량유형을 선택하면 제원이 자동으로 표시됩니다</div>';
           }
         }).catch(() => {
           if (!tryRenderDS())
-            specEl.innerHTML = '<div class="vhc-spec-empty">← 차량유형을 선택하면 제원이 자동 표시됩니다</div>';
+            specEl.innerHTML = '<div class="vhc-spec-empty">차량유형을 선택하면 제원이 자동으로 표시됩니다</div>';
         });
       return;
     }
@@ -9318,14 +9274,14 @@ function _vhcRestoreSpecDisplayLegacy(row) {
 
   if (!tryRenderDS()) {
     if (_vhcTypeCache) {
-      specEl.innerHTML = '<div class="vhc-spec-empty">← 차량유형을 선택하면 제원이 자동 표시됩니다</div>';
+      specEl.innerHTML = '<div class="vhc-spec-empty">차량유형을 선택하면 제원이 자동으로 표시됩니다</div>';
     } else {
       fetch('/api/ds-vehicle').then(r => r.json()).then(d => {
         _vhcTypeCache = d.vehicles || [];
         if (!tryRenderDS())
-          specEl.innerHTML = '<div class="vhc-spec-empty">← 차량유형을 선택하면 제원이 자동 표시됩니다</div>';
+          specEl.innerHTML = '<div class="vhc-spec-empty">차량유형을 선택하면 제원이 자동으로 표시됩니다</div>';
       }).catch(() => {
-        specEl.innerHTML = '<div class="vhc-spec-empty">← 차량유형을 선택하면 제원이 자동 표시됩니다</div>';
+        specEl.innerHTML = '<div class="vhc-spec-empty">차량유형을 선택하면 제원이 자동으로 표시됩니다</div>';
       });
     }
   }
@@ -9340,9 +9296,8 @@ function _vhcOnProdGroupChange(prodGroup) {
   if (hidCode)    hidCode.value    = '';
   const specEl = document.getElementById('vhc-spec-display');
   if (specEl) {
-    const cmcdky = _vhcProdGroupToCmcdky(prodGroup);
     const label  = prodGroup === '20' ? 'HL (제품군 20)' : prodGroup === '10' ? 'PS (제품군 10)' : '';
-    specEl.innerHTML = `<div class="vhc-spec-empty">← 차량유형 선택 버튼을 클릭하세요${label ? ` [${label} · ${cmcdky}]` : ''}</div>`;
+    specEl.innerHTML = `<div class="vhc-spec-empty">차량유형을 선택하면 제원이 자동으로 표시됩니다${label ? ` — ${label}` : ''}</div>`;
   }
   // 제품군에 맞는 차형(톤수) 드롭다운 갱신 — 기존 선택값 초기화
   _vhcRefreshClassSelect('vf-VEHICLE_CLASS', prodGroup, '');
@@ -9466,10 +9421,11 @@ function vhcClearSearch() {
   const vno = document.getElementById('vs-vehicle_no'); if (vno) vno.value = '';
   // 사용여부 필터: 초기화 시 기본값 '사용(Y)' 로 복원
   const useEl = document.getElementById('vs-use_yn'); if (useEl) useEl.value = 'Y';
-  // 제품군 초기화이므로 차형 드롭다운도 TMS_CARCLASS10 기본으로 복원
+  // 출하지점·제품군은 처음 화면과 같은 기본값(1100 제지 / 10)으로 되돌린다
+  const spSel = document.getElementById('vs-ship_point'); if (spSel) spSel.value = '1100';
   const pgSel = document.getElementById('vs-product_group');
-  if (pgSel) pgSel._lastVal = '';
-  _vhcRefreshClassSelect('vs-vehicle_class', '', '');
+  if (pgSel) { pgSel.value = '10'; pgSel._lastVal = '10'; }
+  _vhcRefreshClassSelect('vs-vehicle_class', '10', '');
   vhcState.page = 1;
   searchVehicle();
 }
@@ -9499,10 +9455,11 @@ async function searchVehicle(page) {
   const data = await fetch(`/api/vehicle/list?${params}`).then(r => r.json());
   vhcState.total = data.total;
 
-  const badge = document.getElementById('vhc-total-badge');
-  if (badge) badge.textContent = `총 ${fmtNum(data.total)}건`;
+  // 마지막 페이지의 차량을 모두 삭제하면 앞 페이지를 보여 준다
+  if (!data.rows?.length && data.total > 0 && vhcState.page > 1) return searchVehicle(Math.max(1, data.pages));
+
   const lcnt = document.getElementById('vhc-list-count');
-  if (lcnt) lcnt.textContent = `(총 ${fmtNum(data.total)}건)`;
+  if (lcnt) lcnt.textContent = `${fmtNum(data.total)}건`;
 
   renderVehicleList(data);
   renderVhcPagination(data);
@@ -9559,14 +9516,6 @@ function renderVehicleList(data) {
     return map[c] || class10Map[c] || class20Map[c] || c;
   };
 
-  /* CSS 변수에서 동적 색상 참조 */
-  const cs     = getComputedStyle(document.documentElement);
-  const tColor = {
-    일반: cs.getPropertyValue('--td-num').trim()   || '#93c5fd',
-    냉동: cs.getPropertyValue('--success').trim() || '#22c55e',
-    냉장: '#c4b5fd',
-  };
-
   // 차량 리스트 컬럼 정의 (id, label, sortKey, defaultW)
   const _vhcColDefs = [
     {id:'vhc-cid', label:'차량ID',   sk:'VEHICLE_ID',   w: _vhcColW['vhc-cid']|| 70},
@@ -9580,8 +9529,8 @@ function renderVehicleList(data) {
     {id:'vhc-c7',  label:'차형',     sk:'VEHICLE_CLASS',w: _vhcColW['vhc-c7'] || 60},
     {id:'vhc-c8',  label:'기사명',   sk:'DRIVER_NAME',  w: _vhcColW['vhc-c8'] ||100},
     {id:'vhc-c9',  label:'연락처',   sk:'',             w: _vhcColW['vhc-c9'] ||130},
-    {id:'vhc-c10', label:'삭제',     sk:'DEL_YN',       w: _vhcColW['vhc-c10']|| 55},
-    {id:'vhc-c11', label:'',         sk:'',             w: _vhcColW['vhc-c11']|| 56},
+    {id:'vhc-c10', label:'삭제여부', sk:'DEL_YN',       w: _vhcColW['vhc-c10']|| 84},
+    {id:'vhc-c11', label:'삭제',     sk:'',             w: _vhcColW['vhc-c11']|| 56},
   ];
   // 신규 컬럼(차량ID) 추가 시 기존 저장된 colOrder 에 없으면 맨 앞에 편입
   if (vhcState.colOrder && !vhcState.colOrder.includes('vhc-cid')) {
@@ -9599,7 +9548,7 @@ function renderVehicleList(data) {
     const sortCls = isSortable ? `sort-th${isAsc?' sort-asc':isDesc?' sort-desc':''}` : '';
     const onDblClick = isSortable ? `ondblclick="vhcSortBy('${c.sk}')"` : '';
     const handle = c.id !== 'vhc-c11' ? `<span class="tbl-drag-handle" title="드래그하여 순서 변경">⠿</span>` : '';
-    return `<th data-rzid="${c.id}" data-colid="${c.id}" class="${sortCls}" style="width:${c.w}px;min-width:36px;"
+    return `<th data-rzid="${c.id}" data-colid="${c.id}" class="${sortCls}${c.id==='vhc-c10'||c.id==='vhc-c11'?' vhc-ctr':''}" style="width:${c.w}px;min-width:36px;"
       draggable="true"
       ondragstart="vhcColDragStart(event,'${c.id}')"
       ondragover="vhcColDragOver(event,'${c.id}')"
@@ -9617,12 +9566,10 @@ function renderVehicleList(data) {
   data.rows.forEach((row, idx) => {
     const isSel   = vhcState.selectedRow?.VEHICLE_NO === row.VEHICLE_NO;
     const skuLbl  = skuMap[row.PRODUCT_GROUP] || row.PRODUCT_GROUP || '-';
-    const tc      = tColor[row.VEHICLE_TYPE] || '#94a3b8';
     const vw = (id, def) => { const w = _vhcColW[id]||def; return `width:${w}px;max-width:${w}px;`; };
     // colOrder 순서대로 td 생성
     // [요청] 차량 List 데이터 셀 글자색 검정(--text) + 폰트/크기 통일(tbody td 기본 12px).
     //   기존의 개별 색상(주황/파랑/회색)·굵기(600/700)·monospace·개별 font-size 제거.
-    //   (상태 배지인 차량구분/삭제여부, 삭제버튼은 기능성 UI 라 유지)
     const _vhcTdMap = {
       'vhc-cid': `<td style="${vw('vhc-cid',70)}" title="${row.VEHICLE_ID||''}">${row.VEHICLE_ID||'-'}</td>`,
       'vhc-c0':  `<td style="${vw('vhc-c0',110)}" title="${row.VEHICLE_NO||''}">${row.VEHICLE_NO||'-'}</td>`,
@@ -9630,14 +9577,14 @@ function renderVehicleList(data) {
       'vhc-c2':  `<td style="${vw('vhc-c2',90)}" title="${skuLbl}">${skuLbl}</td>`,
       'vhc-c3':  `<td style="${vw('vhc-c3',75)}">${row.DELIVERY_ZONE||'-'}</td>`,
       'vhc-c4':  `<td style="${vw('vhc-c4',110)}" title="${row.CARRIER||''}">${_lbl(carrierMap,row.CARRIER)}</td>`,
-      'vhc-c5':  `<td style="${vw('vhc-c5',70)}" title="${row.VEHICLE_TYPE||''}"><span style="font-size:10px;font-weight:700;padding:2px 5px;border-radius:3px;background:var(--surface2);color:${tc}">${_lbl(vtypeMap,row.VEHICLE_TYPE)}</span></td>`,
+      'vhc-c5':  `<td style="${vw('vhc-c5',70)}" title="${row.VEHICLE_TYPE||''}">${_lbl(vtypeMap,row.VEHICLE_TYPE)}</td>`,
       'vhc-c6':  `<td style="${vw('vhc-c6',70)}" title="${row.VEHICLE_KIND||''}">${_lbl(vkindMap,row.VEHICLE_KIND)}</td>`,
       'vhc-c7':  `<td style="${vw('vhc-c7',60)}" title="${row.VEHICLE_CLASS||''}">${_classLbl(row.PRODUCT_GROUP,row.VEHICLE_CLASS)}</td>`,
       'vhc-c8':  `<td style="${vw('vhc-c8',100)}" title="${row.DRIVER_NAME||''}">${row.DRIVER_NAME||'-'}</td>`,
       'vhc-c9':  `<td style="${vw('vhc-c9',130)}">${row.CONTACT_NO||'-'}</td>`,
       // 삭제여부 컬럼: DEL_YN='Y' → '삭제', 그 외(NULL/'N') → '사용'
-      'vhc-c10': `<td style="${vw('vhc-c10',55)}text-align:center">${row.DEL_YN==='Y'?'<span class="vhc-badge use-n">삭제</span>':'<span class="vhc-badge use-y">사용</span>'}</td>`,
-      'vhc-c11': `<td style="${vw('vhc-c11',56)}text-align:center;padding:3px"><button class="row-del-btn" title="삭제" onclick="event.stopPropagation();vhcDeleteRow('${row.VEHICLE_NO}','${row.OWNRKY||'KN'}')">🗑</button></td>`,
+      'vhc-c10': `<td style="${vw('vhc-c10',84)}text-align:center">${row.DEL_YN==='Y'?'<span class="vhc-badge use-n">삭제</span>':'<span class="vhc-badge use-y">사용</span>'}</td>`,
+      'vhc-c11': `<td style="${vw('vhc-c11',56)}text-align:center;padding:3px"><button class="row-del-btn" title="삭제" onclick="event.stopPropagation();vhcDeleteRow(${idx})">🗑</button></td>`,
     };
     html += `<tr class="${isSel?'selected':''}" onclick="selectVehicleRow(${idx},this)" data-idx="${idx}">`
       + vhcCols.map(c => _vhcTdMap[c.id]||'').join('')
@@ -9660,20 +9607,29 @@ function vhcSortBy(col) {
   searchVehicle();
 }
 
-/* 차량 행 삭제 */
-async function vhcDeleteRow(vno, ownrky) {
-  if (!confirm(`차량번호 [${vno}]을 삭제(DEL_YN=Y) 처리하시겠습니까?`)) return;
+/* 차량관리 저장·삭제 요청. 서버가 실패를 알리면 그 사유로 예외를 던진다(실패 응답: {success:false, message}). */
+async function _vhcPost(url, body) {
+  const res  = await fetch(url, { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(body) });
+  const data = await res.json().catch(() => null);
+  if (!res.ok || !data || data.error || data.success === false || data.ok === false)
+    throw new Error(data?.message || data?.error || `서버 응답 오류 (${res.status})`);
+  return data.data ?? data;
+}
+
+/* 차량 삭제 — 목록의 휴지통과 상단 [삭제] 버튼이 함께 쓴다. 자료는 남기고 삭제여부만 '삭제'로 바꾼다. */
+async function _vhcDeleteVehicle(row) {
+  if (row.DEL_YN === 'Y') { showToast('이미 삭제된 차량입니다'); return; }
+  if (!confirm(`차량 [${row.VEHICLE_NO}]${row.DRIVER_NAME ? ` ${row.DRIVER_NAME}` : ''} 을(를) 삭제하시겠습니까?\n\n삭제한 차량은 검색조건의 삭제여부를 '삭제'로 바꾸면 볼 수 있습니다.`)) return;
   try {
-    const res  = await fetch('/api/vehicle/delete', {
-      method:'POST', headers:{'Content-Type':'application/json'},
-      body: JSON.stringify({VEHICLE_NO: vno, OWNRKY: ownrky}),
-    });
-    const data = await res.json();
-    if (data.error) { showToast('삭제 실패: ' + data.error); return; }
-    showToast(`✅ [​${vno}] 삭제 처리 완료`);
-    if (vhcState.selectedRow?.VEHICLE_NO === vno) { vhcState.selectedRow = null; vhcNewForm(); }
-    await searchVehicle();
-  } catch(e) { showToast('오류: ' + e.message); }
+    await _vhcPost('/api/vehicle/delete', { VEHICLE_NO: row.VEHICLE_NO, OWNRKY: row.OWNRKY ?? 'KN' });
+  } catch(e) { showToast('삭제 실패: ' + e.message); return; }
+  showToast(`✅ 차량 [${row.VEHICLE_NO}] 삭제 완료`);
+  if (vhcState.selectedRow?.VEHICLE_NO === row.VEHICLE_NO) vhcNewForm();
+  await searchVehicle();
+}
+function vhcDeleteRow(idx) {
+  const row = document.getElementById('vhc-list-wrap')?._rows?.[idx];
+  if (row) return _vhcDeleteVehicle(row);
 }
 
 function renderVhcPagination(data) {
@@ -9690,7 +9646,7 @@ function renderVhcPagination(data) {
   if (to < pages-1) btns += `<span style="color:#64748b;padding:0 3px">…</span>`;
   if (to < pages)   btns += `<button class="btn btn-sm" onclick="searchVehicle(${pages})">${pages}</button>`;
   pg.innerHTML = `
-    <div style="font-size:11px;color:var(--text3)">총 <strong>${fmtNum(total)}</strong>건 &nbsp;|&nbsp; ${fmtNum(start)}–${fmtNum(end)}행</div>
+    <div>총 <strong>${fmtNum(total)}</strong>건${total > 0 ? ` · ${fmtNum(start)}–${fmtNum(end)}행` : ''}</div>
     <div style="display:flex;gap:3px;flex-wrap:wrap">
       <button class="btn btn-sm" onclick="searchVehicle(${page-1})" ${page<=1?'disabled':''}>◀</button>
       ${btns}
@@ -9708,7 +9664,7 @@ async function selectVehicleRow(idx, tr) {
   vhcState.mode = 'edit';
 
   const titleEl = document.getElementById('vhc-form-title');
-  if (titleEl) titleEl.textContent = `✏️ 차량 수정 — ${row.VEHICLE_NO} (${row.DRIVER_NAME||''})`;
+  if (titleEl) titleEl.textContent = `차량 수정 — ${row.VEHICLE_NO}${row.DRIVER_NAME ? ` (${row.DRIVER_NAME})` : ''}`;
 
   fillVehicleForm(row);
 
@@ -9733,8 +9689,6 @@ function fillVehicleForm(row) {
   if (vnoEl) {
     vnoEl.value    = row.VEHICLE_NO || '';
     vnoEl.readOnly = (vhcState.mode === 'edit');
-    vnoEl.style.opacity = (vhcState.mode === 'edit') ? '0.55' : '1';
-    vnoEl.style.cursor  = (vhcState.mode === 'edit') ? 'not-allowed' : '';
   }
 
   ['SHIP_POINT','PRODUCT_GROUP','DELIVERY_ZONE','FLOOR_TYPE','VEHICLE_YEAR',
@@ -9786,10 +9740,10 @@ function vhcNewForm() {
   vhcState.mode = 'new';
 
   const titleEl = document.getElementById('vhc-form-title');
-  if (titleEl) titleEl.textContent = '📝 차량 등록';
+  if (titleEl) titleEl.textContent = '차량 등록';
 
   const vnoEl = document.getElementById('vf-VEHICLE_NO');
-  if (vnoEl) { vnoEl.readOnly=false; vnoEl.style.opacity='1'; vnoEl.style.cursor=''; }
+  if (vnoEl) vnoEl.readOnly = false;
 
   // 차량ID(VEHICLE_ID): 사용자 입력값. 신규 등록 시 빈 상태로 시작(직접 입력).
   const vidEl = document.getElementById('vf-VEHICLE_ID');
@@ -9805,15 +9759,17 @@ function vhcNewForm() {
    'vf-FLOOR_TYPE','vf-DLV_TIME_FROM','vf-DLV_TIME_TO'].forEach(id => {
     const el = document.getElementById(id); if (el) el.value = '';
   });
-  // 제품군 초기화이므로 차형(톤수) 드롭다운도 TMS_CARCLASS10 기본으로 복원
-  _vhcRefreshClassSelect('vf-VEHICLE_CLASS', '', '');
+  // 출하지점·제품군은 처음 화면과 같은 기본값(1100 제지 / 10)으로 되돌린다
+  const spEl = document.getElementById('vf-SHIP_POINT');    if (spEl) spEl.value = '1100';
+  const pgEl = document.getElementById('vf-PRODUCT_GROUP'); if (pgEl) pgEl.value = '10';
+  _vhcRefreshClassSelect('vf-VEHICLE_CLASS', '10', '');
   // 차량유형 표시 초기화
   const hidEl = document.getElementById('vf-selected-cartype');
   if (hidEl) hidEl.value = '';
   const hidCode = document.getElementById('vf-selected-carclass-cd');
   if (hidCode) hidCode.value = '';
   const specEl = document.getElementById('vhc-spec-display');
-  if (specEl) specEl.innerHTML = '<div class="vhc-spec-empty">← 차량유형을 선택하면 TMS_DS_VEHICLE 제원이 자동 표시됩니다</div>';
+  if (specEl) specEl.innerHTML = '<div class="vhc-spec-empty">차량유형을 선택하면 제원이 자동으로 표시됩니다</div>';
   // 고정차량 사양 입력폼/버튼 초기화 (이전 차량 상태 잔존 방지)
   _vhcFillFixedSpecForm(null);
   ['USE_YN','OPERABLE_YN','FIX_YN','DEL_YN'].forEach(f => vhcInitYN(f, null));
@@ -9830,7 +9786,7 @@ async function vhcSave() {
   const payload = {
     // VEHICLE_ID: VARCHAR2(10) 사용자 입력값(검색/키워드용). 등록/수정 시 입력값 저장.
     VEHICLE_ID:          getVal('vf-VEHICLE_ID'),
-    VEHICLE_NO: vno, OWNRKY: 'KN',
+    VEHICLE_NO: vno, OWNRKY: vhcState.selectedRow?.OWNRKY || 'KN',
     SHIP_POINT:          getVal('vf-SHIP_POINT'),
     PRODUCT_GROUP:       getVal('vf-PRODUCT_GROUP'),
     DELIVERY_ZONE:       getVal('vf-DELIVERY_ZONE'),
@@ -9855,12 +9811,7 @@ async function vhcSave() {
   };
 
   try {
-    const res  = await fetch('/api/vehicle/save', {
-      method:'POST', headers:{'Content-Type':'application/json'},
-      body: JSON.stringify(payload),
-    });
-    const data = await res.json();
-    if (data.error) { showToast('저장 실패: ' + data.error); return; }
+    const data = await _vhcPost('/api/vehicle/save', payload);
 
     // ── 고정차량(FIX_YN='Y')인 경우 차량 사양 저장 (CMCDVL=차량번호) ──────────────
     //   사용자가 입력한 값만 저장(확인1). 고정차량이 아니면 호출하지 않음 → 기존 동작 유지.
@@ -9904,27 +9855,15 @@ async function vhcSave() {
       const idx = wrap._rows.findIndex(r => r.VEHICLE_NO === vno);
       if (idx >= 0) {
         const tr = wrap.querySelector(`tr[data-idx="${idx}"]`);
-        if (tr) { tr.classList.add('selected'); vhcState.selectedRow = wrap._rows[idx]; }
+        if (tr) await selectVehicleRow(idx, tr);
       }
     }
-  } catch(e) { showToast('오류: ' + e.message); }
+  } catch(e) { showToast('저장 실패: ' + e.message); }
 }
 
-async function vhcDelete() {
-  const vno = (document.getElementById('vf-VEHICLE_NO')?.value || '').trim();
-  if (!vno) { showToast('삭제할 차량을 먼저 선택하세요'); return; }
-  if (!confirm(`차량번호 [${vno}]을 삭제(DEL_YN=Y) 처리하시겠습니까?`)) return;
-  try {
-    const res  = await fetch('/api/vehicle/delete', {
-      method:'POST', headers:{'Content-Type':'application/json'},
-      body: JSON.stringify({VEHICLE_NO: vno, OWNRKY:'KN'}),
-    });
-    const data = await res.json();
-    if (data.error) { showToast('삭제 실패: ' + data.error); return; }
-    showToast('✅ 삭제 처리 완료 (DEL_YN=Y)');
-    vhcNewForm();
-    await searchVehicle();
-  } catch(e) { showToast('오류: ' + e.message); }
+function vhcDelete() {
+  if (!vhcState.selectedRow) { showToast('목록에서 삭제할 차량을 먼저 선택하세요'); return; }
+  return _vhcDeleteVehicle(vhcState.selectedRow);
 }
 
 /* ═══════════════════════════════════════════════════════════

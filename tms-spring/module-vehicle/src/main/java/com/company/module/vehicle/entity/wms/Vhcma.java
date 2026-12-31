@@ -57,12 +57,6 @@ public class Vhcma {
     @Column(name = "VEHICLE_CLASS", length = 20)
     private String vehicleClass;
 
-    @Column(name = "CARTYPE", length = 50)
-    private String cartype;          // TMS_DS_VEHICLE 차종명
-
-    @Column(name = "CARCLASS_CD", length = 20)
-    private String carclassCd;       // TMS_DS_VEHICLE 차종코드
-
     @Column(name = "DRIVER_NAME", length = 50)
     private String driverName;
 
@@ -119,12 +113,4 @@ public class Vhcma {
 
     @Column(name = "LMOUSR", length = 20)
     private String lmousr;
-
-    /** 소프트 삭제 */
-    public void delete(String lmodat, String lmotim, String lmousr) {
-        this.delYn  = "Y";
-        this.lmodat = lmodat;
-        this.lmotim = lmotim;
-        this.lmousr = lmousr;
-    }
 }

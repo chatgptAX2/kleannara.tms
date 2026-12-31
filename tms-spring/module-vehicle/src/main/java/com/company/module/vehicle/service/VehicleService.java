@@ -830,14 +830,21 @@ public class VehicleService {
 
     // ──────────────────────────────────────────────────────────────────────────
     // VHCMA 삭제 (Flask api_vehicle_delete) – 소프트 삭제 (DEL_YN='Y')
-    // Vhcma entity는 WmsJpaConfig 관리 → wmsTransactionManager 사용
+    // 물리 PK 는 (VEHICLE_NO, OWNRKY) 라서 두 값으로 한 건만 갱신한다. 대상이 없으면 오류로 알린다.
     // ──────────────────────────────────────────────────────────────────────────
     @Transactional(transactionManager = "wmsTransactionManager")
     public void deleteVhcma(String vehicleNo, String ownrky) {
         String nowdt = LocalDate.now().format(DateTimeFormatter.BASIC_ISO_DATE);
         String nowtm = LocalTime.now().format(DateTimeFormatter.ofPattern("HHmmss"));
-        Vhcma v = getVhcmaDetail(vehicleNo, ownrky);
-        v.delete(nowdt, nowtm, "WEB");
+        int n = em.createNativeQuery("""
+                UPDATE KNRAWMS.VHCMA SET DEL_YN='Y',LMODAT=?,LMOTIM=?,LMOUSR=?
+                WHERE TRIM(VEHICLE_NO)=? AND NVL(TRIM(OWNRKY),'-')=NVL(TRIM(?),'-')
+                """)
+            .setParameter(1, nowdt).setParameter(2, nowtm).setParameter(3, "WEB")
+            .setParameter(4, str(vehicleNo)).setParameter(5, ownrky == null ? "KN" : ownrky)
+            .executeUpdate();
+        if (n == 0) throw new com.company.core.common.exception.EntityNotFoundException(
+            com.company.core.common.exception.ErrorCode.VEHICLE_NOT_FOUND);
     }
 
     // ──────────────────────────────────────────────────────────────────────────
